@@ -154,14 +154,14 @@ When nothing is missing, the tool prints the values to give the server (`MCP_ISS
 - **adds** missing links: app group assignments, configured clients in the access policy, and configured groups in the policy rule, plus the grants and the Read-only Administrator role (when the scopes need no more) on a service app it creates in the same run;
 - **turns on** Require DPoP on the service app. Okta leaves it off for apps created through the API.
 
-It never deletes anything, never removes grants, roles, clients or groups, and never changes audiences, claim expressions, app types, redirect URIs or token lifetimes. Those differences are reported as `manual`. So are settings that widen access: extra grants on the service app or admin roles broader than its scopes need, policies that apply to `ALL_CLIENTS` or `EVERYONE`, individual users in the rule, imported groups with a role group's name, and an existing role group that already has members (below).
+It never deletes anything, never removes grants, roles, clients or groups, and never changes audiences, claim expressions, app types, redirect URIs or token lifetimes. Those differences are reported as `manual`. So are settings that widen access: extra grants on the service app or admin roles broader than its scopes need, policies that apply to `ALL_CLIENTS` or `EVERYONE`, individual users in the rule, groups in the rule other than the configured role groups that passed their checks, scopes in the rule other than `openid profile email offline_access` and the configured scope (`*`, any scope, included), imported groups with a role group's name, and an existing role group that already has members (below).
 
 An existing object that fails any check is not trusted, and nothing that depends on it is changed:
 
 - a group: not assigned to clients, added to the rule or listed for `policy.yaml`;
 - a client app: not assigned groups, added to the access policy or listed in `MCP_ALLOWED_CLIENT_IDS`;
 - the authorization server: no scope, claim, policy or rule is added and `MCP_ISSUER` is not printed;
-- the access policy or rule: no clients or groups are added;
+- the access policy or rule, including one that is inactive (it issues no tokens, so `check` would pass while sign-in fails): no clients or groups are added;
 - the service app, or one with grants or admin roles beyond the configured ones: no grants, role or Require DPoP, and its client ID is not printed.
 
 An existing service app that passes every check still gets no new grants or admin role. Its public key is public, so anyone who can create apps could have set one up in advance for a Super Admin to empower. Missing grants or a missing role are reported as `manual`, with the app's ID and creation date. Confirm the app is yours, then grant them in the admin console.

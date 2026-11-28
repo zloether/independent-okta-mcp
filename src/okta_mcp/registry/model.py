@@ -81,7 +81,8 @@ class ArgRule(_Model):
     reviewed: str | None = Field(default=None, pattern=r"\S")
     """The argument leaves the call's sensitivity as it is; the value says why: every field
     the filter can match is one the command returns unredacted (design §6.2 check 6). Only
-    for free-form filters (`filter`, `search`, `q`), which the loader enforces."""
+    for free-form filters (`filter`, `search`, `q`), or any argument but `sortBy` of a
+    sensitive command, which the loader enforces."""
 
     attribute_expression: bool = False
     """The value is an Okta filter expression (`search`, `filter`) or one attribute name

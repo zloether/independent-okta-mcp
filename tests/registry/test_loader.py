@@ -124,7 +124,7 @@ def test_sensitivity_is_derived_from_data_classes(spec: SpecIndex) -> None:
             "user": {"path_param": "userId", "resolve": "user_id"},
             "disclose_identifiers": {
                 "query": "discloseIdentifiers",
-                "arg_rule": {"raises_sensitivity_to": "sensitive"},
+                "arg_rule": {"reviewed": "the command is sensitive already"},
             },
         },
         "response_override": {"kind": "list", "reason": "spec declares one object (V8)"},
@@ -484,9 +484,36 @@ _FAILURES: dict[str, tuple[dict[str, Any], str]] = {
                 "user": {"path_param": "userId"},
                 "disclose": {"query": "discloseIdentifiers", "arg_rule": {"reviewed": "x"}},
             },
-            "data_classes": ["mfa-state"],
+            # Normal: on a sensitive command `reviewed` is the right form (below).
+            "data_classes": ["pii"],
         },
         "arg disclose: arg_rule reviewed is only for free-form filters",
+    ),
+    "raise-on-sensitive-command": (
+        {
+            "operation": "listAuthenticatorEnrollments",
+            "summary": "Enrollments",
+            "args": {
+                "user": {"path_param": "userId"},
+                "disclose": {
+                    "query": "discloseIdentifiers",
+                    "arg_rule": {"raises_sensitivity_to": "sensitive"},
+                },
+            },
+            "data_classes": ["mfa-state", "pii"],
+        },
+        "arg disclose: the command is already sensitive, so raises_sensitivity_to changes nothing",
+    ),
+    "reviewed-sort-by-on-sensitive-command": (
+        {
+            "operation": "listUsers",
+            "summary": "Users",
+            "args": {"sort_by": {"query": "sortBy", "arg_rule": {"reviewed": "x"}}},
+            "paginate": "link",
+            "view": ["id"],
+            "data_classes": ["pii", "risk"],
+        },
+        "arg sort_by: arg_rule reviewed is only for free-form filters",
     ),
     "reviewed-on-plain-query": (
         {
@@ -955,3 +982,21 @@ def test_a_narrowing_param_is_exempt_only_on_its_own_operation(spec: SpecIndex) 
     }
     with pytest.raises(RegistryError, match="status needs an arg_rule or allowed_values"):
         _build(spec, list=cmd)
+
+
+def test_reviewed_is_the_form_for_an_arg_of_a_sensitive_command(spec: SpecIndex) -> None:
+    """Sensitivity has two levels: every role allowed a sensitive command may pass its args,
+    so the rule says that (`reviewed`) instead of a raise that changes nothing."""
+    cmd = {
+        "operation": "listAuthenticatorEnrollments",
+        "summary": "Enrollments",
+        "args": {
+            "user": {"path_param": "userId"},
+            "disclose": {"query": "discloseIdentifiers", "arg_rule": {"reviewed": "x"}},
+        },
+        "response_override": {"kind": "list", "reason": "V8"},
+        "view": ["id"],
+        "data_classes": ["mfa-state", "pii"],
+    }
+    registry = _build(spec, enrollments=cmd)
+    assert registry.domains["users"].commands["enrollments"].sensitivity == "sensitive"

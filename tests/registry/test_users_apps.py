@@ -142,10 +142,14 @@ def test_free_form_rules(registry: Registry) -> None:
     assert reviewed | checked == set(rules)
 
 
-def test_disclose_identifiers_raises(registry: Registry) -> None:
+def test_disclose_identifiers_is_reviewed_on_sensitive_commands(registry: Registry) -> None:
+    # Both commands are sensitive already, so a raise would change nothing (decisions log 5.1,
+    # 2026-11-28): any role allowed them may unmask phone numbers, which get-factor(s) show.
     for name in ("get-enrollments", "get-enrollment"):
-        rule = registry.domains["users"].commands[name].entry.args["disclose_identifiers"].arg_rule
-        assert rule is not None and rule.raises_sensitivity_to == "sensitive"
+        command = registry.domains["users"].commands[name]
+        rule = command.entry.args["disclose_identifiers"].arg_rule
+        assert command.sensitivity == "sensitive"
+        assert rule is not None and rule.reviewed
 
 
 @pytest.mark.parametrize(

@@ -60,7 +60,7 @@ GET_ENROLLMENTS = {
         "user": {"path_param": "userId", "resolve": "user_id"},
         "disclose_identifiers": {
             "query": "discloseIdentifiers",
-            "arg_rule": {"raises_sensitivity_to": "sensitive"},
+            "arg_rule": {"reviewed": "the command is sensitive already"},
             "maxItems": 1,
         },
     },

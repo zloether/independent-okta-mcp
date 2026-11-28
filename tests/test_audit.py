@@ -301,6 +301,27 @@ def test_arg_named_by_a_scrub_rule_is_redacted(registry: Registry, engine: Engin
     assert SECRET not in out.getvalue()
 
 
+def test_structured_arg_values_are_scrubbed(registry: Registry, engine: Engine) -> None:
+    """A credential object sent inside a declared arg (a rejected call) is redacted by key
+    name, as in results, at any depth."""
+    log, out = audit(registry, engine)
+    sent = {
+        "command": "list",
+        "args": {"search": {"client_secret": SECRET, "list": [{"nested": {"password": SECRET}}]}},
+    }
+    got = line(log, out, "okta_groups", sent, Failure(Code.INVALID_ARGUMENTS, "not a string"))
+    assert got["args"] == {
+        "search": {"client_secret": REDACTED, "list": [{"nested": {"password": REDACTED}}]},
+    }
+    assert SECRET not in out.getvalue()
+    # A path whose first key is the arg's own name (`credentials.password.value`). No declared
+    # arg is named `credentials`, so this calls the per-value step directly.
+    assert any(chain[:2] == ("credentials", "password") for chain, _ in engine.scrub.chains)
+    value = {"password": {"value": SECRET}}
+    got = log._value(value, "credentials")  # pyright: ignore[reportPrivateUsage]
+    assert got == {"password": {"value": REDACTED}}
+
+
 def test_hash_mode(registry: Registry, engine: Engine) -> None:
     sent = {"command": "list", "args": {"q": "Staff", "search": 'profile.name eq "Staff"'}}
     log, out = audit(registry, engine, mode="hash")
