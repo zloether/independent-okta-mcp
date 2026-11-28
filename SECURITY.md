@@ -46,4 +46,8 @@ These are documented and accepted, not vulnerabilities. Improvements are still w
 
 ## Review status
 
-The code and its recorded reviews ([decisions log](docs/decisions-log.md)) were produced with AI assistance (Claude Code), directed and checked by the maintainer. No independent security audit has been done. Treat the server accordingly until one has, and until the live checks listed in the [README](README.md#status) are complete.
+The code and its recorded reviews ([decisions log](docs/decisions-log.md)) were produced with AI assistance (Claude Code), directed and checked by the maintainer. Security reviews have been run by AI models from more than one vendor: Anthropic's Claude throughout, and Google's Gemini (an adversarial review of the trust boundaries, 2026-11-28, four findings, all fixed). A model from a different vendor is less likely to share the blind spots of the one that wrote the code, but it is still a model: **no independent human security review has been done.** Treat the server accordingly until one has, and until the live checks listed in the [README](README.md#status) are complete.
+
+## No warranty
+
+independent-okta-mcp is provided "as is", with no guarantee or warranty of any kind, express or implied, including merchantability and fitness for a particular purpose. To the fullest extent the law allows, the author and contributors are not liable for any damage or loss arising from its use, including to your Okta org, its users or its data. Anyone who uses it assumes all risk. Handling reports under this policy, the reviews above and the project's tests are not a promise of security or of fixes. The binding terms are sections 7 (Disclaimer of Warranty) and 8 (Limitation of Liability) of the [LICENSE](LICENSE).
