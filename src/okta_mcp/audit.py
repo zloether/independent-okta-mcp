@@ -36,7 +36,7 @@ from typing import Any, Literal, Protocol, cast
 
 from okta_mcp.auth.principal import Principal
 from okta_mcp.exec.executor import Code, Failure, Success, tool_name
-from okta_mcp.exec.output import REDACTED, ScrubRules
+from okta_mcp.exec.output import REDACTED, ScrubRules, scrub
 from okta_mcp.policy.engine import Engine
 from okta_mcp.registry.loader import Registry
 
@@ -279,7 +279,7 @@ class AuditLog:
                 elif key.lower() in self._redacted:
                     args[key] = REDACTED
                 else:
-                    args[key] = self._value(value)
+                    args[key] = self._value(value, key)
             line["args"] = dict(sorted(args.items()))
             if unknown:
                 line["unknown_args"] = unknown
@@ -318,10 +318,17 @@ class AuditLog:
     def _hash(self, text: str) -> str:
         return "hmac:" + hmac.new(self._key, text.encode(), hashlib.sha256).hexdigest()[:32]
 
-    def _value(self, value: object) -> object:
+    def _value(self, value: object, key: str | None = None) -> object:
         try:
+            if key is not None and self._mode == "full" and isinstance(value, dict | list):
+                # Caller input, not an Okta result, but a credential object passed inside an
+                # arg by mistake gets the same key-name redaction results do, the arg's own
+                # name as the first key (`credentials.password.value`). The JWK members (`q`,
+                # `k`) are redacted here too: over-redaction of rejected input only. A secret
+                # sent as a plain string isn't caught: `hash` mode is for that.
+                value = scrub({key: value}, self._engine.scrub)[key]
             text = json.dumps(value, sort_keys=True, separators=(",", ":"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, AttributeError):  # AttributeError: a non-string key
             return "invalid"
         if self._mode == "hash":
             return self._hash(text)

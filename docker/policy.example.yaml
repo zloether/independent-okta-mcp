@@ -20,6 +20,8 @@ roles:
   helpdesk:
     groups: ["00g1helpdsk000000000"]      # mcp-okta-helpdesk
     allow:
+      # get-enrollments lets the role pass `disclose_identifiers` (unmasked phone numbers,
+      # which get-factors returns anyway).
       users:  ["*", get-factors, get-enrollments]
       groups: ["*"]
       apps:   [list, get, get-users, get-groups]

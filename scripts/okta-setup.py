@@ -395,6 +395,9 @@ class Setup:
         self.todo = self.manual = 0
         self.values: dict[str, str] = {}
         self.group_ids: dict[str, str] = {}
+        """Configured groups that passed their checks: what the tool links."""
+        self.found_ids: set[str] = set()
+        """Every configured group found in Okta, trusted or not: what the rule may hold."""
 
     def _line(self, status: str, what: str, detail: str = "") -> None:
         print(f"  [{status:6}] {what}" + (f": {detail}" if detail else ""))
@@ -487,6 +490,8 @@ class Setup:
         accepted, note = self._rule_groups()
         for name in self.cfg.groups:
             group = self.okta.find("/api/v1/groups", "profile.name", name)
+            if group is not None:
+                self.found_ids.add(group["id"])
             if group is None:
                 body = {"profile": {"name": name, "description": DESCRIPTION}}
                 group = self.fix(
@@ -731,10 +736,19 @@ class Setup:
         else:
             include = policy["conditions"]["clients"]["include"]
             missing = [c for c in client_ids if c not in include]
+            # Both reported, so activating an inactive one doesn't turn on ALL_CLIENTS unseen.
+            # Adding to an inactive one loosens nothing, but `check` would pass while sign-in
+            # fails.
+            issues = []
             if "ALL_CLIENTS" in include:
-                self.problem(what, "applies to ALL_CLIENTS; limit it to approved MCP clients")
-                return  # not trusted: its rule gets no groups
-            elif missing:
+                issues.append("applies to ALL_CLIENTS; limit it to approved MCP clients")
+            if policy.get("status") != "ACTIVE":
+                issues.append(f"status is {policy.get('status')}; activate it")
+            for issue in issues:
+                self.problem(what, issue)
+            if issues:
+                return  # not trusted: no clients added, its rule gets no groups
+            if missing:
                 policy["conditions"]["clients"]["include"] = include + missing
                 self.fix(
                     what,
@@ -799,9 +813,17 @@ class Setup:
                 f"grant types are {grants}, expected authorization_code only "
                 "(refresh tokens are turned on per client app)"
             )
+        if rule.get("status") != "ACTIVE":
+            issues.append(f"status is {rule.get('status')}; activate it")
         scopes = conditions["scopes"]["include"]
-        if cfg.scope not in scopes and "*" not in scopes:
-            issues.append(f"scope {cfg.scope} is not included")
+        expected = [*RULE_SCOPES, cfg.scope]
+        if "*" in scopes:
+            issues.append(f"allows any scope ('*'); limit it to {expected}")
+        else:
+            if cfg.scope not in scopes:
+                issues.append(f"scope {cfg.scope} is not included")
+            if extra := sorted(set(scopes) - set(expected)):
+                issues.append(f"scopes not in config, remove them: {extra}")
         token = rule["actions"]["token"]
         # A token inline hook can rewrite custom claims, `groups` included, after the claim
         # expression has run: whoever runs the hook could give any user any role.
@@ -829,7 +851,7 @@ class Setup:
             issues.append(
                 f"refresh token idle window is {window or 'unlimited'} min, expected ≤{idle_max}"
             )
-        offline = "offline_access" in scopes or "*" in scopes
+        offline = "offline_access" in scopes
         if not offline:
             # Narrower, not wider: reported, but the rule is still trusted.
             self.problem(what, "scope offline_access is not included; Claude Code can't sign in")
@@ -839,6 +861,11 @@ class Setup:
         include = (people.get("groups") or {}).get("include", [])
         if "EVERYONE" in include:
             issues.append(f"applies to EVERYONE; limit it to the {cfg.group_prefix}* groups")
+        # Members of any other group get tokens for the server too. With no role in
+        # `policy.yaml` they reach nothing, but the rule then doesn't say who gets tokens. A
+        # configured group that failed its checks is reported as a group, not here.
+        if extra := sorted(set(include) - self.found_ids - set(group_ids) - {"EVERYONE"}):
+            issues.append(f"includes groups that aren't configured role groups: {extra}")
         for issue in issues:
             self.problem(what, issue)
         if issues:
@@ -892,7 +919,18 @@ class Setup:
                 "are accepted",
             )
         if extra_grants or extra_roles:
-            return  # not trusted: no grants, role or server settings
+            return  # not trusted: no grants, role, Require DPoP or server settings
+        if existing:
+            settings = app["settings"]["oauthClient"]
+            if not settings.get("dpop_bound_access_tokens"):
+                settings["dpop_bound_access_tokens"] = True
+                self.fix(
+                    what,
+                    "turn on Require DPoP",
+                    lambda: self.okta.request("PUT", f"/api/v1/apps/{app['id']}", app),
+                )
+            else:
+                self.ok(what, client_id)
         self.values |= {
             "OKTA_CLIENT_ID": client_id,
             "OKTA_KEY_ID": self.kid,
@@ -953,18 +991,7 @@ class Setup:
             issues.append(f"status is {app['status']}")
         for issue in issues:
             self.problem(what, issue)
-        if issues:
-            return False
-        if not settings.get("dpop_bound_access_tokens"):
-            settings["dpop_bound_access_tokens"] = True
-            self.fix(
-                what,
-                "turn on Require DPoP",
-                lambda: self.okta.request("PUT", f"/api/v1/apps/{app['id']}", app),
-            )
-        else:
-            self.ok(what, app["credentials"]["oauthClient"]["client_id"])
-        return True
+        return not issues
 
     def _grants(self, app_id: str, granted: set[str], existing: str | None) -> None:
         for scope in self.cfg.service_app.scopes:

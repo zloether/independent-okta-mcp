@@ -615,6 +615,33 @@ def test_service_app_with_extra_access_gets_nothing_more(config: Path, widen, ca
     assert "OKTA_CLIENT_ID" not in out
 
 
+@pytest.mark.parametrize(
+    "widen",
+    [
+        lambda okta, app_id: okta.items("oauth2", "v1", "clients", app_id, "roles").append(
+            {"type": "SUPER_ADMIN"}
+        ),
+        lambda okta, app_id: okta.items("api", "v1", "apps", app_id, "grants").append(
+            {"scopeId": "okta.users.manage"}
+        ),
+    ],
+)
+def test_service_app_with_extra_access_is_not_given_dpop(config: Path, widen, capsys) -> None:
+    # okta-setup.md: an app with grants or roles beyond the configured ones gets no Require
+    # DPoP either; the tool doesn't change an app it doesn't trust.
+    okta = FakeOkta()
+    assert run(okta, "apply", config) == 0
+    service = okta.find("api", "v1", "apps", label="okta-mcp service")
+    service["settings"]["oauthClient"]["dpop_bound_access_tokens"] = False
+    widen(okta, service["id"])
+    capsys.readouterr()
+    okta.writes.clear()
+
+    assert run(okta, "apply", config, "--yes") == 1
+    assert [p for _, p in okta.writes if service["id"] in p] == []
+    assert "turn on Require DPoP" not in capsys.readouterr().out
+
+
 def test_existing_service_app_gets_no_new_access(config: Path, capsys) -> None:
     okta = FakeOkta()
     jwk = setup.public_jwk((config.parent / "service.pub.pem").read_bytes())
@@ -952,6 +979,29 @@ def add_group(config: Path) -> None:
                 include=["EVERYONE"]
             ),
             "applies to EVERYONE; limit it to the mcp-okta-* groups",
+        ),
+        (
+            lambda policy, rule: rule["conditions"]["people"]["groups"]["include"].append(
+                "00gextra000000000000"
+            ),
+            "includes groups that aren't configured role groups: ['00gextra000000000000']",
+        ),
+        (
+            lambda policy, rule: rule["conditions"]["scopes"].update(include=["*"]),
+            "allows any scope ('*')",
+        ),
+        (
+            lambda policy, rule: rule["conditions"]["scopes"]["include"].append("other.scope"),
+            "scopes not in config, remove them: ['other.scope']",
+        ),
+        (
+            lambda policy, rule: rule["conditions"]["scopes"]["include"].remove("okta-mcp"),
+            "scope okta-mcp is not included",
+        ),
+        (lambda policy, rule: rule.update(status="INACTIVE"), "status is INACTIVE; activate it"),
+        (
+            lambda policy, rule: policy.update(status="INACTIVE"),
+            "status is INACTIVE; activate it",
         ),
     ],
 )
@@ -1375,3 +1425,32 @@ def test_error_bodies_that_are_not_objects(config: Path, content: bytes, capsys)
     _, http = failing(403, at(AS_PATH), content=content)
     assert setup.run(["check", "--config", str(config)], http=http) == 2
     assert capsys.readouterr().err.splitlines()[0].endswith("HTTP 403")
+
+
+def test_an_inactive_rule_names_no_configured_group_as_extra(config: Path, capsys) -> None:
+    # A configured group the inactive rule can't vouch for is reported as a group (with both
+    # remedies), not as one to remove from the rule.
+    okta = FakeOkta()
+    assert run(okta, "apply", config) == 0
+    for group in okta.items("api", "v1", "groups"):
+        okta.items("api", "v1", "groups", group["id"], "users").append({"id": "00u1member"})
+    okta.find(*rules_path(okta), name=setup.RULE_NAME)["status"] = "INACTIVE"
+    capsys.readouterr()
+
+    assert run(okta, "check", config) == 1
+    out = capsys.readouterr().out
+    assert "status is INACTIVE; activate it" in out
+    assert "aren't configured role groups" not in out
+
+
+def test_an_inactive_all_clients_policy_reports_both(config: Path, capsys) -> None:
+    okta = FakeOkta()
+    assert run(okta, "apply", config) == 0
+    policy = okta.find(*rules_path(okta)[:-2], name=setup.POLICY_NAME)
+    policy["status"] = "INACTIVE"
+    policy["conditions"]["clients"]["include"] = ["ALL_CLIENTS"]
+    capsys.readouterr()
+
+    assert run(okta, "check", config) == 1
+    out = capsys.readouterr().out
+    assert "applies to ALL_CLIENTS" in out and "status is INACTIVE" in out

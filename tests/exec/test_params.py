@@ -72,7 +72,7 @@ def _unpatterned(spec: SpecIndex) -> dict[str, Command]:
                             "user": {"path_param": "userId", "resolve": "user_id"},
                             "disclose_identifiers": {
                                 "query": "discloseIdentifiers",
-                                "arg_rule": {"raises_sensitivity_to": "sensitive"},
+                                "arg_rule": {"reviewed": "the command is sensitive already"},
                             },
                         },
                         "response_override": {"kind": "list", "reason": "V8"},

@@ -127,10 +127,12 @@ commands:
     summary: Authenticator enrollments
     args:
       user: {path_param: userId, resolve: user_id}
-      # Unmasks phone numbers.
+      # Unmasks phone numbers: any role allowed the command may. `get-factors` returns them
+      # unmasked anyway.
       disclose_identifiers:
         query: discloseIdentifiers
-        arg_rule: {raises_sensitivity_to: sensitive}
+        arg_rule:
+          reviewed: "unmasks phone numbers, which get-factors (same data classes) returns in clear"
     response_override: {kind: list, reason: "spec declares one AuthenticatorEnrollment (V8)"}
     view: [id, type, status, name]
     data_classes: [mfa-state, pii]
@@ -143,7 +145,8 @@ commands:
       enrollment: {path_param: enrollmentId, pattern: "^[A-Za-z0-9]{1,64}$"}
       disclose_identifiers:
         query: discloseIdentifiers
-        arg_rule: {raises_sensitivity_to: sensitive}
+        arg_rule:
+          reviewed: "unmasks phone numbers, which get-factor (same data classes) returns in clear"
     data_classes: [mfa-state, pii]
 
   get-classification:

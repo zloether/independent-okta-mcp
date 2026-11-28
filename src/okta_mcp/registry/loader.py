@@ -324,12 +324,23 @@ def _check_args(entry: CommandEntry, op: Operation, errors: list[str]) -> None:
             and arg.allowed_values is None
         ):
             errors.append(f"arg {arg_name}: {arg.param} needs an arg_rule or allowed_values")
-        # `reviewed` records that a filter was looked at; it can't wave through anything else.
+        sensitive = entry.sensitivity == "sensitive"
+        # Sensitivity has two levels, so a raise on a sensitive command is dead: every role
+        # that may run it may pass the argument. Say so with `reviewed` (or `forbidden`).
+        if sensitive and arg.arg_rule is not None and arg.arg_rule.raises_sensitivity_to:
+            errors.append(
+                f"arg {arg_name}: the command is already sensitive, so raises_sensitivity_to "
+                "changes nothing; use reviewed (anyone who may run it may pass it) or forbidden"
+            )
+        # `reviewed` records that a filter was looked at; it can't wave through anything else,
+        # except on a sensitive command, where nothing could raise the call further. Not on
+        # `sortBy` even there: it is an oracle for redacted attributes (attribute_expression).
         if arg.arg_rule is not None and arg.arg_rule.reviewed:
-            if arg.query not in _FILTERS:
+            if arg.query not in _FILTERS and (not sensitive or arg.query in _EXPRESSIONS):
                 errors.append(
                     f"arg {arg_name}: arg_rule reviewed is only for free-form filters "
-                    f"({', '.join(sorted(_FILTERS))}), not {arg.param}"
+                    f"({', '.join(sorted(_FILTERS))}) or arguments of a sensitive command, "
+                    f"not {arg.param}"
                 )
             elif arg.query == "search" and _has_profile(op):
                 # Okta's `search` on such resources matches any profile attribute, custom
