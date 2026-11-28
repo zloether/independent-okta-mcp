@@ -470,10 +470,10 @@ Verify: the page's C section covers both; `/code-review`.
 - [x] Second sweep, whole codebase by hand (2026-11-15): no high or medium finding; four low ones fixed (existing role groups with members in `okta-setup.py`, check 6 for every query argument, `MCP_MAX_TOKEN_AGE` default, a concurrent-callers test), two informational ones left open (decisions log) 🔒
 - [x] Narrow the `.` half of the reserved-literal rule in `exec/params.py` so logins such as `me.smith@…` resolve again: Okta doesn't strip suffixes (`me.json` is a literal), but does strip matrix parameters, so `;` stays refused (2.10 dev-org check, 2026-11-13) 🔒
 
-### 8.2 Compatibility matrix & E2E ☐
-- [ ] Complete `docs/compatibility-matrix.md` for all target clients (Path A)
+### 8.2 Compatibility matrix & E2E ◐
+- [ ] Complete `docs/compatibility-matrix.md` for all target clients (Path A). Only Claude Code is installed on the maintainer's machine (2026-11-28); ChatGPT and the Claude connector connect from their vendors' servers, so they need a deployment with a public URL, and are next
 - [x] `scripts/okta-setup.py check` against a real org that has a role group with members (from the 8.1 second sweep, 2026-11-15; after that change merges and before the public release, user decision): the existing-group check reads `GET /api/v1/groups/{id}/users?limit=200` and the `status` of the managed server, policy and rule, all tested against the in-memory fake only. Confirm a populated group not yet in the rule is reported `manual` with its ID, creation date and member count; that listing its ID under `reviewed_groups` clears it; and that a group already in the rule stays `ok` with members (all three on the dev org, 2026-11-21, see the [decisions log](decisions-log.md))
-- [ ] E2E checklist: groups claim; per-role tool lists; revocation (A: group removal takes effect within one access-token lifetime; B: group removal and role changes at the next refresh, token revocation ends the chain, an expired Okta session doesn't); 429 behavior under load
+- [ ] E2E checklist: groups claim; per-role tool lists; revocation (A: group removal takes effect within one access-token lifetime; B: group removal and role changes at the next refresh, token revocation ends the chain, an expired Okta session doesn't); 429 behavior under load. Done 2026-11-28 for option B (the 7.3 deploy, Claude Code, access tokens cut to 5 minutes): a user in an unmapped role group gets a token and only `okta_status`; a role added or removed, and a group removed, take effect at the next refresh with no browser; revoking tokens ends the chain; signing out of Okta doesn't; the server's per-user limit and Okta's 429 at a 5% share both return `rate_limited` (see the [decisions log](decisions-log.md)). Still to run: A's group removal, and a session that expires rather than one ended by signing out
 
 ### 8.2.1 Live-org CI 🔒 ◐
 Design: §14, §6.4, §12.1 · Depends: 5.x, 7.2, 0.5 · Decided 2026-11-14 (see the [decisions log](decisions-log.md))
@@ -574,9 +574,10 @@ Verify: `docker buildx imagetools inspect` on the `0.1.1` digest lists both plat
 ### 8.5 Beta (`Development Status :: 4 - Beta`, a `0.x` release) ☐
 Depends: 8.4 · Beta tells operators the interface is safe to write policies and config against; it is that promise, more than a quality claim.
 - [ ] Live checks closed: 4.6/0.6 (token refresh against this server; a client other than Claude Code), 8.2's remaining live items, 9.1's IdP and threat events. The README's "Not yet done" row empty, or holding only items accepted as out of scope (user decision, logged)
-- [ ] 7.3: a deployment from the runbook on a clean machine; no runbook step marked **unverified**
+- [x] 7.3: a deployment from the runbook on a clean machine (2026-11-28)
+- [ ] 7.3: no runbook step marked **unverified**
 - [ ] No planned renames of commands, policy file format or environment variables
-- [ ] 8.3's README usage written
+- [x] 8.3's README usage written (2026-11-28)
 
 Verify: the README's status table matches; CI green on the tag.
 
