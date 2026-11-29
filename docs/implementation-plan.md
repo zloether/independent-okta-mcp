@@ -550,7 +550,7 @@ Verify: every release-blocking item ☑ (the open ones above are not); CI green 
 
 The user-accepted open items (4.6/0.6, 7.3, 8.2, the independent review, 8.3's README usage) carry to 8.5 and 8.6, not 8.4.
 
-Status moves pair the classifier, the README's status and `tests/test_package_metadata.py` in one version bump, as 8.4 did (gates: user decision, 2026-11-23). The independent review is no longer a gate for 8.5 or 8.6 (user decision, 2026-11-29). **Open, for 8.5's version bump:** the README's "Don't point it at a production org" and `SECURITY.md`'s "Treat the server accordingly until one has" were tied to that review, so their condition can no longer be met; Beta's bump decides their replacement wording (the no-independent-review disclosure stays).
+Status moves pair the classifier, the README's status and `tests/test_package_metadata.py` in one version bump, as 8.4 did (gates: user decision, 2026-11-23). The independent review is no longer a gate for 8.5 or 8.6 (user decision, 2026-11-29). **Decided for 8.5's version bump** (user decision, 2026-11-29): the README's "Don't point it at a production org" and `SECURITY.md`'s "Treat the server accordingly until one has" go; the no-independent-review disclosure stays.
 
 ### 8.4.1 Multi-arch image (`0.1.1`) 🔒 ☑
 Design: §11.1, §11.2, §11.5 · Depends: the 0.1.0 follow-up (compose and runbook on `0.1.0`'s digest) · `0.1.0` is `linux/amd64` only because `release.yml` never set `platforms:` (decisions log, 2026-11-24). Ship `linux/amd64` + `linux/arm64` as `0.1.1`; `0.1.0`'s digest can't change (user decision). `0.1.1` prepared 2026-11-24 (version, `uv.lock`, changelog), released the same day (run `45387537988`); the compose example and runbook run its digest.
@@ -578,6 +578,7 @@ Depends: 8.4 · Beta tells operators the interface is safe to write policies and
 - [ ] 7.3: no runbook step marked **unverified**
 - [ ] No planned renames of commands, policy file format or environment variables
 - [x] 8.3's README usage written (2026-11-28)
+- [ ] In the version bump: classifier `Development Status :: 4 - Beta`; the README's status line says Beta, suitable for initial production use, and drops "Don't point it at a production org"; `SECURITY.md`'s review status drops "Treat the server accordingly until one has" (both keep the no-independent-review disclosure and the no-warranty text); `tests/test_package_metadata.py` pins the new pair
 
 Verify: the README's status table matches; CI green on the tag.
 
