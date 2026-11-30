@@ -1,0 +1,63 @@
+# Versioning and compatibility
+
+What a release may change, and how you hear about it. For operators who write policies, config and automation against the server. Which releases get security fixes is in [`SECURITY.md`](../SECURITY.md#supported-versions); how to upgrade is [runbook §4.1](runbook.md#41-upgrade).
+
+## The rules
+
+Versions are `MAJOR.MINOR.PATCH` ([PEP 440](https://peps.python.org/pep-0440/)).
+
+| Release | Before `1.0` (now) | From `1.0` |
+|---|---|---|
+| Patch (`0.2.0` → `0.2.1`) | No breaking change, no new command | No breaking change, no new command |
+| Minor (`0.2` → `0.3`) | May break; each break listed | No breaking change |
+| Major (`1` → `2`) | — | May break; only what was deprecated first |
+
+Two exceptions, in any release:
+
+- **Security fixes.** A fix may refuse what was allowed: a command, an argument value or a field a role could reach and shouldn't have. `0.1.0`'s `expand` fix was one. It is listed under **Security** with what to check.
+- **Okta.** The server reads Okta's API as it is. When Okta changes or retires an endpoint, a field or an error, the matching command changes with it, and the changelog says so.
+
+From `1.0`, anything to be removed or changed in a breaking way is first listed under **Deprecated** in a minor release, and keeps working until the next major release.
+
+## What counts as breaking
+
+The interface is what an operator configures and what a user, client or log pipeline relies on. A change is breaking if a policy, config or client that worked before stops working, or works differently, after the upgrade.
+
+| Surface | Breaking | Not breaking |
+|---|---|---|
+| Tools and commands: `okta_<domain>`, `okta_help`, `okta_status`, command names | Removing or renaming one | Adding one (but see [New commands and `"*"`](#new-commands-and-)) |
+| Arguments | Removing or renaming one; making one required; accepting fewer values or types; changing a default's meaning | Adding an optional one; accepting more values |
+| Results ([design §7.1](design/mcp-server.md#71-response-envelope)) | Removing or renaming an envelope field, or a field of a command's default view; changing its type | Adding a field; changing result text, ordering or table layout the envelope already describes |
+| Error codes ([design §5.5](design/mcp-server.md#55-error-model)) | Removing or renaming a `code`; returning a different `code` for the same failure | A new `code` for a new failure; changing `message` text |
+| Policy file ([design §9.3](design/mcp-server.md#93-policy-file)) | A policy that loads today failing to load; the same policy granting less | A new optional key; a new `version` the server also accepts alongside the old one |
+| Config ([design §11.3](design/mcp-server.md#113-configuration-reference)): environment variables, CLI flags (`--check`, `--stdio`), exit codes | Removing or renaming one; changing a default so the same config behaves differently | Adding one with a default that keeps today's behavior |
+| HTTP: `/mcp`, `/healthz`, `/readyz`, the protected-resource metadata paths; supported MCP protocol revisions | Removing a path or a supported revision; changing what a health check returns for the same state | Supporting a new revision |
+| Container: image name, port `8080`, uid/gid `10001`, read-only root filesystem, file paths in the runbook | Any of these changing | A new optional mount |
+| Logs: audit log fields ([runbook §4.6](runbook.md#46-audit-log)), operational event names ([runbook §4.7](runbook.md#47-operational-logs-and-alerts)) | Removing or renaming a field or event; changing a field's type | Adding a field or event; changing log message text |
+| Okta side: `OKTA_SCOPES`, the service app's admin roles, `okta-setup.py` and `terraform/okta/` inputs | An existing command needing a new scope or a broader role; removing or renaming an input | A new command or domain needing a new scope (it shows as `unavailable` until granted) |
+
+**Not part of the interface:** the Python modules (there is no library API), the MCP guides under `okta://guide/`, tool descriptions and help text, log message wording, and byte budgets and truncation points.
+
+## New commands and `"*"`
+
+Wildcards are expanded against the registry of the version that runs, so **an upgrade can widen what a role may call**, without a breaking change and without a policy edit:
+
+- `"*"` as a command (`users: ["*"]`) grants every normal command in the domain, including ones a later release adds.
+- `"*"` as a domain (`"*": ["*"]`) does the same in every domain, including a new domain, once `OKTA_SCOPES` has its scope (until then its commands show as `unavailable`).
+- A domain in the role's `include_sensitive` (or `include_sensitive: ["*"]`) extends that to new **sensitive** commands there. Without it, a new sensitive command reaches a role only by name.
+
+New commands come only in minor or major releases, never a patch, and each is listed under **Added** with its domain and its sensitivity. Before upgrading, read **Added** for each domain where a role allows `"*"` (every domain, for a role with a `"*"` domain); if a role shouldn't have a new command, list the commands it should have instead of `"*"`, or add a `deny`.
+
+## How changes are announced
+
+The [changelog](../CHANGELOG.md), per release:
+
+- **Added**, **Changed**, **Deprecated**, **Removed**, **Security** ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/)).
+- Every breaking entry starts with **Breaking:** and says what to change.
+- A release with no breaking change says so in its first line.
+
+`okta-mcp --check` against your live policy, with the new image, catches a renamed or removed command, or a policy the new loader refuses, before the new server takes traffic ([runbook §4.1](runbook.md#41-upgrade)). It does not catch a `"*"` widening, a changed default or a changed result.
+
+## Security fixes and breaking changes
+
+Only the latest release gets fixes ([`SECURITY.md`](../SECURITY.md#supported-versions)), and every release is tagged from `main`. Before `1.0`, then, a security fix can arrive in a minor release that also carries breaking changes, and taking the fix means taking those too. To keep that rare, breaking changes are released soon after they merge rather than held on `main`, and a security fix found while breaking changes are unreleased ships in their release, with both listed.

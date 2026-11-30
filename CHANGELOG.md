@@ -1,8 +1,12 @@
 # Changelog
 
-Changes an operator or user of the server would notice. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Design and review history is in the [decisions log](docs/decisions-log.md).
+Changes an operator or user of the server would notice. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); what counts as breaking, and how it is marked, is in [`docs/versioning.md`](docs/versioning.md). Design and review history is in the [decisions log](docs/decisions-log.md).
 
 ## Unreleased
+
+### Added
+
+- `docs/versioning.md`: what a release may change before and from `1.0`, what counts as breaking (commands, arguments, results, error codes, policy file, config, endpoints, container, logs, Okta-side requirements), and that a role allowing `"*"` in a domain gets commands a later release adds there. From the next release, breaking entries start with **Breaking:**, and a release with none says so.
 
 ### Changed
 

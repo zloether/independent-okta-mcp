@@ -228,3 +228,38 @@ def test_links_to_docs_resolve(doc: Path) -> None:
         elif anchor not in _anchors(path):
             broken.append(f"{target}#{anchor}")
     assert broken == []
+
+
+CHANGELOG = ROOT / "CHANGELOG.md"
+# docs/versioning.md "How changes are announced": the marking starts with the release after 0.2.0.
+_MARKED_FROM = (0, 2, 1)
+
+
+def _changelog_sections() -> list[tuple[str, str]]:
+    parts = re.split(r"^## (.+)$", CHANGELOG.read_text(encoding="utf-8"), flags=re.M)
+    return list(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def test_changelog_uses_only_the_versioning_headings() -> None:
+    allowed = {"Added", "Changed", "Deprecated", "Removed", "Security"}
+    used = set(re.findall(r"^### (.+)$", CHANGELOG.read_text(encoding="utf-8"), re.M))
+    assert used - allowed == set()
+
+
+def test_marked_releases_say_whether_they_break() -> None:
+    unmarked = []
+    for title, body in _changelog_sections():
+        match = re.match(r"(\d+)\.(\d+)\.(\d+) - \d{4}-\d{2}-\d{2}$", title)
+        if not match or tuple(int(n) for n in match.groups()) < _MARKED_FROM:
+            continue
+        first = next((line for line in body.splitlines() if line.strip()), "")
+        if "**Breaking:**" not in body and "no breaking change" not in first.lower():
+            unmarked.append(title)
+    assert unmarked == []
+
+
+def test_marked_releases_check_is_not_vacuous() -> None:
+    # The Unreleased section and the 0.2.0 release exist, so the parser finds sections.
+    titles = [title for title, _ in _changelog_sections()]
+    assert "Unreleased" in titles
+    assert any(t.startswith("0.2.0 - ") for t in titles)

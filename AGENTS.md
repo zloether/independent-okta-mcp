@@ -14,6 +14,7 @@ Rules for agents working in this repo. Loaded every session: keep it to what eve
 | [`docs/releasing.md`](docs/releasing.md) | Changing `release.yml`, `scripts/release-verify.py` or the release steps (human doc: update it with them) |
 | [`docs/agents/subagents.md`](docs/agents/subagents.md) | Before delegating to a subagent |
 | [`docs/runbook.md`](docs/runbook.md), [`docs/deployment-scenarios.md`](docs/deployment-scenarios.md), [`docs/okta-setup.md`](docs/okta-setup.md), [`docs/compatibility-matrix.md`](docs/compatibility-matrix.md), [`docs/comparison.md`](docs/comparison.md), [`CHANGELOG.md`](CHANGELOG.md) | Changing operator-visible behavior (human docs: update them with it) |
+| [`docs/versioning.md`](docs/versioning.md) | Changing anything its "What counts as breaking" table lists: start the changelog entry with **Breaking:** (from `1.0`, deprecate first) |
 
 ## Working a step
 
