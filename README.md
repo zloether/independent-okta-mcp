@@ -22,6 +22,7 @@ What is left is tracked in the [plan](https://github.com/zloether/independent-ok
 
 ## Read more
 
+- [Compared with Okta's MCP server](https://github.com/zloether/independent-okta-mcp/blob/main/docs/comparison.md): when to use Okta's own server instead, and how they differ
 - [Okta setup](https://github.com/zloether/independent-okta-mcp/blob/main/docs/okta-setup.md): prerequisites (API Access Management), clients, service app
 - [Deployment scenarios](https://github.com/zloether/independent-okta-mcp/blob/main/docs/deployment-scenarios.md): where to host it, internal or internet-facing, one host or replicated
 - [Runbook](https://github.com/zloether/independent-okta-mcp/blob/main/docs/runbook.md): deploy, operate, rotate, kill switch

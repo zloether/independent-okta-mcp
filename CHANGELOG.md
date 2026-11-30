@@ -12,6 +12,7 @@ Beta: suitable for initial production use, with no warranty (the README and `SEC
 
 - The README's status is Beta; it no longer warns against pointing the server at a production org. `SECURITY.md` keeps the no-independent-human-review disclosure and the no-warranty terms.
 - The compatibility matrix covers the Claude connector (claude.ai) and ChatGPT (developer mode), with how to configure each. Switching users within one Claude Code session can leave the first user's tool list in place; the server still checks every call.
+- `docs/comparison.md`, linked from the README: when to use Okta's own MCP server instead, and how the two differ.
 - Runbook: the rate-limit menu paths are corrected, and key rotation with `terraform/okta/` is checked (no gap; the apply removes the old key).
 
 - `docker/compose.example.yaml` and runbook §1 run `0.1.1`, `ghcr.io/zloether/independent-okta-mcp:0.1.1`, pinned by its index digest, which runs natively on ARM hosts (an arm64 Mac, Graviton); the `platform: linux/amd64` note is gone.
