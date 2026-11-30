@@ -178,8 +178,9 @@ def limit_fields(value: Any, limit: FieldLimit) -> Any:
     Keys match ignoring case, as Okta reads attribute names in searches and as the redaction
     rules match, so a limit and an expression can't disagree on what a name means. An array on
     the way applies the rest of the path to each object in it, as `pick` reads it; any other
-    value on the way is dropped, and so is a member left with nothing (`None`, `[]` or `{}`), so a hidden array's length doesn't show. An
-    empty limit leaves an empty object; a value that isn't an object or an array is `None`."""
+    value on the way is dropped, and so is a member left with nothing (`None`, `[]` or `{}`),
+    so a hidden array's length doesn't show. An empty limit leaves an empty object; a value
+    that isn't an object or an array is `None`."""
     if isinstance(value, list):
         kept = (limit_fields(v, limit) for v in cast(list[Any], value))
         return [v for v in kept if v is not None]
