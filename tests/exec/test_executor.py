@@ -657,6 +657,9 @@ async def test_users_get_answers_an_id_only_with_that_user(ex: Executor, okta: O
     okta.override = shortname
     out = await run(ex, who(READERS), "users", "get", args={"user": lookalike})
     assert failed(out, Code.NOT_FOUND).message == NOT_FOUND
+    # An ID nobody has answers the same, so the two can't be told apart.
+    out = await run(ex, who(READERS), "users", "get", args={"user": "00u1nobody0000000000"})
+    assert failed(out, Code.NOT_FOUND).message == NOT_FOUND
     out = await run(ex, who(READERS), "users", "get", args={"user": ALICE})
     assert out["item"]["id"] == ALICE
 

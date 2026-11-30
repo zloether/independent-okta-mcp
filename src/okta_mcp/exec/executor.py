@@ -263,6 +263,15 @@ def _gets_user(command: Command) -> bool:
     return command.handler is None and command.op().operation_id == "getUser"
 
 
+def _id_shaped(command: Command, args: Mapping[str, Any]) -> bool:
+    return any(
+        arg.path_param is not None
+        and isinstance(value := args.get(name), str)
+        and USER_ID.fullmatch(value) is not None
+        for name, arg in command.entry.args.items()
+    )
+
+
 def _same_user(command: Command, args: Mapping[str, Any], body: Any) -> None:
     """`users get` with a value shaped like a user ID answers only with that user. Okta's
     getUser also reads the value as a login shortname, so a login whose local part merely looks
@@ -633,7 +642,14 @@ class Executor:
         if body is None:
             args = await self._resolved(command, options)
             url, params = build_request(command, args, self._org_url)
-            response = await self._client.get(url, params)
+            try:
+                response = await self._client.get(url, params)
+            except UpstreamError as e:
+                # An ID nobody has answers as an ID someone's login merely looks like
+                # (`_same_user`), so neither tells whether such a login exists.
+                if e.status == 404 and _gets_user(command) and _id_shaped(command, args):
+                    raise NotFound(NOT_FOUND) from None
+                raise
             body = json_body(response)
             if body is None:
                 raise UpstreamError(response.status_code, "Okta's response is not JSON")
