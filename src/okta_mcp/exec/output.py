@@ -1,6 +1,9 @@
-"""Per-item output options (design §7.2, T1 D4-D6): secret scrub → `links` → `select`/view or prune.
+"""Per-item output options (design §7.2, T1 D4-D6): secret scrub → field limit → `links` →
+`select`/view or prune.
 
 Scrubbing always runs first, on the whole item, so no later option can expose a scrubbed field.
+The field limit (embedded mode's `Allow.fields`, `okta_mcp.embed`) runs next, for the same
+reason: `select`, `"*"` and `links` only ever choose from what is left.
 """
 
 from dataclasses import dataclass
@@ -152,12 +155,68 @@ def _pick(value: Any, keys: list[str]) -> Any:
     return None
 
 
-def render(item: Any, rules: ScrubRules, *, links: bool, cols: tuple[str, ...] | None) -> Any:
+FieldLimit = tuple[tuple[str, ...], ...]
+"""Allowed dotted paths, split into keys (`field_limit`)."""
+
+
+def field_limit(paths: tuple[str, ...]) -> FieldLimit:
+    """`paths` as a `FieldLimit`. Raises `ValueError` for a path with an empty segment, a
+    `*`, or whitespace at either end of a segment: a limit must say exactly what it allows."""
+    out: list[tuple[str, ...]] = []
+    for path in paths:
+        if not isinstance(path, str):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise ValueError("a field limit holds dotted path strings")
+        keys = tuple(path.split("."))
+        if any(not k or k != k.strip() or k == WHOLE for k in keys):
+            raise ValueError(f"not a dotted field path: {path!r}")
+        out.append(keys)
+    return tuple(out)
+
+
+def limit_fields(value: Any, limit: FieldLimit) -> Any:
+    """A copy of `value` with only the members at `limit` paths (and everything under them).
+    Keys match ignoring case, as Okta reads attribute names in searches and as the redaction
+    rules match, so a limit and an expression can't disagree on what a name means. An array on
+    the way applies the rest of the path to each object in it, as `pick` reads it; any other
+    value on the way is dropped, and so is a member left with nothing (`None`, `[]` or `{}`),
+    so a hidden array's length doesn't show. An empty limit leaves an empty object; a value
+    that isn't an object or an array is `None`."""
+    if isinstance(value, list):
+        kept = (limit_fields(v, limit) for v in cast(list[Any], value))
+        return [v for v in kept if v is not None]
+    if not isinstance(value, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key, v in cast(dict[str, Any], value).items():
+        k = key.lower()
+        rest = [p[1:] for p in limit if p[0].lower() == k]
+        if not rest:
+            continue
+        if any(not r for r in rest):
+            out[key] = v  # the whole member is allowed
+        else:
+            narrowed = limit_fields(v, tuple(rest))
+            if narrowed is not None and narrowed != [] and narrowed != {}:
+                out[key] = narrowed
+    return out
+
+
+def render(
+    item: Any,
+    rules: ScrubRules,
+    *,
+    links: bool,
+    cols: tuple[str, ...] | None,
+    fields: FieldLimit | None = None,
+) -> Any:
     """`item` as output: a row of `cols` values (cells keep `null`, so columns never shift), or
     with `cols` `None` the pruned whole object. A `link_href` column is read from the scrubbed
     item whatever `links` says: it is an explicit ask for one URL, which `links: true` would
-    show anyway (users get-linked-objects returns nothing else)."""
+    show anyway (users get-linked-objects returns nothing else). With `fields`, only those
+    paths survive, before anything else reads the item (`limit_fields`)."""
     item = scrub(item, rules)
+    if fields is not None:
+        item = limit_fields(item, fields)
     stripped = item if links else strip_links(item)
     if cols is None:
         return prune(stripped)

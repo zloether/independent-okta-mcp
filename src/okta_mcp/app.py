@@ -132,7 +132,7 @@ READY_LOG_EVERY = 60.0
 and `/mcp` call it on every request, which senders control."""
 
 
-def _ready_or_not(
+def ready_or_not(
     ready: Callable[[], bool], monotonic: Callable[[], float] = time.monotonic
 ) -> Callable[[], bool]:
     """`ready`, with an exception counted as not ready (logged by type and frames, at most once
@@ -219,7 +219,7 @@ def _gate_endpoint(
     app.router.routes.remove(prm[0])
 
 
-def _health_routes(ready: Callable[[], bool]) -> list[Route]:
+def health_routes(ready: Callable[[], bool]) -> list[Route]:
     """Unauthenticated and data-free (§11.4). `/readyz` asks `ready()`, which reads state
     (e.g. whether the JWKS is loaded) and never fetches."""
 
@@ -268,8 +268,8 @@ def build_app(runtime: Runtime, config: Config, verifier: Verifier) -> Starlette
     if config.public_url is None or config.issuer is None:
         raise ValueError("Config without MCP_PUBLIC_URL or MCP_ISSUER")
     server = mcp_server(runtime, http_principal)
-    can_verify = _ready_or_not(verifier.ready)
-    has_token = _ready_or_not(runtime.tokens.ready)
+    can_verify = ready_or_not(verifier.ready)
+    has_token = ready_or_not(runtime.tokens.ready)
     mcp = server.streamable_http_app(
         streamable_http_path=MCP_PATH,
         stateless_http=True,
@@ -287,7 +287,7 @@ def build_app(runtime: Runtime, config: Config, verifier: Verifier) -> Starlette
     _gate_endpoint(mcp, can_verify, scope=config.required_scope, public_url=config.public_url)
     return Starlette(
         routes=[
-            *_health_routes(lambda: can_verify() and has_token()),
+            *health_routes(lambda: can_verify() and has_token()),
             *prm_routes(config.public_url, config.issuer, config.required_scope),
             Mount("", app=mcp),
         ],

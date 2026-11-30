@@ -9,6 +9,7 @@ Start with the guide for what you're doing. The project overview is the [top-lev
 | [`okta-setup.md`](okta-setup.md) | Setting up the Okta side: API Access Management, role groups, client apps, the service app. Covers `scripts/okta-setup.py` and `terraform/okta/` |
 | [`deployment-scenarios.md`](deployment-scenarios.md) | Choosing where and how to host: internal or internet-facing, one host or replicated |
 | [`runbook.md`](runbook.md) | Deploying, operating, rotating keys, the kill switch |
+| [`embedding.md`](embedding.md) | Running the server inside your own Python app, behind your own identity provider and permission service |
 | [`compatibility-matrix.md`](compatibility-matrix.md) | Connecting an MCP client, and which clients have been tried |
 
 ## How it's built

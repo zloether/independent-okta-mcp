@@ -31,7 +31,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.6 (8.5 done: `0.2.0` Beta released; next 8.6 Stable) | ◐ |
 | 9. Composite commands (before 8.4) | 9.1 | ☑ |
-| 10. Post-v1 enhancements (not release-blocking) | 10.1–10.3 | ◐ |
+| 10. Post-v1 enhancements (not release-blocking) | 10.1–10.4 | ◐ |
 
 **Ordering note vs design §15:** the MCP server (Phase 4) comes *before* bulk registry authoring (Phase 5), so two pilot domains run end to end early and every later registry entry can be smoke-tested through the real server.
 
@@ -591,6 +591,8 @@ Depends: 8.5
 - [x] ~~8.3.1's independent security review of the 🔒 paths~~: dropped as a gate (user decision, 2026-11-29); the README and `SECURITY.md` keep the no-independent-review disclosure
 - [x] A written compatibility policy (deprecate before removing; breaking changes only in a major version); `SECURITY.md`'s support statement re-checked against how releases have gone. Done 2026-11-30: [`versioning.md`](versioning.md); the changelog marks breaking entries from the release after `0.2.0` (`tests/test_docs_drift.py`); `SECURITY.md` now says a pre-`1.0` security fix may come with breaking changes, since only the latest release is supported and releases are tagged from `main`
 - [ ] Time against a real org without a breaking fix (a few `0.x` Beta patch releases)
+- [x] `okta_mcp.embed` (10.4) joins the `1.0` interface (user decision, 2026-11-30); provisional until then
+- [ ] At the `1.0` release: drop "provisional" from `versioning.md` and `embedding.md`, and say in the changelog that `okta_mcp.embed` is now covered like the rest of the interface
 
 Verify: CI green on the tag.
 
@@ -672,6 +674,26 @@ Design: §6.5, §13, §11.4 · Depends: 6.2, 7.3
 - [x] Cross-reference from the `MCP_OKTA_MAX_INFLIGHT` / `MCP_REQUESTS_PER_MINUTE` entries in the config docs (§11.3)
 
 Verify: runbook has the sizing section with a derivation method (not a hardcoded vendor table) and a tuning note; config-var docs link to it.
+
+### 10.4 Embedded mode: custom identity and authorization 🔒 ◐
+Design: §8.7, §9.4, §7.2 · Depends: 4.2, 3.2, 2.10 · Doc: [`embedding.md`](embedding.md)
+
+**Problem.** Running behind an identity-aware MCP gateway with an organization's own permission system meant forking the auth and policy layers. Requested as one documented Python factory with an identity provider (the whole HTTP request, no `groups` claim) and an authorization provider (async, target- and field-aware), reusing the rest unchanged.
+
+First milestone (this step):
+- [x] `okta_mcp.embed`: `build_app`, `Caller`, `Allow`, `AuthorizationRequest`, the two provider protocols, `ConfigError`, `Request`; the module's `__all__` is the supported interface (`versioning.md`)
+- [x] Discovery from `visible()` per request (`Principal.grants`); `authorize()` again before every call, a resumed page included; refusal, exception, timeout or no decision sends nothing to Okta
+- [x] Field limit after scrubbing, before `links`/`select`/view; `select: "*"` can't widen it
+- [x] Expression and sensitivity-raising args refused in this mode (no way yet to grant attributes)
+- [x] Vendor-neutral example (`examples/embedded/`) importing only `okta_mcp.embed`; acceptance test: one caller gets the approved fields, another is refused before Okta is called
+- [x] Standalone OAuth and policy tests unchanged and passing
+- [x] Searches under a field limit: expressions may name only returned fields; `q` and reviewed matches only without a limit (`exec/authorize.within_limit`)
+- [x] A login is decided again by the ID it names (`AuthorizationRequest.resolved`), for simple and composite commands; a resumed call gets it from its cursor
+- [x] Cursors sealed (AES-GCM) in embedded mode; audit `reason: provider_refused`
+- [x] Interface marked provisional until `1.0`, when it joins the interface (8.6)
+- [ ] Later: a way to grant sensitivity-raising args
+
+Verify: `uv run pytest tests/test_embed.py` plus the standard checks; `/code-review` and `/security-review` (identity, authorization and egress).
 
 ---
 

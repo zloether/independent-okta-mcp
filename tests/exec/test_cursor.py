@@ -685,3 +685,46 @@ async def test_after_skips_only_in_the_first_page_and_closes_its_source() -> Non
     assert (await anext(skipped))[0] == "/p?a=1:1"
     await skipped.aclose()
     assert closed
+
+
+# --- sealed (embedded mode) ---
+
+
+@pytest.fixture
+def sealed(clock: Clock) -> Cursors:
+    return Cursors(KEY, clock=clock, seal=True)
+
+
+def test_sealed_round_trip_hides_the_payload(sealed: Cursors) -> None:
+    cursor = sealed.issue(PAGE, 36, **ISSUED)
+    assert sealed.open(cursor, **BOUND) == Resume({"groupId": GROUP}, "after=00u9&limit=200", 37)
+    raw = base64.urlsafe_b64decode(cursor.partition(".")[0] + "==")
+    assert GROUP.encode() not in raw
+    assert b"after=" not in raw
+    # A fresh nonce per cursor: the same position never gives the same text.
+    assert sealed.issue(PAGE, 36, **ISSUED) != cursor
+
+
+def test_sealed_and_plain_cursors_dont_open_each_other(cursors: Cursors, sealed: Cursors) -> None:
+    with pytest.raises(CursorError):
+        sealed.open(cursors.issue(PAGE, 0, **ISSUED), **BOUND)
+    with pytest.raises(CursorError):
+        cursors.open(sealed.issue(PAGE, 0, **ISSUED), **BOUND)
+
+
+def test_a_signed_but_unsealed_payload_is_refused(sealed: Cursors, clock: Clock) -> None:
+    """A holder of the HMAC tag alone (or of the key without the sealing step) gets nothing."""
+    payload = {
+        "v": 1,
+        "u": BOUND["uid"],
+        "t": BOUND["tool"],
+        "c": BOUND["command"],
+        "a": "x",
+        "p": {"groupId": GROUP},
+        "q": "",
+        "s": 0,
+        "e": int(clock.now) + 60,
+    }
+    for raw in (json.dumps(payload).encode(), b"short", b""):
+        with pytest.raises(CursorError):
+            sealed.open(sign(raw), **BOUND)

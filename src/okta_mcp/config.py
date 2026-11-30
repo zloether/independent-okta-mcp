@@ -26,6 +26,7 @@ from pydantic import (
     SecretBytes,
     SecretStr,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -110,8 +111,33 @@ def _readable(path: Path) -> bool:
         return False
 
 
+_NOT_EMBEDDED = frozenset(
+    {
+        "public_url",
+        "issuer",
+        "audience",
+        "required_scope",
+        "allowed_client_ids",
+        "groups_claim",
+        "max_token_age",
+        "policy_file",
+        "host",
+        "port",
+        "trust_proxy",
+        "dev_mode",
+        "dev_principal_file",
+    }
+)
+"""`Config` fields embedded mode refuses (`Config.embedded`)."""
+
+
 class Config(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+    embedded: bool = False
+    """Set by `load_config(embedded=True)` for `okta_mcp.embed`, never from the environment:
+    the embedder's providers replace the OAuth verifier and the policy file. First, so field
+    validators can read it."""
 
     env: Literal["development", "production"] = Field("development", alias="MCP_ENV")
     public_url: str | None = Field(None, alias="MCP_PUBLIC_URL")
@@ -125,7 +151,8 @@ class Config(BaseModel):
     """Oldest `iat` accepted (s). A removed group or a deactivated user takes effect when the
     token expires, so this bounds that delay whatever lifetime the authorization server gives
     (the setup tools cap it at 30 min; Okta allows a day)."""
-    policy_file: Path = Field(alias="MCP_POLICY_FILE")
+    policy_file: Path | None = Field(None, alias="MCP_POLICY_FILE", validate_default=True)
+    """Required except in embedded mode, where it is refused."""
     cursor_key: Annotated[SecretBytes, BeforeValidator(_cursor_key)] = Field(alias="MCP_CURSOR_KEY")
     allowed_origins: CommaList = Field((), alias="MCP_ALLOWED_ORIGINS")
     """Canonical origins, as `_url(origin_only=True)` returns them."""
@@ -183,6 +210,15 @@ class Config(BaseModel):
         # also decodes `%2e`, expands `127.1` and the like.
         if str(AnyHttpUrl(v)) != v:
             raise ValueError("must be in canonical form (no encoded or shorthand host)")
+        return v
+
+    @field_validator("policy_file")
+    @classmethod
+    def _policy_required(cls, v: Path | None, info: ValidationInfo) -> Path | None:
+        # A field check, not `_cross_variable`'s, so it is listed with the other missing
+        # variables (which stop the model checks from running).
+        if v is None and not info.data.get("embedded", False):
+            raise ValueError("required")
         return v
 
     @field_validator("audit_log")
@@ -250,12 +286,22 @@ class Config(BaseModel):
                 errors.append("MCP_PUBLIC_URL: http refused when MCP_ENV=production")
             if any(o.startswith("http:") for o in self.allowed_origins):
                 errors.append("MCP_ALLOWED_ORIGINS: http refused when MCP_ENV=production")
+        if self.embedded:
+            # Each of these would look as if it applied, and none does: identity and
+            # authorization are the embedder's providers', and the embedder serves the app.
+            # Refused if set at all, even to its default.
+            for name in sorted(
+                f.alias
+                for field, f in Config.model_fields.items()
+                if field in _NOT_EMBEDDED and field in self.model_fields_set and f.alias
+            ):
+                errors.append(f"{name}: not used when embedded; unset it")
         if self.dev_mode:
             if self.env == "production":
                 errors.append("MCP_DEV_MODE: refused when MCP_ENV=production")
             if self.dev_principal_file is None:
                 errors.append("MCP_DEV_PRINCIPAL_FILE: required when MCP_DEV_MODE is on")
-        else:
+        elif not self.embedded:
             # Dev mode has no HTTP auth, so these are needed only outside it.
             for name, value in [
                 ("MCP_PUBLIC_URL", self.public_url),
@@ -301,7 +347,11 @@ def _messages(e: ErrorDetails) -> list[str]:
     msg = "required" if e["type"] == "missing" else e["msg"].removeprefix("Value error, ")
     if not e["loc"]:  # `_cross_variable`: already one "NAME: problem" per line
         return msg.split("\n")
-    return [f"{e['loc'][0]}: {msg}"]
+    name = e["loc"][0]
+    # A validated default (`validate_default`) is reported by field name, not alias.
+    if isinstance(name, str) and (field := Config.model_fields.get(name)) and field.alias:
+        name = field.alias
+    return [f"{name}: {msg}"]
 
 
 def _secrets_from_files(env: Mapping[str, str], raw: dict[str, str]) -> list[str]:
@@ -324,20 +374,20 @@ def _secrets_from_files(env: Mapping[str, str], raw: dict[str, str]) -> list[str
     return errors
 
 
-def load_config(environ: Mapping[str, str] | None = None) -> Config:
+def load_config(environ: Mapping[str, str] | None = None, *, embedded: bool = False) -> Config:
     """Build the config from `environ` (default `os.environ`); raise `ConfigError` listing
-    every problem."""
+    every problem. `embedded` is for `okta_mcp.embed` (`Config.embedded`)."""
     env = os.environ if environ is None else environ
     raw = {name: v for name in _NAMES if (v := env.get(name, "").strip())}
     # Reported alone: validating without the secret would add misleading "required" errors.
     if errors := _secrets_from_files(env, raw):
         raise ConfigError(errors)
     try:
-        config = Config.model_validate(raw)
+        config = Config.model_validate({**raw, "embedded": embedded})
     except ValidationError as e:
         errors = [m for d in e.errors(include_url=False, include_input=False) for m in _messages(d)]
     else:
-        if config.allowed_client_ids == ("*",):
+        if config.allowed_client_ids == ("*",) and not embedded:
             log.warning("MCP_ALLOWED_CLIENT_IDS is '*': tokens from any client of the issuer pass")
         return config
     # Raised outside `except`, so the ValidationError, whose text includes input values (i.e.

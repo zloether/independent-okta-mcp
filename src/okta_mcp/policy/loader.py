@@ -89,6 +89,33 @@ def build_policy(doc: Any, registry: Registry, scrub: ScrubRules | None = None) 
     return Policy(MappingProxyType(roles), tuple(_warnings(parsed, roles, registry)), scrub)
 
 
+EMBEDDED_ROLE = "embedded"
+EMBEDDED_GROUP = "embedded"
+"""The one group every embedded-mode principal holds. Not an Okta group ID, so a policy file
+can never name it (`RoleEntry` takes IDs only)."""
+
+
+def embedded_policy(registry: Registry, scrub: ScrubRules) -> Policy:
+    """Embedded mode's ceiling (`okta_mcp.embed`): one role that allows every command, which
+    each request's grant snapshot (`Principal.grants`) then narrows and the embedder's
+    authorizer decides per call. It grants no sensitivity-raising argument, so those are refused
+    for every caller. It allows any attribute in an expression that results don't redact (`*`):
+    the executor then refuses one that names a field the call's field limit hides
+    (`exec.authorize.within_limit`)."""
+    every = frozenset(
+        (d.name, c.name) for d in registry.domains.values() for c in d.commands.values()
+    )
+    role = Role(
+        name=EMBEDDED_ROLE,
+        groups=frozenset({EMBEDDED_GROUP}),
+        allow=every,
+        allow_raised=frozenset(),
+        deny=frozenset(),
+        search_attributes=frozenset({WILDCARD}),
+    )
+    return Policy(roles=MappingProxyType({EMBEDDED_ROLE: role}), warnings=(), scrub=scrub)
+
+
 def _unknown(where: str, patterns: Patterns, registry: Registry) -> list[str]:
     errors: list[str] = []
     for domain, commands in patterns.items():

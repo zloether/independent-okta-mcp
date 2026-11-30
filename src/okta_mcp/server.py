@@ -41,6 +41,7 @@ from okta_mcp.audit import (
 from okta_mcp.auth.devmode import dev_principal
 from okta_mcp.auth.principal import Principal
 from okta_mcp.config import Config, ConfigError
+from okta_mcp.exec.authorize import Authorizer
 from okta_mcp.exec.cursor import Cursors
 from okta_mcp.exec.executor import INTERNAL, Code, Executor, Failure, Success
 from okta_mcp.exec.output import load_scrub
@@ -56,7 +57,7 @@ from okta_mcp.okta.token import (
     load_private_key,
 )
 from okta_mcp.policy.engine import Engine
-from okta_mcp.policy.loader import load_policy
+from okta_mcp.policy.loader import embedded_policy, load_policy
 from okta_mcp.registry.loader import load_registry
 from okta_mcp.registry.spec import load_spec
 from okta_mcp.resources import Resources
@@ -111,12 +112,19 @@ def _tokens(config: Config, http: httpx2.AsyncClient) -> tuple[RefreshableTokens
 
 
 def build_runtime(
-    config: Config, http: httpx2.AsyncClient, *, stdio: bool = False, sink: Sink | None = None
+    config: Config,
+    http: httpx2.AsyncClient,
+    *,
+    stdio: bool = False,
+    sink: Sink | None = None,
+    authorizer: Authorizer | None = None,
 ) -> Runtime:
     """Everything a call needs, from `config`. `http` is the one Okta client
     (`new_http_client`), shared with the token provider; `stdio` keeps the audit log off
     stdout, the transport. `sink` replaces the one `MCP_AUDIT_LOG` names (`okta-mcp --check`
-    passes one, so no file is created). The policy's warnings are in `Runtime.warnings`, for
+    passes one, so no file is created). An embedded `config` (`okta_mcp.embed`) takes the
+    `embedded_policy` ceiling instead of the policy file and needs an `authorizer`; any other
+    refuses one. The policy's warnings are in `Runtime.warnings`, for
     the caller to log (`log_warnings`) or print. Raises what the loaders
     raise (`RegistryError`, `ScrubError`, `PolicyError`, `ResourceError`, `ConfigError` for the
     private key or an audit file that can't be opened). `Executor`'s `ValueError` for limits no
@@ -129,7 +137,14 @@ def build_runtime(
     # One set of redaction rules: the policy's `search_attributes` are checked against them at
     # load, and the engine and executor read them from the policy, so load and call agree.
     scrub = load_scrub()
-    policy = load_policy(config.policy_file, registry, scrub)
+    if config.embedded != (authorizer is not None):
+        raise ValueError("an authorizer goes with an embedded Config, and only with one")
+    if config.embedded:
+        policy = embedded_policy(registry, scrub)
+    elif config.policy_file is None:  # `Config` requires it outside embedded mode
+        raise RuntimeError("Config without MCP_POLICY_FILE")
+    else:
+        policy = load_policy(config.policy_file, registry, scrub)
     engine = Engine(policy, registry, config.okta_scopes)
     tokens, dpop = _tokens(config, http)
     limiter = RequestLimiter(config.requests_per_minute)
@@ -148,13 +163,14 @@ def build_runtime(
         registry=registry,
         engine=engine,
         client=client,
-        cursors=Cursors(config.cursor_key.get_secret_value()),
+        cursors=Cursors(config.cursor_key.get_secret_value(), seal=config.embedded),
         resolver=UserResolver(client, config.okta_org_url, spec.operations["getUser"]),
         org_url=config.okta_org_url,
         default_limit=config.default_limit,
         max_items=config.max_items,
         max_bytes=config.max_bytes,
         call_timeout=config.call_timeout,
+        authorizer=authorizer,
     )
     resources = Resources(registry, engine)
     tools = Tools(

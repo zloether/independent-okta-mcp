@@ -20,6 +20,11 @@ class Principal:
     client_id: str | None = None
     exp: int | None = None
     """Token expiry, seconds since the epoch. Dev mode has neither."""
+    grants: frozenset[tuple[str, str]] | None = None
+    """Embedded mode only (`okta_mcp.embed`): the (domain, command) pairs the embedder's
+    authorization provider made visible for this request. The engine intersects what the
+    roles allow with it; `None` (token and dev-mode callers) leaves the roles alone. A
+    narrowing only: it can never add a command the roles don't allow."""
 
     def __post_init__(self) -> None:
         # A claim arrives as a JSON array, or a bare string for one group. Neither may reach
@@ -29,6 +34,17 @@ class Principal:
             isinstance(g, str) for g in cast(frozenset[object], groups)
         ):
             raise TypeError("Principal.groups must be a frozenset of strings")
+        grants = cast(object, self.grants)
+        if grants is not None and not (
+            isinstance(grants, frozenset)
+            and all(
+                isinstance(g, tuple)
+                and len(cast(tuple[object, ...], g)) == 2
+                and all(isinstance(x, str) for x in cast(tuple[object, ...], g))
+                for g in cast(frozenset[object], grants)
+            )
+        ):
+            raise TypeError("Principal.grants must be None or a frozenset of (str, str)")
 
 
 class VerifiedToken(AccessToken):

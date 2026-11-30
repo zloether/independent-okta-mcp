@@ -47,6 +47,7 @@ class Context:
         resolver: UserResolver,
         org_url: str,
         max_bytes: int = 65536,
+        on_user: Callable[[str, str], Awaitable[None]] | None = None,
     ) -> None:
         if command.handler is None:
             raise RuntimeError("a Context is for handler commands")
@@ -55,6 +56,9 @@ class Context:
         self._engine = engine
         self._resolver = resolver
         self._org_url = org_url
+        self._on_user = on_user
+        """Embedded mode: decides the call again with a looked-up user's ID (raises
+        `exec.authorize.Refused`), before the handler sees the user."""
         self.max_bytes = max_bytes
         """The result's budget (`MCP_MAX_BYTES`), envelope included: a handler that can make
         more detail than fits trims it, rather than failing as `result_too_large`."""
@@ -72,7 +76,13 @@ class Context:
         """The user `value` (an ID or exact login, the caller's arg `arg`) names: the
         resolver's lookup, so its rules and its `not_found` apply."""
         self._operation("getUser")
-        return await self._resolver.user(arg, value)
+        user = await self._resolver.user(arg, value)
+        user_id = user.get("id")
+        if self._on_user is not None and value != user_id:
+            if not isinstance(user_id, str):
+                raise RuntimeError("the resolver returned a user without an ID")
+            await self._on_user(arg, user_id)
+        return user
 
     async def get(
         self,

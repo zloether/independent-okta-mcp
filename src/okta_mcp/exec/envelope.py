@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 import anyio
 
-from okta_mcp.exec.output import ScrubRules, render
+from okta_mcp.exec.output import FieldLimit, ScrubRules, render
 from okta_mcp.logs import event
 from okta_mcp.okta.client import UpstreamError
 from okta_mcp.okta.paginate import PaginationError
@@ -48,11 +48,17 @@ def dumps(value: Any) -> str:
 
 
 def item_result(
-    body: Any, rules: ScrubRules, *, links: bool, cols: tuple[str, ...] | None, max_bytes: int
+    body: Any,
+    rules: ScrubRules,
+    *,
+    links: bool,
+    cols: tuple[str, ...] | None,
+    max_bytes: int,
+    fields: FieldLimit | None = None,
 ) -> str:
     """A single resource: `{"untrusted":true,"item":…}`. With `cols`, the item maps each dotted
-    path to its value. Raises `ResultTooLarge`."""
-    out = render(body, rules, links=links, cols=cols)
+    path to its value. `fields` as for `render`. Raises `ResultTooLarge`."""
+    out = render(body, rules, links=links, cols=cols, fields=fields)
     if cols is not None:
         out = dict(zip(cols, out, strict=True))
     text = dumps({"untrusted": True, "item": out})
@@ -101,6 +107,7 @@ async def list_result(
     next_cursor: Callable[[str, int], str] | None,
     warnings: Sequence[str] = (),
     cut_by_okta: bool = False,
+    fields: FieldLimit | None = None,
 ) -> str:
     """A list from `paginate`'s `items`: `rows` of `cols` cells, or with `cols` `None` whole
     `items`. One item past `limit` is read to tell whether the list is complete, which can cost
@@ -117,6 +124,8 @@ async def list_result(
     `cut_by_okta` says Okta's list is itself known to be cut (an unpaged query, `unpaged_args`,
     that filled its page; the call must not be resumable): the result is reported
     `non_resumable` with `UNPAGED_WARNING` however much of it was delivered.
+
+    `fields` limits every item as for `render`.
 
     Raises `ResultTooLarge` if not even the first item fits, `TimeoutError` if the deadline
     comes before it, and whatever `items` raises."""
@@ -139,7 +148,7 @@ async def list_result(
                     item, page, index = await anext(items)
                 except StopAsyncIteration:
                     break
-                row = dumps(render(item, rules, links=links, cols=cols))
+                row = dumps(render(item, rules, links=links, cols=cols, fields=fields))
                 size = len(row) + (1 if rows else 0)
                 here = None if next_cursor is None else next_cursor(page, index)
                 if used + size + (0 if here is None else len(_cursor_field(here))) > budget:

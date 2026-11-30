@@ -55,7 +55,11 @@ _OPTIONS = ("select", "links", "limit")
 
 ArgsMode = Literal["full", "hash"]
 Reason = Literal[
-    "unknown_tool", "tool_not_permitted", "command_not_permitted", "args_not_permitted"
+    "unknown_tool",
+    "tool_not_permitted",
+    "command_not_permitted",
+    "args_not_permitted",
+    "provider_refused",
 ]
 
 
@@ -240,7 +244,12 @@ class AuditLog:
             line["outcome"] = "cancelled"
         elif isinstance(outcome, Failure):
             line["outcome"] = outcome.code.value
-            if outcome.code is Code.FORBIDDEN_BY_POLICY:
+            if outcome.reason == "provider_refused":
+                # Embedded mode: also a `not_found` answer after a login lookup (it hides that
+                # the login exists), still a denial here.
+                line["event"] = "tool_denied"
+                line["reason"] = "provider_refused"
+            elif outcome.code is Code.FORBIDDEN_BY_POLICY:
                 line["event"] = "tool_denied"
                 line["reason"] = self._reason(principal, tool, domain, command, given)
         else:
