@@ -16,9 +16,10 @@ Per request to `/mcp`:
    validated args, every time, a resumed page included. Only an `Allow` lets it reach Okta,
    and its `fields` limit every item returned, whatever `select` or `links` the call asks for.
 
-Fail closed: a provider that raises, takes longer than `provider_timeout`, or returns anything
-but what its signature says is a refusal (401 for `identify`, nothing visible for `visible`,
-`forbidden_by_policy` for `authorize`), and no Okta request is sent. Search, filter and sort
+Fail closed: a provider that raises, takes longer than `provider_timeout` (even if it then
+returns), or returns anything but what its signature says is a refusal (401 for `identify`,
+nothing visible for `visible`, `forbidden_by_policy` for `authorize`), and no Okta request is
+sent. Search, filter and sort
 expressions and arguments that raise a call to sensitive are refused for every caller in this
 mode: an expression could probe fields a field limit hides.
 """
@@ -164,9 +165,20 @@ _principal: ContextVar[Principal | None] = ContextVar("okta_mcp_embed_principal"
 T = TypeVar("T")
 
 
+class _Invalid(Exception):
+    """A provider returned something its signature doesn't allow."""
+
+
+_MAX_GRANTS = 10_000
+"""Most entries read from `visible`: far more than the registry has commands, so a longer
+result (an endless generator, say) is a provider bug, refused."""
+
+
 class _Bounded:
-    """Run a provider call with a deadline; an exception or a timeout is `None`, logged by
-    type only and at most once a minute per provider method, since callers can repeat them."""
+    """Run a provider call, and the check of what it returns, under a deadline. An exception,
+    a failed check or the deadline is `None`, logged by type only and at most once a minute
+    per provider method, since callers can repeat them. Once the deadline has fired the result
+    is refused even if the provider swallowed the cancellation and returned."""
 
     def __init__(self, timeout: float, monotonic: Callable[[], float] = time.monotonic) -> None:
         self.timeout = timeout
@@ -187,36 +199,53 @@ class _Bounded:
             extra=event("embed_provider_failed", provider=where, reason=reason),
         )
 
-    async def __call__(self, where: str, call: Callable[[], Awaitable[T]]) -> T | None:
+    async def __call__(
+        self, where: str, call: Callable[[], Awaitable[object]], check: Callable[[object], T]
+    ) -> T | None:
+        """`check(await call())`, or `None`. `check` raises `_Invalid` for a result it
+        refuses; `None` from the provider is passed to it too."""
         result: T | None = None
         try:
             with anyio.move_on_after(self.timeout) as scope:
-                result = await call()
+                result = check(await call())
+        except _Invalid:
+            self._log(where, "invalid")
+            return None
         except Exception as e:
             self._log(where, "error", e)
             return None
-        if scope.cancelled_caught:
+        if scope.cancel_called:
             self._log(where, "timeout")
             return None
         return result
 
-    def invalid(self, where: str) -> None:
-        self._log(where, "invalid")
+
+def _caller_of(value: object) -> Caller | None:
+    if value is None or type(value) is Caller:
+        return value
+    raise _Invalid
 
 
-def _grants(value: object) -> frozenset[tuple[str, str]] | None:
-    """`visible`'s result as grants, or `None` if any entry isn't a (str, str) pair."""
+def _grants(value: object) -> frozenset[tuple[str, str]]:
+    """`visible`'s result as grants. Raises `_Invalid` unless it is an iterable of at most
+    `_MAX_GRANTS` (str, str) pairs; whatever iterating it raises passes through."""
     if isinstance(value, (str, bytes, Mapping)) or not isinstance(value, Iterable):
-        return None
+        raise _Invalid
     out: set[tuple[str, str]] = set()
-    for entry in cast(Iterable[object], value):
-        if not isinstance(entry, tuple):
-            return None
+    for n, entry in enumerate(cast(Iterable[object], value)):
+        if n >= _MAX_GRANTS or not isinstance(entry, tuple):
+            raise _Invalid
         pair = cast(tuple[object, ...], entry)
         if len(pair) != 2 or not all(isinstance(x, str) for x in pair):
-            return None
+            raise _Invalid
         out.add(cast(tuple[str, str], pair))
     return frozenset(out)
+
+
+def _allow_of(value: object) -> Allow | None:
+    if value is None or type(value) is Allow:
+        return value
+    raise _Invalid
 
 
 class _IdentityGate:
@@ -239,19 +268,13 @@ class _IdentityGate:
         if scope["type"] != "http":
             raise RuntimeError("the /mcp endpoint serves HTTP only")
         request = Request(scope)  # no `receive`: the body stays the SDK's to read
-        caller = await self.bounded("identify", lambda: self.identity.identify(request))
-        if caller is not None and type(caller) is not Caller:
-            self.bounded.invalid("identify")
-            caller = None
+        caller = await self.bounded("identify", lambda: self.identity.identify(request), _caller_of)
         if caller is None:
             response = JSONResponse({"error": UNAUTHENTICATED}, status_code=401)
             await response(scope, receive, send)
             return
-        listed = await self.bounded("visible", lambda: self.authorization.visible(caller))
-        grants = _grants(listed) if listed is not None else None
+        grants = await self.bounded("visible", lambda: self.authorization.visible(caller), _grants)
         if grants is None:
-            if listed is not None:
-                self.bounded.invalid("visible")
             grants = frozenset[tuple[str, str]]()
         principal = Principal(
             uid=caller.id,
@@ -299,11 +322,10 @@ class _Authorize:
         request = AuthorizationRequest(
             caller=caller, domain=domain, command=command, args=args, resumed=resumed
         )
-        result = await self.bounded("authorize", lambda: self.authorization.authorize(request))
+        result = await self.bounded(
+            "authorize", lambda: self.authorization.authorize(request), _allow_of
+        )
         if result is None:
-            return None
-        if type(result) is not Allow:
-            self.bounded.invalid("authorize")
             return None
         return Granted(fields=None if result.fields is None else field_limit(result.fields))
 

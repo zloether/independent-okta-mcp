@@ -26,11 +26,11 @@ You supply two objects:
 - **`authorize`** gets an `AuthorizationRequest`: the caller, the domain and command (`groups`, `get`), and the validated args, read-only, named as `okta_help` names them. A target such as `user` is as the caller wrote it: a login is looked up in Okta only after you allow the call. If your policy is by ID, refuse anything that isn't one.
 - **`Allow(fields=...)`** limits each returned item to those dotted paths (`id`, `profile.name`), after redaction and before `select` or `links` read it, so `select: "*"` can't widen it. `fields=None` is no limit; `()` returns empty items.
 
-Each provider call is bounded by `provider_timeout` (default 5 s).
+Each provider call, and reading what it returns, is bounded by `provider_timeout` (default 5 s); once that fires the answer is refused, even if the provider then returns. Keep `visible` cheap and non-blocking: a synchronous iterable it returns is read on the event loop.
 
 ## Configuration
 
-`build_app` reads the environment as `okta-mcp` does ([runbook](runbook.md), design §11.3), or the `environ` mapping you pass. The Okta variables, `MCP_CURSOR_KEY`, the limits, `MCP_AUDIT_LOG` and `MCP_ALLOWED_ORIGINS` apply as documented. These are refused, since your providers replace them: `MCP_POLICY_FILE`, `MCP_ISSUER`, `MCP_PUBLIC_URL`, `MCP_ALLOWED_CLIENT_IDS`, `MCP_DEV_MODE`, `MCP_DEV_PRINCIPAL_FILE`. A bad configuration raises `ConfigError` (its `errors` lists every problem) from `build_app`, before anything is served.
+`build_app` reads the environment as `okta-mcp` does ([runbook](runbook.md), design §11.3), or the `environ` mapping you pass. The Okta variables, `MCP_CURSOR_KEY`, the limits, `MCP_AUDIT_LOG` and `MCP_ALLOWED_ORIGINS` apply as documented. These are refused if set at all, since your providers or your ASGI server replace them: `MCP_POLICY_FILE`, `MCP_PUBLIC_URL`, `MCP_ISSUER`, `MCP_AUDIENCE`, `MCP_REQUIRED_SCOPE`, `MCP_ALLOWED_CLIENT_IDS`, `MCP_GROUPS_CLAIM`, `MCP_MAX_TOKEN_AGE`, `MCP_HOST`, `MCP_PORT`, `MCP_TRUST_PROXY`, `MCP_DEV_MODE`, `MCP_DEV_PRINCIPAL_FILE`. A bad configuration raises `ConfigError` (its `errors` lists every problem) from `build_app`, before anything is served.
 
 The app serves `/mcp`, `/healthz` and `/readyz` (ready once the service token is in hand). Put TLS in front of it, as for the standalone server.
 
@@ -38,7 +38,7 @@ The app serves `/mcp`, `/healthz` and `/readyz` (ready once the service token is
 
 - **No search, filter or sort expressions, and no argument that raises a call to sensitive** (for example `groups list` with `expand: stats`). They are refused for every caller: an expression can read back a field a field limit hides, one character at a time, and the provider interface has no way yet to say which attributes a caller may name.
 - The audit log's `roles` is `["embedded"]` for every caller; `uid`, `sub` and `client_id` are the `Caller`'s. A refused call's `reason` doesn't say which check refused it; a provider failure is logged as the operational event `embed_provider_failed` (`provider`, `reason`: `error`, `timeout` or `invalid`; at most once a minute per provider method).
-- One process serves one `build_app`. Replicas don't share cursors' rate-limit state, as for the standalone server.
+- As for the standalone server, the per-user rate limit is per process, and replicas need the same `MCP_CURSOR_KEY` for a cursor from one to work on another.
 
 ## Example
 

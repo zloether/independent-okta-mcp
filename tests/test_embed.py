@@ -362,8 +362,26 @@ class RaisingVisible(Rules):
         raise RuntimeError("down")
 
 
+class LazyRaisingVisible(Rules):
+    async def visible(self, caller: Caller) -> Iterable[tuple[str, str]]:
+        def pairs() -> Iterable[tuple[str, str]]:
+            yield GET
+            raise KeyError("caller data")
+
+        return pairs()
+
+
+class EndlessVisible(Rules):
+    async def visible(self, caller: Caller) -> Iterable[tuple[str, str]]:
+        def pairs() -> Iterable[tuple[str, str]]:
+            while True:
+                yield GET
+
+        return pairs()
+
+
 @pytest.mark.anyio
-@pytest.mark.parametrize("cls", [BadVisible, RaisingVisible])
+@pytest.mark.parametrize("cls", [BadVisible, RaisingVisible, LazyRaisingVisible, EndlessVisible])
 async def test_a_failing_visible_shows_nothing_and_permits_nothing(
     tmp_path: Path, cls: type[Rules]
 ) -> None:
@@ -401,8 +419,18 @@ async def _bad_fields(request: AuthorizationRequest) -> Allow | None:
     return Allow(fields=("*",))
 
 
+async def _swallows_cancellation(request: AuthorizationRequest) -> Allow | None:
+    try:
+        await anyio.sleep(10)
+    except anyio.get_cancelled_exc_class():
+        pass  # a provider that turns cancellation into a fallback answer
+    return Allow()
+
+
 @pytest.mark.anyio
-@pytest.mark.parametrize("decide", [None, _raise, _slow, _wrong_type, _bad_fields])
+@pytest.mark.parametrize(
+    "decide", [None, _raise, _slow, _wrong_type, _bad_fields, _swallows_cancellation]
+)
 async def test_a_visible_command_is_still_refused_without_an_allow(
     tmp_path: Path, decide: Any
 ) -> None:
@@ -569,26 +597,27 @@ async def test_concurrent_callers_keep_their_own_grants(tmp_path: Path) -> None:
 # --- configuration --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "MCP_POLICY_FILE",
-        "MCP_ISSUER",
-        "MCP_PUBLIC_URL",
-        "MCP_ALLOWED_CLIENT_IDS",
-        "MCP_DEV_MODE",
-    ],
-)
+NOT_EMBEDDED = {
+    "MCP_POLICY_FILE": str(EXAMPLE),
+    "MCP_ISSUER": "https://example.okta.com/oauth2/default",
+    "MCP_PUBLIC_URL": "https://mcp.example.com/mcp",
+    "MCP_AUDIENCE": "https://mcp.example.com/mcp",
+    "MCP_REQUIRED_SCOPE": "okta-mcp",  # its default: refused all the same
+    "MCP_ALLOWED_CLIENT_IDS": "0oa1client0000000000",
+    "MCP_GROUPS_CLAIM": "groups",
+    "MCP_MAX_TOKEN_AGE": "600",
+    "MCP_HOST": "127.0.0.1",
+    "MCP_PORT": "8080",
+    "MCP_TRUST_PROXY": "true",
+    "MCP_DEV_MODE": "false",
+    "MCP_DEV_PRINCIPAL_FILE": str(EXAMPLE),
+}
+
+
+@pytest.mark.parametrize("name", sorted(NOT_EMBEDDED))
 def test_embedded_config_refuses_what_it_replaces(tmp_path: Path, name: str) -> None:
-    values = {
-        "MCP_POLICY_FILE": str(EXAMPLE),
-        "MCP_ISSUER": "https://example.okta.com/oauth2/default",
-        "MCP_PUBLIC_URL": "https://mcp.example.com/mcp",
-        "MCP_ALLOWED_CLIENT_IDS": "0oa1client0000000000",
-        "MCP_DEV_MODE": "true",
-    }
     with pytest.raises(ConfigError) as caught:
-        load_config(env(tmp_path, **{name: values[name]}), embedded=True)
+        load_config(env(tmp_path, **{name: NOT_EMBEDDED[name]}), embedded=True)
     assert f"{name}: not used when embedded; unset it" in caught.value.errors
 
 
@@ -641,10 +670,13 @@ def test_limit_fields() -> None:
     assert limit_fields(item, limit) == {
         "id": "1",
         "profile": {"nested": {"a": 1}},
-        "list": [{"a": 1}, {"a": 3}, None],
+        "list": [{"a": 1}, {"a": 3}],
         "_links": {"self": {"href": "h"}},
     }
     assert limit_fields(item, ()) == {}
+    # A path into an array of scalars allows nothing in it, and shows nothing of it.
+    emails = {"id": "1", "profile": {"emails": ["a@example.com", "b@example.com"]}}
+    assert limit_fields(emails, field_limit(("id", "profile.emails.value"))) == {"id": "1"}
     assert limit_fields([item], field_limit(("id",))) == [{"id": "1"}]
 
 
