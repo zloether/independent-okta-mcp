@@ -135,6 +135,11 @@ class Cursors:
         self._clock = clock
         self._aead = AESGCM(hmac.digest(key, _SEAL_LABEL, "sha256")) if seal else None
 
+    @property
+    def overhead(self) -> int:
+        """Characters sealing adds to a cursor (nonce and GCM tag, base64), for budgets."""
+        return 0 if self._aead is None else -(-(_NONCE_BYTES + 16) * 4 // 3)
+
     def _encode(self, payload: bytes) -> str:
         if self._aead is None:
             return _b64(payload)

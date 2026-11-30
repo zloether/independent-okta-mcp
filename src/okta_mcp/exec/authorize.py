@@ -22,8 +22,14 @@ from okta_mcp.registry.loader import Command
 
 
 class Refused(Exception):
-    """The authorizer refused the call (`forbidden_by_policy`, audit reason
-    `provider_refused`). Raised only before the request it guards is sent."""
+    """The authorizer refused the call (audit reason `provider_refused`). Raised only before
+    the request it guards is sent. `not_found` is set for a refusal after a login lookup: the
+    caller gets that `not_found` message, the same as for a login that doesn't exist, so a
+    refusal by ID can't tell them the login exists."""
+
+    def __init__(self, not_found: str | None = None) -> None:
+        super().__init__()
+        self.not_found = not_found
 
 
 @dataclass(frozen=True)
@@ -51,26 +57,28 @@ class Authorizer(Protocol):
 
 def narrower(first: FieldLimit | None, second: FieldLimit | None) -> FieldLimit | None:
     """The limit both grants allow: `None` is no limit, and two limits keep the paths both
-    name exactly (a path only one names, even under the other's, is dropped)."""
+    name, ignoring case (a path only one names, even under the other's, is dropped)."""
     if first is None:
         return second
     if second is None:
         return first
-    kept = set(second)
-    return tuple(p for p in first if p in kept)
+    kept = {tuple(k.lower() for k in p) for p in second}
+    return tuple(p for p in first if tuple(k.lower() for k in p) in kept)
 
 
 def _covered(name: str, fields: FieldLimit) -> bool:
-    keys = tuple(name.split("."))
-    return any(keys[: len(f)] == f for f in fields)
+    # Ignoring case, as Okta reads attribute names and as `limit_fields` matches keys.
+    keys = tuple(name.lower().split("."))
+    return any(keys[: len(f)] == tuple(k.lower() for k in f) for f in fields)
 
 
 def within_limit(command: Command, args: Mapping[str, Any], fields: FieldLimit | None) -> bool:
     """Whether `args` (validated, and passed by `Engine.check`) read nothing `fields` hides.
     Without a limit, always. With one: every attribute an expression names must be a returned
-    field or under one (names matched exactly, as the limit matches keys), and no `reviewed`
-    arg may be given. An arg rule of another kind is refused: the engine has refused it
-    already, so reaching here is a bug."""
+    field or under one (ignoring case, as Okta and `limit_fields` do), and no `reviewed` arg
+    may be given. Args without a rule (time windows, status filters) are the authorizer's to
+    vet: it sees them, and they are not checked here. An arg rule of another kind is refused:
+    the engine has refused it already, so reaching here is a bug."""
     if fields is None:
         return True
     for name, value in args.items():

@@ -175,8 +175,9 @@ def field_limit(paths: tuple[str, ...]) -> FieldLimit:
 
 def limit_fields(value: Any, limit: FieldLimit) -> Any:
     """A copy of `value` with only the members at `limit` paths (and everything under them).
-    Keys match exactly, as `select` does. An array on the way applies the rest of the path to
-    each object in it, as `pick` reads it; any other value on the way is dropped, and so is a
+    Keys match ignoring case, as Okta reads attribute names in searches and as the redaction
+    rules match, so a limit and an expression can't disagree on what a name means. An array on
+    the way applies the rest of the path to each object in it, as `pick` reads it; any other value on the way is dropped, and so is a
     member left with nothing (`None`, `[]` or `{}`), so a hidden array's length doesn't show. An
     empty limit leaves an empty object; a value that isn't an object or an array is `None`."""
     if isinstance(value, list):
@@ -186,7 +187,8 @@ def limit_fields(value: Any, limit: FieldLimit) -> Any:
         return None
     out: dict[str, Any] = {}
     for key, v in cast(dict[str, Any], value).items():
-        rest = [p[1:] for p in limit if p[0] == key]
+        k = key.lower()
+        rest = [p[1:] for p in limit if p[0].lower() == k]
         if not rest:
             continue
         if any(not r for r in rest):

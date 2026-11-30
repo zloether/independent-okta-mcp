@@ -166,6 +166,12 @@ def searchable(engine: Engine, principal: Principal, command: Command) -> str:
     `okta_help`'s line for a command with expression args. Only those args are role-checked:
     a `reviewed` filter is not, so the message names the args it is about."""
     names = engine.search_attributes(principal, command.domain, command.name)
+    if principal.grants is not None and "*" in names:
+        # Embedded mode: the field limit, which only the call's decision gives, narrows `*`.
+        return (
+            "expressions may name attributes that results don't redact; under a field limit, "
+            "only fields the results return"
+        )
     # A registry closed set (`arg_rule.attributes`) narrows every role's list, `*` included.
     # The loader gives a command's expression args one set or none. Shown in full and in
     # registry order: it is public and fixed, and lists the most useful first.
@@ -335,7 +341,9 @@ class Executor:
             # a path-rule regression relabelled as the caller's error still leaves a trace.
             log.debug("request URL refused by the HTTP client: %s", type(e).__name__)
             return Failure(Code.INVALID_ARGUMENTS, TOO_LONG)
-        except Refused:
+        except Refused as e:
+            if e.not_found is not None:
+                return Failure(Code.NOT_FOUND, e.not_found, reason=PROVIDER_REFUSED)
             return Failure(Code.FORBIDDEN_BY_POLICY, FORBIDDEN, reason=PROVIDER_REFUSED)
         except NotFound as e:
             return Failure(Code.NOT_FOUND, str(e))
@@ -458,7 +466,7 @@ class Executor:
                 continue
             values = cast(list[object], value) if isinstance(value, list) else [value]
             size += sum(len(quote(str(v), safe="")) for v in values)
-        budget = self._max_bytes // 4
+        budget = self._max_bytes // 4 - self._cursors.overhead
         if size > budget:
             raise InvalidArguments(
                 f"the query args are too long for a list: at most {budget} characters together "
@@ -519,10 +527,19 @@ class Executor:
         """Embedded mode's first decision, before any Okta request: on a resumed call with the
         user IDs the cursor holds, else with none resolved yet."""
 
+        # After a lookup: a refusal answers as a login that doesn't exist would.
+        hidden = NOT_FOUND if command.handler is not None else _not_found(command)
+
         async def again(resolved: Mapping[str, str]) -> None:
-            fields = narrower(grant.fields, await self._ask(call, options, resolved))
+            try:
+                decided = await self._ask(call, options, resolved)
+            except Refused:
+                raise Refused(hidden) from None
+            # Narrowed against the grant as it is now, after the await, so two decisions in
+            # flight at once can't undo each other's limit.
+            fields = narrower(grant.fields, decided)
             if not within_limit(command, options.args, fields):
-                raise Refused
+                raise Refused(hidden)
             grant.fields = fields
 
         known = _resumed_ids(command, options)

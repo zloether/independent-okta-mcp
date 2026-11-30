@@ -244,13 +244,14 @@ class AuditLog:
             line["outcome"] = "cancelled"
         elif isinstance(outcome, Failure):
             line["outcome"] = outcome.code.value
-            if outcome.code is Code.FORBIDDEN_BY_POLICY:
+            if outcome.reason == "provider_refused":
+                # Embedded mode: also a `not_found` answer after a login lookup (it hides that
+                # the login exists), still a denial here.
                 line["event"] = "tool_denied"
-                line["reason"] = (
-                    cast(Reason, outcome.reason)
-                    if outcome.reason == "provider_refused"
-                    else self._reason(principal, tool, domain, command, given)
-                )
+                line["reason"] = "provider_refused"
+            elif outcome.code is Code.FORBIDDEN_BY_POLICY:
+                line["event"] = "tool_denied"
+                line["reason"] = self._reason(principal, tool, domain, command, given)
         else:
             line["outcome"] = "ok"
             text = cast(str, getattr(outcome, "text", ""))

@@ -23,8 +23,8 @@ You supply two objects:
 
 - **`identify`** gets the Starlette request: headers, client address, URL. The body is not readable there. Verify every credential you rely on, for example the gateway's own and, separately, the identity of the person it acts for. `Caller.id` must be stable and never reused for someone else: cursors, the per-user rate limit and the audit log key on it.
 - **`visible`** drives tool lists, `okta_help`, `okta_status` and the first check of each call. It is fetched again on every request, so a tool list a client cached grants nothing. Cache in your provider if your permission service needs it.
-- **`authorize`** gets an `AuthorizationRequest`: the caller, the domain and command (`groups`, `get`), and the validated args, read-only, named as `okta_help` names them. A target such as `user` is as the caller wrote it. If it is a login, it is looked up in Okta only after you allow the call, and `authorize` is then asked again with `resolved` (`{"user": "00u…"}`) before the call's own request; decide by that ID if your policy is by ID. A resumed call gets `resolved` from its cursor in its one decision. When two decisions both allow, the result keeps only the fields both `Allow`s name.
-- **`Allow(fields=...)`** limits each returned item to those dotted paths (`id`, `profile.name`), after redaction and before `select` or `links` read it, so `select: "*"` can't widen it. `fields=None` is no limit; `()` returns empty items.
+- **`authorize`** gets an `AuthorizationRequest`: the caller, the domain and command (`groups`, `get`), and the validated args, read-only, named as `okta_help` names them. A target such as `user` is as the caller wrote it. If it is a login, it is looked up in Okta only after you allow the call, and `authorize` is then asked again with `resolved` (`{"user": "00u…"}`) before the call's own request; decide by that ID if your policy is by ID. A refusal at that point answers `not_found`, the same as for a login that doesn't exist, so it can't tell the caller the login exists (the audit log records it as `provider_refused`). A resumed call gets `resolved` from its cursor in its one decision. When two decisions both allow, the result keeps only the fields both `Allow`s name.
+- **`Allow(fields=...)`** limits each returned item to those dotted paths (`id`, `profile.name`; keys matched ignoring case, as Okta reads attribute names), after redaction and before `select` or `links` read it, so `select: "*"` can't widen it. `fields=None` is no limit; `()` returns empty items.
 
 Each provider call, and reading what it returns, is bounded by `provider_timeout` (default 5 s); once that fires the answer is refused, even if the provider then returns. Keep `visible` cheap and non-blocking: a synchronous iterable it returns is read on the event loop.
 
@@ -38,16 +38,16 @@ The app serves `/mcp`, `/healthz` and `/readyz` (ready once the service token is
 
 A search can read back a field without returning it (`search: profile.email sw "a"`, then `"ab"`, …), so with `Allow(fields=...)`:
 
-- A search, filter or sort **expression** (`search`, `sort_by`, a `filter` that takes one) may name only attributes the limit returns, or that sit under one it returns, spelled exactly. Anything else is refused.
+- A search, filter or sort **expression** (`search`, `sort_by`, a `filter` that takes one) may name only attributes the limit returns, or that sit under one it returns, ignoring case. Anything else is refused.
 - A free-text or fixed-set match (`q`, the `filter`s whose matched fields can't be read from the expression) is refused.
 - Without a limit (`fields=None`) both work as for the standalone server, short of redacted attributes, which are never searchable.
 
-You see these args in `authorize` too, and can refuse more. `okta_help`'s search line doesn't know your field limit, so it may list attributes a call will be refused for.
+**Other args are yours to vet.** An arg without a search rule can still select on a field: `since`/`until` on `logs list` narrow to an event's hidden `published` time, a `status` filter reveals a hidden status. `authorize` sees every arg; under a field limit, refuse any that filters on a field you hide. `okta_help`'s search line doesn't know your field limit, so it may list attributes a call will be refused for.
 
 ## Limits of this milestone
 
 - **No argument that raises a call to sensitive** (for example `groups list` with `expand: stats`): the interface has no way yet to grant one.
-- The audit log's `roles` is `["embedded"]` for every caller; `uid`, `sub` and `client_id` are the `Caller`'s. A call `authorize` (or the field-limit check) refused logs `reason: provider_refused`; one `visible` didn't list logs the standalone reasons. A provider failure is also logged as the operational event `embed_provider_failed` (`provider`, `reason`: `error`, `timeout` or `invalid`; at most once a minute per provider method).
+- The audit log's `roles` is `["embedded"]` for every caller; `uid`, `sub` and `client_id` are the `Caller`'s. A call `authorize` (or the field-limit check) refused logs `event: tool_denied`, `reason: provider_refused`, also when the caller was answered `not_found` after a login lookup; one `visible` didn't list logs the standalone reasons. A provider failure is also logged as the operational event `embed_provider_failed` (`provider`, `reason`: `error`, `timeout` or `invalid`; at most once a minute per provider method).
 - Cursors are encrypted (AES-GCM under a key derived from `MCP_CURSOR_KEY`), so they show nothing a field limit hides. They are not portable to a standalone server with the same key, nor back.
 - As for the standalone server, the per-user rate limit is per process, and replicas need the same `MCP_CURSOR_KEY` for a cursor from one to work on another.
 

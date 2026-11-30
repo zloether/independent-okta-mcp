@@ -559,7 +559,10 @@ LIMITED = Allow(fields=("id", "profile.name"))
         ({"search": 'profile.description sw "A"'}, LIMITED, False),
         ({"search": 'profile.name sw "A" and type eq "OKTA_GROUP"'}, LIMITED, False),
         ({"sort_by": "type"}, LIMITED, False),
-        ({"search": 'PROFILE.NAME sw "A"'}, LIMITED, False),  # matched exactly
+        # Ignoring case, as Okta reads names: covered, and returned.
+        ({"search": 'PROFILE.NAME sw "A"'}, LIMITED, True),
+        ({"search": 'profile.name sw "A"'}, Allow(fields=("id", "Profile.Name")), True),
+        ({"filter": 'TYPE eq "OKTA_GROUP"'}, Allow(fields=("Type",)), False),  # reviewed
         # A free-text or reviewed match only without a limit.
         ({"q": "App"}, LIMITED, False),
         ({"filter": 'type eq "OKTA_GROUP"'}, LIMITED, False),
@@ -657,11 +660,19 @@ async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
     app = app_for(tmp_path, okta, rules)
     async with serving(app), client_for(app, x_test_user="alice") as client:
         result = await client.call_tool(tool, {"command": command, "args": {"user": LOGIN}})
-    assert envelope(result)["error"]["code"] == "forbidden_by_policy"
-    assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}"]
-    assert [dict(r.resolved) for r in rules.requests] == [{}, {"user": USER}]
-    (line,) = [json.loads(x) for x in (tmp_path / "audit.log").read_text().splitlines()]
-    assert line["reason"] == "provider_refused"
+        # Answered as a login that doesn't exist, so a refusal by ID can't confirm the login.
+        missing = await client.call_tool(
+            tool, {"command": command, "args": {"user": "nobody@example.com"}}
+        )
+    refused, absent = envelope(result)["error"], envelope(missing)["error"]
+    assert (refused["code"], refused["message"]) == (absent["code"], absent["message"])
+    assert refused["code"] == "not_found"
+    assert [r.url.path for r in okta.gets][:1] == [f"/api/v1/users/{LOGIN}"]
+    assert len([r for r in okta.gets if USER in r.url.path]) == 0
+    assert [dict(r.resolved) for r in rules.requests][:2] == [{}, {"user": USER}]
+    lines = [json.loads(x) for x in (tmp_path / "audit.log").read_text().splitlines()]
+    assert (lines[0]["event"], lines[0]["reason"]) == ("tool_denied", "provider_refused")
+    assert lines[1]["event"] == "tool_call"
 
 
 @pytest.mark.anyio
@@ -808,6 +819,11 @@ def test_limit_fields() -> None:
         "_links": {"self": {"href": "h"}},
     }
     assert limit_fields(item, ()) == {}
+    # Keys ignoring case, as Okta reads attribute names.
+    assert limit_fields(item, field_limit(("ID", "Profile.NAME"))) == {
+        "id": "1",
+        "profile": {"name": "n"},
+    }
     # A path into an array of scalars allows nothing in it, and shows nothing of it.
     emails = {"id": "1", "profile": {"emails": ["a@example.com", "b@example.com"]}}
     assert limit_fields(emails, field_limit(("id", "profile.emails.value"))) == {"id": "1"}
