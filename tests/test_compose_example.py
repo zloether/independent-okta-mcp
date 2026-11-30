@@ -85,7 +85,8 @@ def test_image_is_a_release_pinned_by_digest(service: dict[str, Any]) -> None:
     source = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["urls"]["Source"]
     assert source == f"https://github.com/{match['repo']}"
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert re.search(rf"^## {re.escape(match['tag'])} - ", changelog, re.M), "not a release"
+    tag = re.escape(match["tag"])
+    assert re.search(rf"^## {tag} - \d{{4}}-\d{{2}}-\d{{2}}$", changelog, re.M), "not a release"
     for key in ("build", "pull_policy"):
         assert key not in service, key
 

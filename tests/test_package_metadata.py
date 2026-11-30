@@ -25,15 +25,21 @@ def test_summary_says_it_is_not_okta_s() -> None:
 
 def test_development_status_matches_the_readme() -> None:
     status = [c for c in PROJECT["classifiers"] if c.startswith("Development Status ::")]
-    assert status == ["Development Status :: 3 - Alpha"]
-    # Move both together (plan 8.4): from the first release, 0.1.0, the classifier is Alpha and
-    # the README says so; "under active development" and "no release" went with Pre-Alpha.
-    assert "**Alpha." in README
+    assert status == ["Development Status :: 4 - Beta"]
+    # Move both together (plan 8.4, 8.5): from 0.2.0 the classifier is Beta and the README says
+    # so; the production-org warning and "alpha" went with Alpha.
+    assert "**Beta." in README
     for doc in ("README.md", "SECURITY.md", "CONTRIBUTING.md"):
         text = (ROOT / doc).read_text().lower()
-        for retired in ("no release yet", "there is no release", "under active development"):
+        for retired in (
+            "no release yet",
+            "there is no release",
+            "under active development",
+            "production org yet",
+            "treat the server accordingly",
+        ):
             assert retired not in text, (doc, retired)
-        assert "pre-alpha" not in text, doc
+        assert not re.search(r"\balpha\b", text), doc
 
 
 def test_readme_links_work_on_pypi() -> None:

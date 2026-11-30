@@ -13,7 +13,7 @@ Rules for agents working in this repo. Loaded every session: keep it to what eve
 | [`docs/design/mcp-server.md`](docs/design/mcp-server.md) | Only the § refs the step names; update it in the same PR if the step changes the design |
 | [`docs/releasing.md`](docs/releasing.md) | Changing `release.yml`, `scripts/release-verify.py` or the release steps (human doc: update it with them) |
 | [`docs/agents/subagents.md`](docs/agents/subagents.md) | Before delegating to a subagent |
-| [`docs/runbook.md`](docs/runbook.md), [`docs/deployment-scenarios.md`](docs/deployment-scenarios.md), [`docs/okta-setup.md`](docs/okta-setup.md), [`docs/compatibility-matrix.md`](docs/compatibility-matrix.md), [`CHANGELOG.md`](CHANGELOG.md) | Changing operator-visible behavior (human docs: update them with it) |
+| [`docs/runbook.md`](docs/runbook.md), [`docs/deployment-scenarios.md`](docs/deployment-scenarios.md), [`docs/okta-setup.md`](docs/okta-setup.md), [`docs/compatibility-matrix.md`](docs/compatibility-matrix.md), [`docs/comparison.md`](docs/comparison.md), [`CHANGELOG.md`](CHANGELOG.md) | Changing operator-visible behavior (human docs: update them with it) |
 
 ## Working a step
 

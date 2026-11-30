@@ -46,7 +46,7 @@ These are documented and accepted, not vulnerabilities. Improvements are still w
 
 ## Review status
 
-The code and its recorded reviews ([decisions log](docs/decisions-log.md)) were produced with AI assistance (Claude Code), directed and checked by the maintainer. Security reviews have been run by AI models from more than one vendor: Anthropic's Claude throughout, and Google's Gemini (an adversarial review of the trust boundaries, 2026-11-28, four findings, all fixed). A model from a different vendor is less likely to share the blind spots of the one that wrote the code, but it is still a model: **no independent human security review has been done.** Treat the server accordingly until one has, and until the live checks listed in the [README](README.md#status) are complete.
+The code and its recorded reviews ([decisions log](docs/decisions-log.md)) were produced with AI assistance (Claude Code), directed and checked by the maintainer. Security reviews have been run by AI models from more than one vendor: Anthropic's Claude throughout, and Google's Gemini (an adversarial review of the trust boundaries, 2026-11-28, four findings, all fixed). A model from a different vendor is less likely to share the blind spots of the one that wrote the code, but it is still a model: **no independent human security review has been done.** What has and hasn't been checked against a real Okta org is listed in the [README](README.md#status).
 
 ## No warranty
 

@@ -21,11 +21,11 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 
 | Phase | Steps | Status |
 |---|---|---|
-| 0. Bootstrap & spikes | 0.1–0.6 | ◐ |
+| 0. Bootstrap & spikes | 0.1–0.6 | ☑ |
 | 1. Spec & registry core | 1.1–1.6 | ☑ |
 | 2. Okta client & executor | 2.1–2.10 | ☑ |
 | 3. Policy & tool surface | 3.1–3.4 | ☑ |
-| 4. MCP server & auth | 4.1–4.6 | ◐ |
+| 4. MCP server & auth | 4.1–4.6 | ☑ |
 | 5. Registry authoring (all domains) | 5.0–5.7 | ◐ |
 | 6. Audit, limits, logging | 6.1–6.2 | ◐ |
 | 7. Packaging & deployment | 7.1–7.4 | ◐ |
@@ -112,13 +112,13 @@ Helpers were under `spikes/okta/`; deleted 2026-11-23 (8.3.1). Its service-app p
 
 Verify: findings doc complete for V1, V9, V10, V11, V13, V15; design doc updated where results differ.
 
-### 0.6 Client OAuth check (V3) ◐
+### 0.6 Client OAuth check (V3) ☑
 Design: §8.3, §16 V3 · Depends: 0.4, 0.5 · **Needs: real MCP clients and dev-org admin access (user-driven)**
 Pulled forward from 4.6: if a target client can't sign in with a pre-registered `client_id` and a fixed redirect URI (V11), Path A doesn't work for it, and that is cheaper to learn before Phases 2–4. The check server `spikes/oauth/client_check.py` (401 + PRM at both URLs, real token validation, one `whoami` tool) was deleted 2026-11-23 (8.3.1): the server itself does all of that since 4.4, and its verifier tests cover the check server's cases. The open client checks below run against the server, as 4.6 does.
 - [x] Check server and tests (mock JWKS: valid token, wrong `aud`/`iss`, expired, missing `uid`, disallowed `cid`, missing scope → 403, `HS256`/`none`)
-- [ ] For each target client: register its redirect URI on the public client, connect to the server (4.6), sign in as each test user, call a pilot command (Claude Code done)
+- [x] For each target client: register its redirect URI on the public client, connect to the server (4.6), sign in as each test user, call a pilot command (Claude Code done; the Claude connector with both users, ChatGPT with the helpdesk user, closed as done by user decision, 2026-11-29)
 - [x] Refresh tokens tested both ways (A: none; B: rotating); both supported by `scripts/okta-setup.py` and `terraform/okta/` via `refresh_tokens`, A the default; `offline_access` added to the rule in both
-- [ ] Fill the [compatibility matrix](compatibility-matrix.md) (discovery URLs from the server log, client-ID and redirect configuration, scopes requested, result)
+- [x] Fill the [compatibility matrix](compatibility-matrix.md) (discovery URLs from the server log, client-ID and redirect configuration, scopes requested, result). The server logs no requests, so the Claude connector's discovery URLs aren't recorded and ChatGPT's come from its own settings page (2026-11-29)
 
 Verify: at least Claude Code completes sign-in and `whoami` shows the user's `uid` and group ID; every target client has a matrix row. A client that can't connect is a design decision (drop it, or revisit §8.3), recorded in the [decisions log](decisions-log.md).
 
@@ -348,9 +348,9 @@ Design: §14 (Integration, Protocol) · Depends: 4.4
 
 Verify: `uv run pytest tests/integration/`
 
-### 4.6 Real-client check (Path A) ◐
+### 4.6 Real-client check (Path A) ☑
 Design: §8.3 · Depends: 4.5, 0.5, 0.6
-- [ ] Run locally behind a TLS proxy (e.g. Caddy) or tunnel; connect each target MCP client via Path A (auth is always on, so exposure is safe). This also covers 0.6's open per-client checks, since `spikes/oauth/` is gone. Done over loopback `http` (2026-11-15); behind Caddy with a public TLS certificate for Claude Code (2026-11-16, see the [decisions log](decisions-log.md)); the other target clients are still to do
+- [x] Run locally behind a TLS proxy (e.g. Caddy) or tunnel; connect each target MCP client via Path A (auth is always on, so exposure is safe). This also covers 0.6's open per-client checks, since `spikes/oauth/` is gone. Done over loopback `http` (2026-11-15); behind Caddy with a public TLS certificate for Claude Code (2026-11-16, see the [decisions log](decisions-log.md)); the Claude connector from a cloud host with a public URL (2026-11-29) and ChatGPT (2026-11-29)
 - [x] Move the 0.6 matrix from `design/spike-findings.md` to [`docs/compatibility-matrix.md`](compatibility-matrix.md), with how a client connects (done early, 8.3.1)
 - [x] Re-run each client in the matrix against the real server and update its "Tested against" column (Claude Code, 2026-11-15)
 - [x] Under option B, the server accepts refreshed tokens with no new sign-in (Claude Code). Okta grants the refresh token (2026-11-15). Done 2026-11-28 on the 7.3 deploy (Caddy on `localhost`), access tokens cut to 5 minutes for the test: a call about 6.5 minutes after sign-in opened no browser, Okta's System Log shows a refresh-token grant issuing a new access and refresh token, and the server's audit line for the call is `outcome: ok` for the same principal and role, with no 401 or `token_*` line (see the [decisions log](decisions-log.md)). The authorize request still carried `scope=okta-mcp offline_access` and `resource`
@@ -447,7 +447,7 @@ Design: §11.4, Appendix C · Depends: 7.2, 0.5
 - [x] Audit log handling (6.1): restrict read access (the file is created 0600), retention, SIEM shipping; rotate a file sink with `copytruncate`, since the server doesn't reopen it
 - [x] Refresh tokens and user removal (spike 0.6): choosing A or B (link [`okta-setup.md`](okta-setup.md#refresh-tokens-option-a-or-b)); removing a user is group removal under A, plus clearing sessions with `oauthTokens=true` (or deactivating the user) under B; under B the Global Session Policy doesn't bound refresh chains, so `lifetime_minutes` is the re-sign-in and MFA interval; failed refreshes have no `User` target in the System Log, so find them by client ID
 - [x] Clean-machine walkthrough to a working `/readyz` (needs the dev org; the Verify below). Done 2026-11-28 on a Mac with Docker Desktop and a local Caddy: `/readyz` 200 through the proxy, Claude Code signed in and called `okta_groups list`; 16 runbook findings fixed in the same PR (see the [decisions log](decisions-log.md))
-- [x] Settle the runbook's **unverified** items against the dev org. Settled 2026-11-28 (see the [decisions log](decisions-log.md)): the console keeps a pasted JWK's `kid`; `okta-setup.py check` needs Super Administrator (Read-only, 2026-11-23, and Org Administrator stop at the service app's grants); deactivating the service app ends service tokens already issued, and removes its scope grants. Settled before: the rate-limit share (V16, 2026-11-23) and the §3.3 Caddyfile (2026-11-16). Left unverified, with the reason: a gap-free Terraform key rotation (this deploy used the setup script; needs an org under `terraform/okta/`), `check` under a custom admin role (none set up), and the Reports → Rate Limits menu path in §4.9 (not looked at; the menu moves between Okta releases)
+- [x] Settle the runbook's **unverified** items against the dev org. Settled 2026-11-28 (see the [decisions log](decisions-log.md)): the console keeps a pasted JWK's `kid`; `okta-setup.py check` needs Super Administrator (Read-only, 2026-11-23, and Org Administrator stop at the service app's grants); deactivating the service app ends service tokens already issued, and removes its scope grants. Settled before: the rate-limit share (V16, 2026-11-23) and the §3.3 Caddyfile (2026-11-16). Left unverified, with the reason: `check` under a custom admin role (none set up; not marked in the runbook). Settled 2026-11-29 (user, decisions log): the Reports → Rate Limits menu path in §4.9, and the gap-free Terraform key rotation in §4.4 (the module applied to the dev org under throwaway names)
 - [x] `okta-mcp --check`: load config, registry, scrub rules and policy, print warnings, exit 0 or 2 without serving, so a policy change can be checked before the restart that would otherwise be an outage (runbook §4.2)
 
 Verify: someone (or a fresh Claude session) follows the runbook on a clean machine to a working `/readyz`.
@@ -470,8 +470,8 @@ Verify: the page's C section covers both; `/code-review`.
 - [x] Second sweep, whole codebase by hand (2026-11-15): no high or medium finding; four low ones fixed (existing role groups with members in `okta-setup.py`, check 6 for every query argument, `MCP_MAX_TOKEN_AGE` default, a concurrent-callers test), two informational ones left open (decisions log) 🔒
 - [x] Narrow the `.` half of the reserved-literal rule in `exec/params.py` so logins such as `me.smith@…` resolve again: Okta doesn't strip suffixes (`me.json` is a literal), but does strip matrix parameters, so `;` stays refused (2.10 dev-org check, 2026-11-13) 🔒
 
-### 8.2 Compatibility matrix & E2E ◐
-- [ ] Complete `docs/compatibility-matrix.md` for all target clients (Path A). Only Claude Code is installed on the maintainer's machine (2026-11-28); ChatGPT and the Claude connector connect from their vendors' servers, so they need a deployment with a public URL, and are next
+### 8.2 Compatibility matrix & E2E ☑
+- [x] Complete `docs/compatibility-matrix.md` for all target clients (Path A). Only Claude Code is installed on the maintainer's machine (2026-11-28); ChatGPT and the Claude connector connect from their vendors' servers, so they need a deployment with a public URL. The Claude connector done 2026-11-29 (a cloud host at `10bd02b`, option A; see the matrix and the decisions log); ChatGPT done the same day (same deploy)
 - [x] `scripts/okta-setup.py check` against a real org that has a role group with members (from the 8.1 second sweep, 2026-11-15; after that change merges and before the public release, user decision): the existing-group check reads `GET /api/v1/groups/{id}/users?limit=200` and the `status` of the managed server, policy and rule, all tested against the in-memory fake only. Confirm a populated group not yet in the rule is reported `manual` with its ID, creation date and member count; that listing its ID under `reviewed_groups` clears it; and that a group already in the rule stays `ok` with members (all three on the dev org, 2026-11-21, see the [decisions log](decisions-log.md))
 - [x] E2E checklist: groups claim; per-role tool lists; revocation (A: group removal takes effect within one access-token lifetime; B: group removal and role changes at the next refresh, token revocation ends the chain, an expired Okta session doesn't); 429 behavior under load. Done 2026-11-28 for option B (the 7.3 deploy, Claude Code, access tokens cut to 5 minutes): a user in an unmapped role group gets a token and only `okta_status`; a role added or removed, and a group removed, take effect at the next refresh with no browser; revoking tokens ends the chain; signing out of Okta doesn't; the server's per-user limit and Okta's 429 at a 5% share both return `rate_limited` (see the [decisions log](decisions-log.md)). Done 2026-11-28 for the rest (user, see the [decisions log](decisions-log.md)): under option A a group removal takes effect when the user's current token is next renewed, not before; under option B refresh tokens outlive the user's interactive Okta session and expire as the authorization server's policy sets
 
@@ -519,7 +519,7 @@ Review of 2026-11-15 before making the repository public (see the [decisions log
 - [x] **Independent security review: not a release gate** (user decision, 2026-11-29: an independent human review isn't expected to happen). The README and `SECURITY.md` keep saying there has been none, for as long as that is true. History: 2026-11-28: an adversarial review of `c998b36` by another vendor's model (4 findings, all fixed; see the decisions log). User decision: model reviews don't close this item; the README and `SECURITY.md` say there have been security reviews by models from more than one vendor and no independent human review
 - [x] Relicensing (user decision, 2026-11-15: the license must stay changeable): `CONTRIBUTING.md` has contributors grant the licensor the right to relicense their contribution. It is a statement in a file, not a signed CLA; if outside contributions become frequent, a CLA check on pull requests makes the agreement explicit per contributor
 - [x] Delete `spikes/` (2026-11-23, ahead of 0.6 and 4.6, whose client checks now run against the server): the service probe kept as `scripts/okta-probe.py` with tests, the rest dropped (see the [decisions log](decisions-log.md))
-- [ ] The live checks the README lists as not yet done are 4.6, 7.3 and 9.1's live items (8.2's closed 2026-11-29); the README's status table changes as they close (7.2, V16 and the 7.4 manifest moved to its checked row 2026-11-23; 9.1's sign-in failures too, the same day, leaving its IdP and threat events)
+- [x] The live checks the README lists as not yet done are 9.1's live items, accepted as untested (user decision, 2026-11-29; 8.2's, 7.3's and 4.6's closed the same day); the README's status table changes as they close (7.2, V16 and the 7.4 manifest moved to its checked row 2026-11-23; 9.1's sign-in failures too, the same day, leaving its IdP and threat events)
 
 Verify: the settings item is done within the hour after the visibility change; README status matches this plan.
 
@@ -571,14 +571,14 @@ Verify: `docker buildx imagetools inspect` on the `0.1.1` digest lists both plat
 - **Maintainer's own checks** (the attestation on the index from a workstation, a native arm64 pull on their machine): not reported in this step's hand-off, so not recorded.
 - **The `v0.1.1` tag's** `docker/compose.example.yaml` still pins `0.1.0`, since the switch landed after the tag: runbook §1 and the file's header say to take the `0.1.1` files from `main`; the next release's tag carries them.
 
-### 8.5 Beta (`Development Status :: 4 - Beta`, a `0.x` release) ☐
+### 8.5 Beta (`Development Status :: 4 - Beta`, a `0.x` release) ◐ (waiting on the `v0.2.0` tag)
 Depends: 8.4 · Beta tells operators the interface is safe to write policies and config against; it is that promise, more than a quality claim.
-- [ ] Live checks closed: 4.6/0.6 (token refresh against this server; a client other than Claude Code), 9.1's IdP and threat events (8.2's closed 2026-11-29). Not gating (user decision, 2026-11-29): scopes and features none of the available orgs offer (V6's unverified roles, 8.2.1 check 2's skipped commands); they stay listed as untested. The README's "Not yet done" row empty, or holding only items accepted as out of scope (user decision, logged)
+- [x] Live checks closed: 4.6/0.6 (closed 2026-11-29: refresh under option B with Claude Code; the Claude connector and ChatGPT) (8.2's closed 2026-11-29). Not gating (user decisions, 2026-11-29): scopes and features none of the available orgs offer (V6's unverified roles, 8.2.1 check 2's skipped commands), and 9.1's IdP and threat events (no second org or social IdP to test with); they stay listed as untested. The README's "Not yet done" row empty, or holding only items accepted as out of scope (user decision, logged)
 - [x] 7.3: a deployment from the runbook on a clean machine (2026-11-28)
-- [ ] 7.3: no runbook step marked **unverified**
-- [ ] No planned renames of commands, policy file format or environment variables
+- [x] 7.3: no runbook step marked **unverified** (2026-11-29: §4.4's Terraform rotation and §4.9's menu path checked)
+- [x] No planned renames of commands, policy file format or environment variables (checked 2026-11-29: none in `src/`, the design, runbook, setup guide, backlog or changelog; decisions log)
 - [x] 8.3's README usage written (2026-11-28)
-- [ ] In the version bump: classifier `Development Status :: 4 - Beta`; the README's status line says Beta, suitable for initial production use, and drops "Don't point it at a production org"; `SECURITY.md`'s review status drops "Treat the server accordingly until one has" (both keep the no-independent-review disclosure and the no-warranty text); `tests/test_package_metadata.py` pins the new pair
+- [x] In the version bump (`0.2.0`, user decision 2026-11-29): classifier `Development Status :: 4 - Beta`; the README's status line says Beta, suitable for initial production use, and drops "Don't point it at a production org"; `SECURITY.md`'s review status drops "Treat the server accordingly until one has" (both keep the no-independent-review disclosure and the no-warranty text); `tests/test_package_metadata.py` pins the new pair
 
 Verify: the README's status table matches; CI green on the tag.
 
@@ -689,7 +689,7 @@ Verify: runbook has the sizing section with a derivation method (not a hardcoded
 | ID | Question | Blocks | Resolved in |
 |---|---|---|---|
 | V1 | `groups` claim (IDs) on access tokens; >100 groups | 3.2, 4.3 | 0.5 ☑ (>100 untested) |
-| V3 | Client registration: pre-registered vs DCR vs CIMD | 0.6 | 0.6 ◐ |
+| V3 | Client registration: pre-registered vs DCR vs CIMD | 0.6 | 0.6 ☑ (pre-registered public clients: Claude Code, the Claude connector, ChatGPT) |
 | V4 | `.manage ⇒ .read` implication | 3.2 | 3.2 ☑ (not needed: `OKTA_SCOPES` is `.read` only) |
 | V5 | SDK v2 / 2026-07-28: stateless per-request principal, `cacheScope`, back-compat, auth helpers, `httpx` vs `httpx2` | 0.1 deps, 2.3, 4.2 | 0.4 ☑ (see [decisions log](decisions-log.md)) |
 | V6 | Read-only Admin sufficiency per domain | 5.x | 5.x ◐ (2026-11-13: role known for the 27 scopes in `SCOPE_ROLES`, 7 of which need more than Read-only Admin; 6 still unverified; 2026-11-23: 28 scopes, 8 above Read-only Admin, after `okta.profileMappings.read` → `ORG_ADMIN`) |
