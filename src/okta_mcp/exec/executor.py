@@ -11,7 +11,9 @@ The order of the steps is a security property:
 3. With a cursor: the cursor must fit a resumable list call, and `Cursors.open` checks it is
    this caller's, for this command and these args.
 4. `Engine.check` on the validated args. Only `ALLOWED` goes on; every other verdict, including
-   one this module doesn't know, is a refusal.
+   one this module doesn't know, is a refusal. In embedded mode the executor's `Authorizer` then
+   decides on the same args, cursor or not; only a `Granted` goes on, and its field limit holds
+   for every item the call returns, whatever `select` or `links` ask for.
 5. Then, and only then, Okta: the `user_id` resolver (first calls only: a cursor holds resolved
    path params), then the request, under the call's deadline. A refused call sends nothing, so
    the resolver can't tell a caller whether a login exists; on an allowed call that looked a
@@ -23,11 +25,13 @@ unexpected is `internal_error`, with the exception's type and frames, never its 
 server log.
 """
 
+import copy
 import enum
 import json
 import logging
 from collections.abc import AsyncGenerator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import Any, cast
 from urllib.parse import quote
 
@@ -35,6 +39,7 @@ import anyio
 import httpx2
 
 from okta_mcp.auth.principal import Principal
+from okta_mcp.exec.authorize import Authorizer, Granted
 from okta_mcp.exec.composite import Context, Handler
 from okta_mcp.exec.cursor import (
     NOT_VALID,
@@ -55,7 +60,7 @@ from okta_mcp.exec.envelope import (
     list_budget,
     list_result,
 )
-from okta_mcp.exec.output import columns
+from okta_mcp.exec.output import FieldLimit, columns
 from okta_mcp.exec.params import build_request, check_args
 from okta_mcp.exec.resolve import NOT_FOUND, NotFound, UserResolver
 from okta_mcp.handlers import HANDLERS
@@ -196,6 +201,8 @@ class _Options:
     resume: Resume | None
     lookups: dict[str, str] = field(default_factory=dict[str, str])
     """The resolver's per-call cache: non-empty once it looked a login up on this call."""
+    fields: FieldLimit | None = None
+    """The authorizer's field limit (`Granted.fields`), set once it has granted the call."""
 
 
 NOT_FOUND_HELD = NOT_FOUND + ", or what the call's other args name doesn't hold that user"
@@ -230,7 +237,8 @@ class Executor:
     the policy was checked against. Raises `ValueError` for a configuration no call could
     work under: a `call_timeout` a list can't fit in, no `resolver` while a command has a
     `resolve` arg or a handler, or a handler command whose handler isn't in `handlers`
-    (default: `okta_mcp.handlers.HANDLERS`)."""
+    (default: `okta_mcp.handlers.HANDLERS`). `authorizer` is embedded mode's call-time
+    check (`okta_mcp.exec.authorize`); without one, `Engine.check` alone decides."""
 
     def __init__(
         self,
@@ -246,6 +254,7 @@ class Executor:
         max_bytes: int,
         call_timeout: float,
         handlers: Mapping[str, Handler] = HANDLERS,
+        authorizer: Authorizer | None = None,
     ) -> None:
         if not 0 < default_limit <= max_items:
             raise ValueError("default_limit must be from 1 to max_items")
@@ -272,6 +281,7 @@ class Executor:
         self._max_items = max_items
         self._max_bytes = max_bytes
         self._call_timeout = call_timeout
+        self._authorizer = authorizer
 
     async def execute(self, call: Call) -> Outcome:
         """The response for `call`. Never raises, except for cancellation by the caller."""
@@ -335,6 +345,17 @@ class Executor:
                 return Failure(Code.UNAVAILABLE, UNAVAILABLE)
             case _:  # pyright: ignore[reportUnnecessaryComparison]
                 raise RuntimeError("unknown policy verdict")
+        if self._authorizer is not None:
+            granted = await self._authorizer(
+                principal,
+                call.domain,
+                call.command,
+                MappingProxyType(copy.deepcopy(options.args)),
+                resumed=options.resume is not None,
+            )
+            if type(granted) is not Granted:
+                return Failure(Code.FORBIDDEN_BY_POLICY, FORBIDDEN)
+            options = replace(options, fields=granted.fields)
         # 5. Okta, under the call's deadline.
         try:
             with anyio.fail_after(self._call_timeout):
@@ -465,7 +486,12 @@ class Executor:
         )
         result = await self._handlers[cast(str, command.handler)](context, options.args)
         return item_result(
-            result, self._engine.scrub, links=False, cols=None, max_bytes=self._max_bytes
+            result,
+            self._engine.scrub,
+            links=False,
+            cols=None,
+            max_bytes=self._max_bytes,
+            fields=options.fields,
         )
 
     async def _item(self, command: Command, options: _Options) -> str:
@@ -481,6 +507,7 @@ class Executor:
             links=options.links,
             cols=options.cols,
             max_bytes=self._max_bytes,
+            fields=options.fields,
         )
 
     async def _list(self, call: Call, command: Command, options: _Options) -> str:
@@ -556,4 +583,5 @@ class Executor:
             next_cursor=issue,
             warnings=warnings,
             cut_by_okta=cut_by_okta,
+            fields=options.fields,
         )

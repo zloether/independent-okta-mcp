@@ -74,8 +74,8 @@ select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF"]
 "tests/container/**" = ["S101", "S603", "S607"]
 
 [tool.pyright]
-include = ["src", "tests"]
-strict = ["src"]
+include = ["src", "tests", "examples"]
+strict = ["src", "examples"]
 pythonVersion = "3.12"
 
 [tool.pytest.ini_options]

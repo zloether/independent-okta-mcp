@@ -158,6 +158,19 @@ class Engine:
         return Verdict.ALLOWED
 
     def _effective(self, principal: Principal) -> _Effective:
+        effective = self._by_role_names(principal)
+        grants = principal.grants
+        if grants is None:
+            return effective
+        # Embedded mode: the provider's per-request snapshot narrows the roles; never cached,
+        # since it is the caller's, not the roles'.
+        return _Effective(
+            permitted=effective.permitted & grants,
+            raised=effective.raised & grants,
+            search={g: a for g, a in effective.search.items() if g in grants},
+        )
+
+    def _by_role_names(self, principal: Principal) -> _Effective:
         names = self.roles(principal)
         if not names:
             return _NOTHING

@@ -196,11 +196,12 @@ independent-okta-mcp/
 │   ├── server.py                # startup wiring + MCP handlers, per-request principal; stdio serve
 │   ├── logs.py                  # stderr logging, request ID, what dependencies may log
 │   ├── app.py                   # ASGI: /mcp, PRM endpoints, /healthz, /readyz
+│   ├── embed.py                 # embedded mode: the one supported Python interface (§8.7)
 │   ├── auth/{principal,verifier,metadata,devmode}.py
 │   ├── policy/{model,engine,loader,expression}.py
 │   ├── registry/{model,loader,spec,schema}.py   # load YAML, resolve against spec, build JSON Schemas
 │   ├── okta/{client,token,dpop,paginate,ratelimit}.py
-│   ├── exec/{executor,params,envelope,cursor,output,resolve,composite}.py
+│   ├── exec/{executor,params,envelope,cursor,output,resolve,composite,authorize}.py
 │   ├── handlers/                # composite command handlers (§5.6)
 │   ├── tools.py                 # per-principal tool definitions
 │   ├── resources.py
@@ -220,6 +221,7 @@ independent-okta-mcp/
 │   ├── sanitize-fixture.py      # scrub recorded dev-org responses (§14)
 │   └── fixturelib.py            # reserved hosts/mail/IP rewriting shared by the two above
 ├── tests/                       # mirrors src/; live/ runs against a real org (live.yml)
+├── examples/embedded/           # embedded-mode example, imports only okta_mcp.embed (§8.7)
 ├── terraform/okta/              # the same Okta objects as okta-setup.py, for Terraform users
 ├── .github/                     # workflows/{ci,live,release}.yml, allowed_signers, dependabot.yml
 ├── Dockerfile
@@ -317,7 +319,7 @@ All failures are `isError: true` with `{ "error": { "code", "message", "request_
 | `result_too_large` | Non-list result over `MCP_MAX_BYTES` |
 | `internal_error` | Anything else (a URL off the org or the template, a DPoP token without a key, a principal without `uid`); the exception's type and frames, never its message, go to the server log |
 
-`exec/executor.py` runs a call in this order, which is a security property: the command must be in `permitted(principal)` (else `forbidden_by_policy`, before any argument is read, so a forbidden command's arg names don't leak through `invalid_arguments`); then the args are validated (schema and §6.4 path rule), with `select`, `links`, `limit` and the cursor (`Cursors.open`, §7.3); then `check(...)` on those args, and only `ALLOWED` goes on (any other verdict, known or not, is a refusal); then, under the call's deadline (`MCP_CALL_TIMEOUT`), the resolver and Okta. A refused call sends no Okta request. A resumed call re-runs the whole policy check on the resent args and does not call the resolver. The executor sets the limiter's principal contextvar for the call. A non-string domain or command is refused like an unknown one; log lines carry at most 64 characters of either. At startup the executor refuses a `MCP_CALL_TIMEOUT` under 2 s (twice the list's 1 s deadline headroom) and a missing resolver when any command has a `resolve` arg. The expression hint on `forbidden_by_policy` is added only when the call, checked again without its expression args, is no longer forbidden.
+`exec/executor.py` runs a call in this order, which is a security property: the command must be in `permitted(principal)` (else `forbidden_by_policy`, before any argument is read, so a forbidden command's arg names don't leak through `invalid_arguments`); then the args are validated (schema and §6.4 path rule), with `select`, `links`, `limit` and the cursor (`Cursors.open`, §7.3); then `check(...)` on those args, and only `ALLOWED` goes on (any other verdict, known or not, is a refusal); in embedded mode (§8.7) the `Authorizer` then decides on the same args, and only a `Granted` goes on; then, under the call's deadline (`MCP_CALL_TIMEOUT`), the resolver and Okta. A refused call sends no Okta request. A resumed call re-runs the whole policy check on the resent args and does not call the resolver. The executor sets the limiter's principal contextvar for the call. A non-string domain or command is refused like an unknown one; log lines carry at most 64 characters of either. At startup the executor refuses a `MCP_CALL_TIMEOUT` under 2 s (twice the list's 1 s deadline headroom) and a missing resolver when any command has a `resolve` arg. The expression hint on `forbidden_by_policy` is added only when the call, checked again without its expression args, is no longer forbidden.
 
 ### 5.6 Coverage plan
 
@@ -602,6 +604,16 @@ For local development against a dev org without an authorization server:
 
 stdio has no network listener, so the "tunnel or proxy exposes dev mode" failure cannot happen. Local testing of the HTTP auth path uses a real (dev-org) custom AS or the test suite's local signing key.
 
+### 8.7 Embedded mode (plan 10.4)
+
+For a deployment behind an identity-aware MCP gateway with its own permission system. `okta_mcp.embed.build_app` (the one supported Python interface; [`docs/embedding.md`](../embedding.md)) serves the same stateless Streamable HTTP app, with the embedder's `IdentityProvider` in place of §8.5 and its `AuthorizationProvider` in place of the policy file (§9). `Config(embedded=True)` (set only by that call, never from the environment) refuses `MCP_POLICY_FILE`, `MCP_ISSUER`, `MCP_PUBLIC_URL`, `MCP_ALLOWED_CLIENT_IDS` and dev mode, so none looks as if it applied.
+
+- **Identity.** An ASGI gate around the SDK's `/mcp` endpoint calls `identify(request)` (no body access) on every request; no `Caller`, an exception or a timeout is 401. The principal is `uid = Caller.id`, `groups = {"embedded"}` (not an Okta group ID, so no policy file can name it).
+- **Discovery.** The same gate calls `visible(caller)` and puts the result on the principal as `Principal.grants`. The engine intersects the roles' sets with it (§9.4 item 1, never cached), so tool lists, help, status and the first gate of a call all use this request's snapshot. A malformed result, an exception or a timeout is the empty set.
+- **Ceiling.** `embedded_policy` is one role allowing every command, with no `allow_raised` and no `search_attributes`: the engine's invariants (redaction, closed attribute sets, `forbidden` args, the capability gate) still hold, and every expression argument and sensitivity-raising argument is refused, since an expression can read back a field a field limit hides.
+- **Call-time authorization.** After `Engine.check` is `ALLOWED` and before the resolver or any Okta request (§9.4 item 2), the executor calls its `Authorizer` (`exec/authorize.py`) with the validated args, cursor or not. Only a `Granted` goes on; the embed adapter turns a provider's `None`, exception, timeout or non-`Allow` into a refusal (`forbidden_by_policy`, the one sentence).
+- **Field limit.** `Allow.fields` (dotted paths) is applied by `output.render` right after scrubbing and before `links`, `select` or the view read the item, for single items, list items and composite results alike; `select: "*"` and `links: true` choose only from what is left.
+
 ---
 
 ## 9. Authorization: Okta groups → roles → tools
@@ -852,6 +864,7 @@ Recorded in `AGENTS.md`. Code in these paths must pass `/security-review` before
 - `src/okta_mcp/exec/params.py` and URL building, with the reserved path literals in `src/okta_mcp/registry/spec.py` (path-parameter injection, sibling-endpoint aliasing)
 - `src/okta_mcp/exec/resolve.py` (runs Okta lookups on user input)
 - `src/okta_mcp/exec/composite.py`, `src/okta_mcp/handlers/`, `registry/*.yaml` `uses` lists (composite commands: which operations a handler reaches, and what of their data leaves the server)
+- `src/okta_mcp/embed.py`, `src/okta_mcp/exec/authorize.py`, the field limit in `src/okta_mcp/exec/output.py` (embedded mode, §8.7: who the caller is, the call-time grant, what of a result leaves the server; `embed`'s `__all__` is also the one supported Python interface)
 - `src/okta_mcp/exec/cursor.py`, `src/okta_mcp/okta/paginate.py` (token-attached URL following)
 - `src/okta_mcp/okta/token.py`, `src/okta_mcp/okta/dpop.py` (service credential handling)
 - `Dockerfile`, `docker/compose.example.yaml` (runtime privileges)
@@ -889,7 +902,7 @@ Results include PII. Roles should be scoped accordingly; `select` is a convenien
 ## 13. Observability
 
 - JSON logs to stderr (`MCP_LOG_LEVEL`), every line tagged with `request_id`; 429s, retries, limiter rejections, truncations and JWKS refresh failures are logged as structured events.
-- **As built (6.2):** one JSON object per line: `ts` (UTC, ms), `level`, `logger`, `request_id` (`null` outside an MCP request: the HTTP auth layer, background refreshes), `msg`; an event adds `event` and its own scalar fields. Events: `okta_rate_limited` (`retry`, `wait_s` or `reason`: `over_max_wait`, `no_reset`, `deadline`, `principal_limit` (the retry was over the per-principal limit), `retry_failed` (another 429), `retry_error` (any other error on the retry), `cancelled` (the call's deadline or shutdown during the wait or the retry); every 429 ends in one give-up or a successful retry), `dpop_nonce_retry` (DEBUG), `limiter_rejected` (`limit_per_minute`), `inflight_share_wait` (`share`, INFO, at most once a minute per principal while it is over its share), `service_token_failed` (`backoff_s`), `okta_refused` (`status` 401 or 403, `error_code`: Okta's `errorCode` when it is `E` and seven digits, else a registered OAuth `error` from the body or `WWW-Authenticate` (`invalid_dpop_proof`, `insufficient_scope`, …), else `null`; the one Okta value on a line, kept because it is a fixed string that tells a too-narrow admin role, `E0000006`, from a missing feature, `E0000015`, or a token or DPoP problem), `result_truncated` (`reason`, `items`, INFO), `jwks_fetch_failed`, `token_rejected` (DEBUG: senders control how often), `token_too_old` (`max_age_s`; WARNING, at most every ten minutes: an unexpired token the verifier would otherwise accept (allowed client, a user, the required scope; whether the policy gives that user a role isn't checked) was over `MCP_MAX_TOKEN_AGE`, so the authorization server's token lifetime and the limit disagree). Fields are values the server chose (counts, reasons, waits), never caller or Okta data; the principal isn't on operational lines, and the audit log (§12.3) joins on `request_id`. Text logs are gone: one format, so there is one set of rules to keep secrets out of.
+- **As built (6.2):** one JSON object per line: `ts` (UTC, ms), `level`, `logger`, `request_id` (`null` outside an MCP request: the HTTP auth layer, background refreshes), `msg`; an event adds `event` and its own scalar fields. Events: `okta_rate_limited` (`retry`, `wait_s` or `reason`: `over_max_wait`, `no_reset`, `deadline`, `principal_limit` (the retry was over the per-principal limit), `retry_failed` (another 429), `retry_error` (any other error on the retry), `cancelled` (the call's deadline or shutdown during the wait or the retry); every 429 ends in one give-up or a successful retry), `dpop_nonce_retry` (DEBUG), `limiter_rejected` (`limit_per_minute`), `inflight_share_wait` (`share`, INFO, at most once a minute per principal while it is over its share), `service_token_failed` (`backoff_s`), `okta_refused` (`status` 401 or 403, `error_code`: Okta's `errorCode` when it is `E` and seven digits, else a registered OAuth `error` from the body or `WWW-Authenticate` (`invalid_dpop_proof`, `insufficient_scope`, …), else `null`; the one Okta value on a line, kept because it is a fixed string that tells a too-narrow admin role, `E0000006`, from a missing feature, `E0000015`, or a token or DPoP problem), `result_truncated` (`reason`, `items`, INFO), `jwks_fetch_failed`, `token_rejected` (DEBUG: senders control how often), `token_too_old` (`max_age_s`; WARNING, at most every ten minutes: an unexpired token the verifier would otherwise accept (allowed client, a user, the required scope; whether the policy gives that user a role isn't checked) was over `MCP_MAX_TOKEN_AGE`, so the authorization server's token lifetime and the limit disagree), `embed_provider_failed` (`provider`: `identify`, `visible` or `authorize`; `reason`: `error`, `timeout` or `invalid`; WARNING, at most once a minute per provider method; embedded mode only, [`docs/embedding.md`](../embedding.md)). Fields are values the server chose (counts, reasons, waits), never caller or Okta data; the principal isn't on operational lines, and the audit log (§12.3) joins on `request_id`. Text logs are gone: one format, so there is one set of rules to keep secrets out of.
 - Prometheus `/metrics` is future work; the structured logs carry the same signals until a deployment needs dashboards.
 
 ---

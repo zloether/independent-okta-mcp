@@ -125,7 +125,8 @@ class Config(BaseModel):
     """Oldest `iat` accepted (s). A removed group or a deactivated user takes effect when the
     token expires, so this bounds that delay whatever lifetime the authorization server gives
     (the setup tools cap it at 30 min; Okta allows a day)."""
-    policy_file: Path = Field(alias="MCP_POLICY_FILE")
+    policy_file: Path | None = Field(None, alias="MCP_POLICY_FILE")
+    """Required except in embedded mode, where it is refused."""
     cursor_key: Annotated[SecretBytes, BeforeValidator(_cursor_key)] = Field(alias="MCP_CURSOR_KEY")
     allowed_origins: CommaList = Field((), alias="MCP_ALLOWED_ORIGINS")
     """Canonical origins, as `_url(origin_only=True)` returns them."""
@@ -158,6 +159,9 @@ class Config(BaseModel):
     okta_dpop: bool = Field(True, alias="OKTA_DPOP")
     okta_rate_limit_max_wait: float = Field(10, ge=0, alias="OKTA_RATE_LIMIT_MAX_WAIT")
     okta_api_token: SecretStr | None = Field(None, alias="OKTA_API_TOKEN")
+    embedded: bool = False
+    """Set by `load_config(embedded=True)` for `okta_mcp.embed`, never from the environment:
+    the embedder's providers replace the OAuth verifier and the policy file."""
 
     @model_validator(mode="before")
     @classmethod
@@ -250,12 +254,27 @@ class Config(BaseModel):
                 errors.append("MCP_PUBLIC_URL: http refused when MCP_ENV=production")
             if any(o.startswith("http:") for o in self.allowed_origins):
                 errors.append("MCP_ALLOWED_ORIGINS: http refused when MCP_ENV=production")
+        if self.embedded:
+            # Each of these would look as if it applied, and none does: identity and
+            # authorization are the embedder's providers'.
+            for name, value in [
+                ("MCP_POLICY_FILE", self.policy_file),
+                ("MCP_ISSUER", self.issuer),
+                ("MCP_PUBLIC_URL", self.public_url),
+                ("MCP_ALLOWED_CLIENT_IDS", self.allowed_client_ids),
+                ("MCP_DEV_MODE", self.dev_mode),
+                ("MCP_DEV_PRINCIPAL_FILE", self.dev_principal_file),
+            ]:
+                if value:
+                    errors.append(f"{name}: not used when embedded; unset it")
+        elif self.policy_file is None:
+            errors.append("MCP_POLICY_FILE: required")
         if self.dev_mode:
             if self.env == "production":
                 errors.append("MCP_DEV_MODE: refused when MCP_ENV=production")
             if self.dev_principal_file is None:
                 errors.append("MCP_DEV_PRINCIPAL_FILE: required when MCP_DEV_MODE is on")
-        else:
+        elif not self.embedded:
             # Dev mode has no HTTP auth, so these are needed only outside it.
             for name, value in [
                 ("MCP_PUBLIC_URL", self.public_url),
@@ -324,20 +343,20 @@ def _secrets_from_files(env: Mapping[str, str], raw: dict[str, str]) -> list[str
     return errors
 
 
-def load_config(environ: Mapping[str, str] | None = None) -> Config:
+def load_config(environ: Mapping[str, str] | None = None, *, embedded: bool = False) -> Config:
     """Build the config from `environ` (default `os.environ`); raise `ConfigError` listing
-    every problem."""
+    every problem. `embedded` is for `okta_mcp.embed` (`Config.embedded`)."""
     env = os.environ if environ is None else environ
     raw = {name: v for name in _NAMES if (v := env.get(name, "").strip())}
     # Reported alone: validating without the secret would add misleading "required" errors.
     if errors := _secrets_from_files(env, raw):
         raise ConfigError(errors)
     try:
-        config = Config.model_validate(raw)
+        config = Config.model_validate({**raw, "embedded": embedded})
     except ValidationError as e:
         errors = [m for d in e.errors(include_url=False, include_input=False) for m in _messages(d)]
     else:
-        if config.allowed_client_ids == ("*",):
+        if config.allowed_client_ids == ("*",) and not embedded:
             log.warning("MCP_ALLOWED_CLIENT_IDS is '*': tokens from any client of the issuer pass")
         return config
     # Raised outside `except`, so the ValidationError, whose text includes input values (i.e.

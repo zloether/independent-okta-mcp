@@ -1,0 +1,370 @@
+"""Embedding the server behind your own identity and authorization (docs/embedding.md).
+
+This module is the supported Python interface; everything else under `okta_mcp` is private.
+`build_app` returns the same stateless Streamable HTTP app `okta-mcp` serves, with the same
+command validation, read-only Okta client, pagination, redaction and audit log, but who the
+caller is comes from an `IdentityProvider` and what they may call from an
+`AuthorizationProvider`, in place of Okta OAuth and `policy.yaml`.
+
+Per request to `/mcp`:
+
+1. `IdentityProvider.identify(request)` names the caller, or the request gets 401.
+2. `AuthorizationProvider.visible(caller)` lists the commands the caller may discover. Tool
+   lists, `okta_help`, `okta_status` and the first gate of a call use this snapshot, fetched
+   again on every request: a client's cached tool list grants nothing.
+3. A call that passes validation then goes to `AuthorizationProvider.authorize`, with its
+   validated args, every time, a resumed page included. Only an `Allow` lets it reach Okta,
+   and its `fields` limit every item returned, whatever `select` or `links` the call asks for.
+
+Fail closed: a provider that raises, takes longer than `provider_timeout`, or returns anything
+but what its signature says is a refusal (401 for `identify`, nothing visible for `visible`,
+`forbidden_by_policy` for `authorize`), and no Okta request is sent. Search, filter and sort
+expressions and arguments that raise a call to sensitive are refused for every caller in this
+mode: an expression could probe fields a field limit hides.
+"""
+
+import logging
+import math
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Any, Protocol, TypeVar, cast
+
+import anyio
+import httpx2
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Mount, Route
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from okta_mcp.app import OriginGuard, health_routes, ready_or_not
+from okta_mcp.auth.principal import Principal
+from okta_mcp.config import MCP_PATH, ConfigError, load_config
+from okta_mcp.exec.authorize import Granted
+from okta_mcp.exec.output import field_limit
+from okta_mcp.logs import event, log_internal
+from okta_mcp.okta.client import new_http_client
+from okta_mcp.okta.token import keep_fresh
+from okta_mcp.policy.loader import EMBEDDED_GROUP
+from okta_mcp.server import build_runtime, mcp_server
+
+__all__ = [
+    "Allow",
+    "AuthorizationProvider",
+    "AuthorizationRequest",
+    "Caller",
+    "ConfigError",
+    "IdentityProvider",
+    "Request",
+    "build_app",
+]
+
+log = logging.getLogger(__name__)
+
+UNAUTHENTICATED = "unauthenticated"
+_TEXT_MAX = 256
+_LOG_EVERY = 60.0
+
+
+def _text(value: object, what: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not 0 < len(value) <= _TEXT_MAX
+        or not value.isprintable()
+        or value != value.strip()
+    ):
+        raise ValueError(
+            f"{what} must be 1 to {_TEXT_MAX} printable characters without surrounding spaces"
+        )
+    return value
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who a request is from, as your `IdentityProvider` verified it."""
+
+    id: str
+    """Stable and unique per person (or workload): cursors, the per-caller rate limit and
+    the audit log's `uid` key on it. Never reuse one for someone else."""
+    name: str | None = None
+    """For display (`okta_status`, the audit log's `sub`); defaults to `id`."""
+    client_id: str | None = None
+    """The client or gateway credential the request came through, if any (audit log)."""
+
+    def __post_init__(self) -> None:
+        _text(self.id, "Caller.id")
+        if self.name is not None:
+            _text(self.name, "Caller.name")
+        if self.client_id is not None:
+            _text(self.client_id, "Caller.client_id")
+
+
+@dataclass(frozen=True)
+class AuthorizationRequest:
+    """One call, after validation and before any Okta request."""
+
+    caller: Caller
+    domain: str
+    """Registry domain: `groups` for the `okta_groups` tool."""
+    command: str
+    """Command in that domain: `get`."""
+    args: Mapping[str, Any]
+    """The validated args, read-only, named as `okta_help` names them (`{"group": "00g…"}`).
+    The target is as the caller wrote it: a `user` arg may be a login, which is looked up
+    in Okta only after you allow the call. Require IDs if your policy is by ID."""
+    resumed: bool
+    """The call carries a cursor from an earlier page of the same command and args."""
+
+
+@dataclass(frozen=True)
+class Allow:
+    """Your `authorize`'s grant. Return `None` to refuse."""
+
+    fields: tuple[str, ...] | None = None
+    """Dotted paths (`id`, `profile.name`) of each result item that may leave the server, after
+    redaction; everything else is dropped before `select` or `links` read the item. `None`:
+    no limit. `()`: empty items. Raises `ValueError` for a path with `*` or an empty segment."""
+
+    def __post_init__(self) -> None:
+        if self.fields is not None:
+            if not isinstance(self.fields, tuple):  # pyright: ignore[reportUnnecessaryIsInstance]
+                raise ValueError("Allow.fields must be a tuple of dotted paths or None")
+            field_limit(self.fields)
+
+
+class IdentityProvider(Protocol):
+    async def identify(self, request: Request) -> Caller | None:
+        """Verify the request (headers, client address, URL; the body is not readable here)
+        and return its caller, or `None` for 401. Verify every credential you rely on: a
+        gateway's own and, separately, the identity of the person it acts for."""
+        ...
+
+
+class AuthorizationProvider(Protocol):
+    async def visible(self, caller: Caller) -> Iterable[tuple[str, str]]:
+        """The (domain, command) pairs this caller may discover. Called on every request;
+        cache in your provider if your permission service needs it. Unknown pairs are
+        ignored. Visibility never authorizes a call on its own."""
+        ...
+
+    async def authorize(self, request: AuthorizationRequest) -> Allow | None:
+        """Decide one call. Called on every call, a resumed page included, after the command
+        passed `visible` and validation and before any Okta request."""
+        ...
+
+
+_caller: ContextVar[Caller | None] = ContextVar("okta_mcp_embed_caller", default=None)
+_principal: ContextVar[Principal | None] = ContextVar("okta_mcp_embed_principal", default=None)
+
+T = TypeVar("T")
+
+
+class _Bounded:
+    """Run a provider call with a deadline; an exception or a timeout is `None`, logged by
+    type only and at most once a minute per provider method, since callers can repeat them."""
+
+    def __init__(self, timeout: float, monotonic: Callable[[], float] = time.monotonic) -> None:
+        self.timeout = timeout
+        self.monotonic = monotonic
+        self.last: dict[str, float] = {}
+
+    def _log(self, where: str, reason: str, e: BaseException | None = None) -> None:
+        now = self.monotonic()
+        if now - self.last.get(where, -math.inf) < _LOG_EVERY:
+            return
+        self.last[where] = now
+        if e is not None:
+            log_internal(log, f"embed provider {where}", e)
+        log.warning(
+            "embed provider %s failed (%s); refused",
+            where,
+            reason,
+            extra=event("embed_provider_failed", provider=where, reason=reason),
+        )
+
+    async def __call__(self, where: str, call: Callable[[], Awaitable[T]]) -> T | None:
+        result: T | None = None
+        try:
+            with anyio.move_on_after(self.timeout) as scope:
+                result = await call()
+        except Exception as e:
+            self._log(where, "error", e)
+            return None
+        if scope.cancelled_caught:
+            self._log(where, "timeout")
+            return None
+        return result
+
+    def invalid(self, where: str) -> None:
+        self._log(where, "invalid")
+
+
+def _grants(value: object) -> frozenset[tuple[str, str]] | None:
+    """`visible`'s result as grants, or `None` if any entry isn't a (str, str) pair."""
+    if isinstance(value, (str, bytes, Mapping)) or not isinstance(value, Iterable):
+        return None
+    out: set[tuple[str, str]] = set()
+    for entry in cast(Iterable[object], value):
+        if not isinstance(entry, tuple):
+            return None
+        pair = cast(tuple[object, ...], entry)
+        if len(pair) != 2 or not all(isinstance(x, str) for x in pair):
+            return None
+        out.add(cast(tuple[str, str], pair))
+    return frozenset(out)
+
+
+class _IdentityGate:
+    """ASGI app around the SDK's `/mcp` endpoint: identify, snapshot the grants, and hold
+    both in context variables for the handlers (`_current`, `_Authorize`)."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        identity: IdentityProvider,
+        authorization: AuthorizationProvider,
+        bounded: _Bounded,
+    ) -> None:
+        self.app = app
+        self.identity = identity
+        self.authorization = authorization
+        self.bounded = bounded
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            raise RuntimeError("the /mcp endpoint serves HTTP only")
+        request = Request(scope)  # no `receive`: the body stays the SDK's to read
+        caller = await self.bounded("identify", lambda: self.identity.identify(request))
+        if caller is not None and type(caller) is not Caller:
+            self.bounded.invalid("identify")
+            caller = None
+        if caller is None:
+            response = JSONResponse({"error": UNAUTHENTICATED}, status_code=401)
+            await response(scope, receive, send)
+            return
+        listed = await self.bounded("visible", lambda: self.authorization.visible(caller))
+        grants = _grants(listed) if listed is not None else None
+        if grants is None:
+            if listed is not None:
+                self.bounded.invalid("visible")
+            grants = frozenset[tuple[str, str]]()
+        principal = Principal(
+            uid=caller.id,
+            sub=caller.name or caller.id,
+            groups=frozenset({EMBEDDED_GROUP}),
+            client_id=caller.client_id,
+            grants=grants,
+        )
+        caller_token = _caller.set(caller)
+        principal_token = _principal.set(principal)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _principal.reset(principal_token)
+            _caller.reset(caller_token)
+
+
+def _current() -> Principal:
+    """The handlers' caller: raises (the fixed internal error) outside `_IdentityGate`."""
+    principal = _principal.get()
+    if principal is None:
+        raise RuntimeError("no identified caller in the request context")
+    return principal
+
+
+class _Authorize:
+    """The executor's `Authorizer`: the provider's `authorize`, fail closed."""
+
+    def __init__(self, authorization: AuthorizationProvider, bounded: _Bounded) -> None:
+        self.authorization = authorization
+        self.bounded = bounded
+
+    async def __call__(
+        self,
+        principal: Principal,
+        domain: str,
+        command: str,
+        args: Mapping[str, Any],
+        *,
+        resumed: bool,
+    ) -> Granted | None:
+        caller = _caller.get()
+        if caller is None or caller.id != principal.uid:
+            return None
+        request = AuthorizationRequest(
+            caller=caller, domain=domain, command=command, args=args, resumed=resumed
+        )
+        result = await self.bounded("authorize", lambda: self.authorization.authorize(request))
+        if result is None:
+            return None
+        if type(result) is not Allow:
+            self.bounded.invalid("authorize")
+            return None
+        return Granted(fields=None if result.fields is None else field_limit(result.fields))
+
+
+def _gate(app: Starlette, gate: Callable[[ASGIApp], ASGIApp]) -> None:
+    routes = [r for r in app.router.routes if isinstance(r, Route) and r.path == MCP_PATH]
+    if len(routes) != 1:
+        raise RuntimeError(f"expected one SDK route at {MCP_PATH}, found {len(routes)}")
+    routes[0].app = gate(routes[0].app)
+
+
+def build_app(
+    *,
+    identity: IdentityProvider,
+    authorization: AuthorizationProvider,
+    environ: Mapping[str, str] | None = None,
+    provider_timeout: float = 5.0,
+    okta_transport: httpx2.AsyncBaseTransport | None = None,
+) -> Starlette:
+    """The ASGI app: `/mcp`, `/healthz` and `/readyz` (ready once the service token is in
+    hand). Serve it with any ASGI server, lifespan on; the lifespan keeps the service token
+    fresh and closes the Okta client.
+
+    Configuration comes from `environ` (default `os.environ`) as for `okta-mcp`
+    (docs/runbook.md), but for the variables this mode replaces: `MCP_POLICY_FILE`,
+    `MCP_ISSUER`, `MCP_PUBLIC_URL`, `MCP_ALLOWED_CLIENT_IDS` and dev mode are refused.
+    `MCP_ALLOWED_ORIGINS` still applies. Raises `ConfigError` (its `errors` lists every
+    problem) for a bad configuration, before anything is served.
+
+    `provider_timeout` bounds each provider call, in seconds. `okta_transport` is for tests:
+    an `httpx2` transport that stands in for Okta."""
+    if not 0 < provider_timeout <= 60:
+        raise ValueError("provider_timeout must be over 0 and at most 60 seconds")
+    config = load_config(environ, embedded=True)
+    bounded = _Bounded(provider_timeout)
+    http = new_http_client(okta_transport)
+    runtime = build_runtime(config, http, authorizer=_Authorize(authorization, bounded))
+    server = mcp_server(runtime, _current)
+    mcp = server.streamable_http_app(
+        streamable_http_path=MCP_PATH,
+        stateless_http=True,
+        json_response=True,
+        # As in `okta_mcp.app`: `OriginGuard` does this, for every route.
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    _gate(mcp, lambda endpoint: _IdentityGate(endpoint, identity, authorization, bounded))
+    has_token = ready_or_not(runtime.tokens.ready)
+
+    @asynccontextmanager
+    async def lifespan(app: Starlette) -> AsyncGenerator[None]:
+        try:
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(keep_fresh, runtime.tokens)
+                async with mcp.router.lifespan_context(mcp):
+                    yield
+                tg.cancel_scope.cancel()
+        finally:
+            await http.aclose()
+
+    return Starlette(
+        routes=[*health_routes(has_token), Mount("", app=mcp)],
+        middleware=[Middleware(OriginGuard, allowed=config.allowed_origins)],
+        lifespan=lifespan,
+    )

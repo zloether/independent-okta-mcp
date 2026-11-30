@@ -11,6 +11,7 @@ Rules for agents working in this repo. Loaded every session: keep it to what eve
 | [`docs/implementation-plan.md`](docs/implementation-plan.md) | Starting or finishing a step: its status, checklist, Verify block and "How to work a step" |
 | [`docs/decisions-log.md`](docs/decisions-log.md) | Before changing something a step decided (search by step ID); append a row for every decision and review outcome |
 | [`docs/design/mcp-server.md`](docs/design/mcp-server.md) | Only the § refs the step names; update it in the same PR if the step changes the design |
+| [`docs/embedding.md`](docs/embedding.md) | Changing `okta_mcp.embed` or anything it relies on (human doc: update it with them) |
 | [`docs/releasing.md`](docs/releasing.md) | Changing `release.yml`, `scripts/release-verify.py` or the release steps (human doc: update it with them) |
 | [`docs/agents/subagents.md`](docs/agents/subagents.md) | Before delegating to a subagent |
 | [`docs/runbook.md`](docs/runbook.md), [`docs/deployment-scenarios.md`](docs/deployment-scenarios.md), [`docs/okta-setup.md`](docs/okta-setup.md), [`docs/compatibility-matrix.md`](docs/compatibility-matrix.md), [`docs/comparison.md`](docs/comparison.md), [`CHANGELOG.md`](CHANGELOG.md) | Changing operator-visible behavior (human docs: update them with it) |
@@ -55,6 +56,7 @@ One audience per doc: humans or agents. Complete, not verbose; link instead of r
 Hardest to undo (design §12.2); changes need `/security-review`, and their plan steps are marked 🔒.
 
 - `src/okta_mcp/auth/`: JWT validation, PRM, 401/403, dev mode
+- `src/okta_mcp/embed.py`, `exec/authorize.py`, the field limit in `exec/output.py`: embedded mode's identity, call-time grant and what of a result leaves the server (`embed`'s `__all__` is also the one supported Python interface)
 - `src/okta_mcp/policy/`, registry classification fields, the data-class → sensitivity table, `data/scrub.yaml`: who may call what, what leaves the server
 - `exec/params.py` and URL building, reserved path literals in `registry/spec.py`: path injection, sibling-endpoint aliasing
 - `exec/resolve.py`: Okta lookups on user input

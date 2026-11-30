@@ -31,7 +31,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.6 (8.5 done: `0.2.0` Beta released; next 8.6 Stable) | ◐ |
 | 9. Composite commands (before 8.4) | 9.1 | ☑ |
-| 10. Post-v1 enhancements (not release-blocking) | 10.1–10.3 | ◐ |
+| 10. Post-v1 enhancements (not release-blocking) | 10.1–10.4 | ◐ |
 
 **Ordering note vs design §15:** the MCP server (Phase 4) comes *before* bulk registry authoring (Phase 5), so two pilot domains run end to end early and every later registry entry can be smoke-tested through the real server.
 
@@ -672,6 +672,22 @@ Design: §6.5, §13, §11.4 · Depends: 6.2, 7.3
 - [x] Cross-reference from the `MCP_OKTA_MAX_INFLIGHT` / `MCP_REQUESTS_PER_MINUTE` entries in the config docs (§11.3)
 
 Verify: runbook has the sizing section with a derivation method (not a hardcoded vendor table) and a tuning note; config-var docs link to it.
+
+### 10.4 Embedded mode: custom identity and authorization 🔒 ◐
+Design: §8.7, §9.4, §7.2 · Depends: 4.2, 3.2, 2.10 · Doc: [`embedding.md`](embedding.md)
+
+**Problem.** Running behind an identity-aware MCP gateway with an organization's own permission system meant forking the auth and policy layers. Requested as one documented Python factory with an identity provider (the whole HTTP request, no `groups` claim) and an authorization provider (async, target- and field-aware), reusing the rest unchanged.
+
+First milestone (this step):
+- [x] `okta_mcp.embed`: `build_app`, `Caller`, `Allow`, `AuthorizationRequest`, the two provider protocols, `ConfigError`, `Request`; the module's `__all__` is the supported interface (`versioning.md`)
+- [x] Discovery from `visible()` per request (`Principal.grants`); `authorize()` again before every call, a resumed page included; refusal, exception, timeout or no decision sends nothing to Okta
+- [x] Field limit after scrubbing, before `links`/`select`/view; `select: "*"` can't widen it
+- [x] Expression and sensitivity-raising args refused in this mode (no way yet to grant attributes)
+- [x] Vendor-neutral example (`examples/embedded/`) importing only `okta_mcp.embed`; acceptance test: one caller gets the approved fields, another is refused before Okta is called
+- [x] Standalone OAuth and policy tests unchanged and passing
+- [ ] Later: attribute grants for expressions (`Allow.search_attributes`), and passing resolved IDs to `authorize` for `user` args given as logins
+
+Verify: `uv run pytest tests/test_embed.py` plus the standard checks; `/code-review` and `/security-review` (identity, authorization and egress).
 
 ---
 

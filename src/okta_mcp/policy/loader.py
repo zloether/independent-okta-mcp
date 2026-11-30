@@ -89,6 +89,32 @@ def build_policy(doc: Any, registry: Registry, scrub: ScrubRules | None = None) 
     return Policy(MappingProxyType(roles), tuple(_warnings(parsed, roles, registry)), scrub)
 
 
+EMBEDDED_ROLE = "embedded"
+EMBEDDED_GROUP = "embedded"
+"""The one group every embedded-mode principal holds. Not an Okta group ID, so a policy file
+can never name it (`RoleEntry` takes IDs only)."""
+
+
+def embedded_policy(registry: Registry, scrub: ScrubRules) -> Policy:
+    """Embedded mode's ceiling (`okta_mcp.embed`): one role that allows every command, which
+    each request's grant snapshot (`Principal.grants`) then narrows and the embedder's
+    authorizer decides per call. It grants no sensitivity-raising argument and no search
+    attribute, so a search, filter or sort expression (which could probe fields a field limit
+    hides) and an argument that raises a call to sensitive are refused for every caller."""
+    every = frozenset(
+        (d.name, c.name) for d in registry.domains.values() for c in d.commands.values()
+    )
+    role = Role(
+        name=EMBEDDED_ROLE,
+        groups=frozenset({EMBEDDED_GROUP}),
+        allow=every,
+        allow_raised=frozenset(),
+        deny=frozenset(),
+        search_attributes=frozenset(),
+    )
+    return Policy(roles=MappingProxyType({EMBEDDED_ROLE: role}), warnings=(), scrub=scrub)
+
+
 def _unknown(where: str, patterns: Patterns, registry: Registry) -> list[str]:
     errors: list[str] = []
     for domain, commands in patterns.items():

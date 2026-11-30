@@ -6,6 +6,7 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ### Added
 
+- Embedded mode, [`docs/embedding.md`](docs/embedding.md): `okta_mcp.embed.build_app` serves the same app behind your own identity provider and permission service, in place of Okta OAuth and `policy.yaml`. The permission service is asked on every request what a caller may see, and again before every call, a resumed page included; a refusal, error or timeout sends nothing to Okta. It can limit the fields each result returns, and `select: "*"` can't widen that. Search, filter and sort expressions are refused in this mode for now. `okta_mcp.embed` is the first supported Python interface ([versioning](docs/versioning.md)); a vendor-neutral example is in `examples/embedded/`. Standalone OAuth and `policy.yaml` behave as before. New operational event `embed_provider_failed`.
 - `docs/versioning.md`: what a release may change before and from `1.0`, what counts as breaking (commands, arguments, results, error codes, policy file, config, endpoints, container, logs, Okta-side requirements), and that a role allowing `"*"` in a domain gets commands a later release adds there. From the next release, breaking entries start with **Breaking:**, and a release with none says so.
 
 ### Changed

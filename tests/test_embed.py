@@ -1,0 +1,661 @@
+"""Embedded mode (`okta_mcp.embed`, docs/embedding.md): custom identity and authorization
+around the same validation, Okta client and output path."""
+
+import importlib.util
+import json
+import sys
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import anyio
+import httpx2
+import mcp_types as types
+import pytest
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from starlette.applications import Starlette
+
+from okta_mcp.config import ConfigError, load_config
+from okta_mcp.embed import (
+    Allow,
+    AuthorizationRequest,
+    Caller,
+    Request,
+    build_app,
+)
+from okta_mcp.exec.executor import FORBIDDEN
+from okta_mcp.exec.output import field_limit, limit_fields
+from okta_mcp.registry.loader import Registry, load_registry
+from okta_mcp.registry.spec import SpecIndex, load_spec
+
+ORG = "https://example.okta.com"
+BASE = "https://mcp.example.com"
+URL = BASE + "/mcp"
+APPROVED = "00g1approved00000000"
+OTHER = "00g1other00000000000"
+GATEWAY_KEY = "example-gateway-key"
+EXAMPLE = Path(__file__).parent.parent / "examples" / "embedded" / "gateway_example.py"
+
+
+def group(gid: str, name: str) -> dict[str, Any]:
+    return {
+        "id": gid,
+        "type": "OKTA_GROUP",
+        "objectClass": ["okta:user_group"],
+        "created": "2026-01-01T00:00:00.000Z",
+        "profile": {"name": name, "description": "Staff", "secretNote": "hidden"},
+        "_links": {"self": {"href": f"{ORG}/api/v1/groups/{gid}"}},
+    }
+
+
+class Okta:
+    def __init__(self) -> None:
+        self.requests: list[httpx2.Request] = []
+
+    @property
+    def gets(self) -> list[httpx2.Request]:
+        return [r for r in self.requests if r.method == "GET"]
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        path = request.url.path
+        if path == "/oauth2/v1/token":
+            return httpx2.Response(
+                200, json={"access_token": "svc", "token_type": "Bearer", "expires_in": 3600}
+            )
+        if path == f"/api/v1/groups/{APPROVED}":
+            return httpx2.Response(200, json=group(APPROVED, "Approved"))
+        if path == f"/api/v1/groups/{OTHER}":
+            return httpx2.Response(200, json=group(OTHER, "Other"))
+        if path == "/api/v1/groups":
+            return httpx2.Response(
+                200, json=[group(APPROVED, "Approved"), group(OTHER, "Other"), group(OTHER, "3")]
+            )
+        return httpx2.Response(404, json={"errorSummary": "Not found"})
+
+
+def write_key(tmp_path: Path) -> Path:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    path = tmp_path / "key.pem"
+    path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return path
+
+
+def env(tmp_path: Path, **extra: str) -> dict[str, str]:
+    values = {
+        "MCP_CURSOR_KEY": "A" * 44,
+        "MCP_AUDIT_LOG": str(tmp_path / "audit.log"),
+        "OKTA_ORG_URL": ORG,
+        "OKTA_SCOPES": "okta.groups.read",
+        "OKTA_CLIENT_ID": "0oa1service000000000",
+        "OKTA_PRIVATE_KEY_FILE": str(write_key(tmp_path)),
+        "OKTA_DPOP": "false",
+    }
+    return {**values, **extra}
+
+
+@pytest.fixture(scope="module")
+def loaded() -> tuple[SpecIndex, Registry]:
+    spec = load_spec()
+    return spec, load_registry(spec)
+
+
+@pytest.fixture(autouse=True)
+def load_once(loaded: tuple[SpecIndex, Registry], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("okta_mcp.server.load_spec", lambda: loaded[0])
+    monkeypatch.setattr("okta_mcp.server.load_registry", lambda spec: loaded[1])
+
+
+class HeaderIdentity:
+    """`X-Test-User` names the caller; anything else is unauthenticated."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def identify(self, request: Request) -> Caller | None:
+        self.calls += 1
+        user = request.headers.get("x-test-user")
+        return Caller(id=user, name=f"{user}@example.com") if user else None
+
+
+class Rules:
+    """A permission service stand-in: per caller, the commands visible and an `authorize`
+    answer (an `Allow`, `None`, or something to raise or sleep on)."""
+
+    def __init__(
+        self,
+        visible: dict[str, list[tuple[str, str]]],
+        decide: Allow | Callable[[AuthorizationRequest], Awaitable[Any]] | None = None,
+    ) -> None:
+        self.shown = visible
+        self.decide = decide
+        self.requests: list[AuthorizationRequest] = []
+
+    async def visible(self, caller: Caller) -> Iterable[tuple[str, str]]:
+        return self.shown.get(caller.id, [])
+
+    async def authorize(self, request: AuthorizationRequest) -> Allow | None:
+        self.requests.append(request)
+        if self.decide is None or isinstance(self.decide, Allow):
+            return self.decide
+        return await self.decide(request)
+
+
+@asynccontextmanager
+async def serving(app: Starlette) -> AsyncIterator[Starlette]:
+    async with app.router.lifespan_context(app):
+        yield app
+
+
+def http_for(app: Starlette, **headers: str) -> httpx2.AsyncClient:
+    """`headers` by keyword, `_` for `-`."""
+    named = {k.replace("_", "-"): v for k, v in headers.items()}
+    return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=BASE, headers=named)
+
+
+@asynccontextmanager
+async def client_for(app: Starlette, **headers: str) -> AsyncIterator[Client]:
+    async with (
+        http_for(app, **headers) as http,
+        Client(streamable_http_client(URL, http_client=http)) as client,
+    ):
+        yield client
+
+
+def app_for(tmp_path: Path, okta: Okta, rules: Rules, **kwargs: Any) -> Starlette:
+    return build_app(
+        identity=HeaderIdentity(),
+        authorization=rules,
+        environ=env(tmp_path),
+        okta_transport=httpx2.MockTransport(okta),
+        **kwargs,
+    )
+
+
+def envelope(result: types.CallToolResult) -> dict[str, Any]:
+    (block,) = result.content
+    assert isinstance(block, types.TextContent)
+    return json.loads(block.text)
+
+
+GET = ("groups", "get")
+LIST = ("groups", "list")
+FIELDS = ("id", "profile.name")
+
+
+# --- the example: the milestone's acceptance test -----------------------------------------
+
+
+def load_example() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("gateway_example", EXAMPLE)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("gateway_example", module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_example_imports_only_the_supported_interface() -> None:
+    source = EXAMPLE.read_text(encoding="utf-8")
+    imported = {
+        line.split()[1]
+        for line in source.splitlines()
+        if line.startswith(("import ", "from ")) or line.strip().startswith("import ")
+    }
+    assert {m for m in imported if m.startswith("okta_mcp")} == {"okta_mcp.embed"}
+
+
+@pytest.mark.anyio
+async def test_example_one_caller_gets_approved_fields_another_is_refused_before_okta(
+    tmp_path: Path,
+) -> None:
+    example = load_example()
+    okta = Okta()
+    app = build_app(
+        identity=example.ExampleIdentity(GATEWAY_KEY, {"alice": "Alice", "bob": "Bob"}),
+        authorization=example.ExamplePermissions(["alice"], APPROVED),
+        environ=env(tmp_path),
+        okta_transport=httpx2.MockTransport(okta),
+    )
+    gateway = {"authorization": f"Bearer {GATEWAY_KEY}"}
+    async with serving(app):
+        async with client_for(app, **gateway, x_example_user="alice") as alice:
+            tools = await alice.list_tools()
+            allowed = await alice.call_tool(
+                "okta_groups", {"command": "get", "args": {"group": APPROVED}, "select": "*"}
+            )
+        gets_after_alice = len(okta.gets)
+        async with client_for(app, **gateway, x_example_user="bob") as bob:
+            bob_tools = await bob.list_tools()
+            denied = await bob.call_tool(
+                "okta_groups", {"command": "get", "args": {"group": APPROVED}}
+            )
+        async with http_for(app, x_example_user="alice") as no_gateway:
+            unauthenticated = await no_gateway.post(URL, json={})
+    assert [t.name for t in tools.tools] == ["okta_groups", "okta_help", "okta_status"]
+    assert allowed.is_error is False
+    assert envelope(allowed)["item"] == {
+        "id": APPROVED,
+        "profile": {"name": "Approved", "description": "Staff"},
+    }
+    assert gets_after_alice == 1
+    assert [t.name for t in bob_tools.tools] == ["okta_status"]
+    assert denied.is_error is True
+    assert envelope(denied)["error"]["code"] == "forbidden_by_policy"
+    assert len(okta.gets) == gets_after_alice  # bob's call sent nothing to Okta
+    assert unauthenticated.status_code == 401
+
+
+# --- identity -------------------------------------------------------------------------------
+
+
+class RaisingIdentity:
+    async def identify(self, request: Request) -> Caller | None:
+        raise RuntimeError("secret detail")
+
+
+class WrongTypeIdentity:
+    async def identify(self, request: Request) -> Any:
+        return {"id": "alice"}
+
+
+class SlowIdentity:
+    async def identify(self, request: Request) -> Caller | None:
+        await anyio.sleep(10)
+        return Caller(id="alice")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("identity", [RaisingIdentity(), WrongTypeIdentity(), SlowIdentity()])
+async def test_a_failing_identity_provider_is_401(tmp_path: Path, identity: Any) -> None:
+    app = build_app(
+        identity=identity,
+        authorization=Rules({"alice": [GET]}, Allow()),
+        environ=env(tmp_path),
+        okta_transport=httpx2.MockTransport(Okta()),
+        provider_timeout=0.1,
+    )
+    async with serving(app), http_for(app) as http:
+        response = await http.post(URL, json={})
+    assert response.status_code == 401
+    assert "secret" not in response.text
+
+
+@pytest.mark.anyio
+async def test_no_caller_is_401_and_health_needs_none(tmp_path: Path) -> None:
+    identity = HeaderIdentity()
+    app = build_app(
+        identity=identity,
+        authorization=Rules({}),
+        environ=env(tmp_path),
+        okta_transport=httpx2.MockTransport(Okta()),
+    )
+    async with serving(app), http_for(app) as http:
+        assert (await http.post(URL, json={})).status_code == 401
+        assert (await http.get("/healthz")).status_code == 200
+    assert identity.calls == 1  # health never identifies
+
+
+@pytest.mark.anyio
+async def test_disallowed_origin_is_refused_before_identity(tmp_path: Path) -> None:
+    identity = HeaderIdentity()
+    app = build_app(
+        identity=identity,
+        authorization=Rules({}),
+        environ=env(tmp_path),
+        okta_transport=httpx2.MockTransport(Okta()),
+    )
+    async with serving(app), http_for(app, origin="https://evil.example.com") as http:
+        response = await http.post(URL, json={}, headers={"x-test-user": "alice"})
+    assert response.status_code == 403
+    assert identity.calls == 0
+
+
+def test_caller_fields_are_checked() -> None:
+    for bad in ["", " alice", "a\nb", "x" * 257]:
+        with pytest.raises(ValueError, match=r"Caller\.id"):
+            Caller(id=bad)
+    with pytest.raises(ValueError, match=r"Caller\.name"):
+        Caller(id="alice", name="")
+
+
+# --- discovery ------------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_visible_narrows_tools_status_and_help(tmp_path: Path) -> None:
+    rules = Rules({"alice": [GET, ("groups", "no-such-command"), ("nope", "list")]}, Allow())
+    app = app_for(tmp_path, Okta(), rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        tools = await client.list_tools()
+        status = await client.call_tool("okta_status", {})
+        help_get = await client.call_tool("okta_help", {"tool": "okta_groups", "command": "get"})
+        help_list = await client.call_tool("okta_help", {"tool": "okta_groups", "command": "list"})
+    (groups,) = [t for t in tools.tools if t.name == "okta_groups"]
+    assert groups.input_schema["properties"]["command"]["enum"] == ["get"]
+    body = envelope(status)
+    assert body["user"] == "alice@example.com"
+    assert body["tools"] == {"okta_groups": {"commands": ["get"]}}
+    assert help_get.is_error is False
+    assert help_list.is_error is True
+
+
+class BadVisible(Rules):
+    async def visible(self, caller: Caller) -> Any:
+        return [GET, "groups list"]
+
+
+class RaisingVisible(Rules):
+    async def visible(self, caller: Caller) -> Iterable[tuple[str, str]]:
+        raise RuntimeError("down")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("cls", [BadVisible, RaisingVisible])
+async def test_a_failing_visible_shows_nothing_and_permits_nothing(
+    tmp_path: Path, cls: type[Rules]
+) -> None:
+    okta = Okta()
+    rules = cls({"alice": [GET]}, Allow())
+    app = app_for(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        tools = await client.list_tools()
+        result = await client.call_tool(
+            "okta_groups", {"command": "get", "args": {"group": APPROVED}}
+        )
+    assert [t.name for t in tools.tools] == ["okta_status"]
+    assert envelope(result)["error"]["code"] == "forbidden_by_policy"
+    assert rules.requests == []  # refused at the first gate: authorize never asked
+    assert okta.gets == []
+
+
+# --- authorization at call time ---------------------------------------------------------
+
+
+async def _raise(request: AuthorizationRequest) -> Allow | None:
+    raise RuntimeError("permission service down")
+
+
+async def _slow(request: AuthorizationRequest) -> Allow | None:
+    await anyio.sleep(10)
+    return Allow()
+
+
+async def _wrong_type(request: AuthorizationRequest) -> Any:
+    return True
+
+
+async def _bad_fields(request: AuthorizationRequest) -> Allow | None:
+    return Allow(fields=("*",))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("decide", [None, _raise, _slow, _wrong_type, _bad_fields])
+async def test_a_visible_command_is_still_refused_without_an_allow(
+    tmp_path: Path, decide: Any
+) -> None:
+    """A tool list is not a grant: deny, error, timeout or no decision sends nothing."""
+    okta = Okta()
+    rules = Rules({"alice": [GET]}, decide)
+    app = app_for(tmp_path, okta, rules, provider_timeout=0.1)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool(
+            "okta_groups", {"command": "get", "args": {"group": APPROVED}}
+        )
+    assert envelope(result)["error"] == {
+        "code": "forbidden_by_policy",
+        "message": FORBIDDEN,
+        "request_id": envelope(result)["error"]["request_id"],
+    }
+    assert len(rules.requests) == 1
+    assert okta.gets == []
+
+
+@pytest.mark.anyio
+async def test_authorize_sees_the_validated_target_read_only(tmp_path: Path) -> None:
+    seen: list[AuthorizationRequest] = []
+
+    async def decide(request: AuthorizationRequest) -> Allow | None:
+        seen.append(request)
+        with pytest.raises(TypeError):
+            request.args["group"] = OTHER  # type: ignore[index]
+        return Allow(fields=FIELDS) if request.args.get("group") == APPROVED else None
+
+    okta = Okta()
+    app = app_for(tmp_path, okta, Rules({"alice": [GET]}, decide))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        ok = await client.call_tool("okta_groups", {"command": "get", "args": {"group": APPROVED}})
+        other = await client.call_tool("okta_groups", {"command": "get", "args": {"group": OTHER}})
+        invalid = await client.call_tool("okta_groups", {"command": "get", "args": {"group": "x"}})
+    assert envelope(ok)["item"] == {"id": APPROVED, "profile": {"name": "Approved"}}
+    assert envelope(other)["error"]["code"] == "forbidden_by_policy"
+    # Validation comes first: the provider never sees args the schema refused.
+    assert envelope(invalid)["error"]["code"] == "invalid_arguments"
+    assert [(r.caller.id, r.domain, r.command, dict(r.args), r.resumed) for r in seen] == [
+        ("alice", "groups", "get", {"group": APPROVED}, False),
+        ("alice", "groups", "get", {"group": OTHER}, False),
+    ]
+    assert [r.url.path for r in okta.gets] == [f"/api/v1/groups/{APPROVED}"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({"select": "*"}, {"id": APPROVED, "profile": {"name": "Approved"}}),
+        ({"select": "*", "links": True}, {"id": APPROVED, "profile": {"name": "Approved"}}),
+        (
+            {"select": "id,profile.secretNote,objectClass,_links.self.href"},
+            {
+                "id": APPROVED,
+                "profile.secretNote": None,
+                "objectClass": None,
+                "_links.self.href": None,
+            },
+        ),
+        ({}, {"id": APPROVED, "profile": {"name": "Approved"}}),
+    ],
+)
+async def test_select_and_links_never_widen_the_field_limit(
+    tmp_path: Path, options: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    app = app_for(tmp_path, Okta(), Rules({"alice": [GET]}, Allow(fields=FIELDS)))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool(
+            "okta_groups", {"command": "get", "args": {"group": APPROVED}, **options}
+        )
+    assert envelope(result)["item"] == expected
+
+
+@pytest.mark.anyio
+async def test_a_resumed_page_is_authorized_again(tmp_path: Path) -> None:
+    allowed = {"value": True}
+
+    async def decide(request: AuthorizationRequest) -> Allow | None:
+        return Allow(fields=("id",)) if allowed["value"] else None
+
+    okta = Okta()
+    rules = Rules({"alice": [LIST]}, decide)
+    app = app_for(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        first = await client.call_tool("okta_groups", {"command": "list", "limit": 1})
+        cursor = envelope(first)["next_cursor"]
+        second = await client.call_tool(
+            "okta_groups", {"command": "list", "limit": 1, "cursor": cursor}
+        )
+        gets = len(okta.gets)
+        allowed["value"] = False
+        third = await client.call_tool(
+            "okta_groups", {"command": "list", "limit": 1, "cursor": cursor}
+        )
+    assert envelope(first)["rows"] == [[APPROVED, None, None]]
+    assert envelope(second)["rows"] == [[OTHER, None, None]]
+    assert envelope(third)["error"]["code"] == "forbidden_by_policy"
+    assert len(okta.gets) == gets
+    assert [r.resumed for r in rules.requests] == [False, True, True]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"search": 'profile.name sw "A"'},
+        {"sort_by": "profile.name"},
+        {"expand": "stats"},  # raises the call to sensitive
+    ],
+)
+async def test_expressions_and_raising_args_are_refused_whatever_the_provider_says(
+    tmp_path: Path, args: dict[str, str]
+) -> None:
+    okta = Okta()
+    rules = Rules({"alice": [LIST]}, Allow())
+    app = app_for(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool("okta_groups", {"command": "list", "args": args})
+    assert envelope(result)["error"]["code"] == "forbidden_by_policy"
+    assert rules.requests == []
+    assert okta.gets == []
+
+
+@pytest.mark.anyio
+async def test_the_audit_log_names_the_caller(tmp_path: Path) -> None:
+    app = app_for(tmp_path, Okta(), Rules({"alice": [GET]}, None))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        await client.call_tool("okta_groups", {"command": "get", "args": {"group": APPROVED}})
+    (line,) = [json.loads(x) for x in (tmp_path / "audit.log").read_text().splitlines()]
+    assert line["uid"] == "alice"
+    assert line["sub"] == "alice@example.com"
+    assert line["outcome"] == "forbidden_by_policy"
+
+
+@pytest.mark.anyio
+async def test_concurrent_callers_keep_their_own_grants(tmp_path: Path) -> None:
+    async def decide(request: AuthorizationRequest) -> Allow | None:
+        await anyio.sleep(0.01)
+        return Allow(fields=("id",)) if request.caller.id == "alice" else None
+
+    okta = Okta()
+    app = app_for(tmp_path, okta, Rules({"alice": [GET], "bob": [GET]}, decide))
+    results: dict[str, list[dict[str, Any]]] = {"alice": [], "bob": []}
+
+    async def run(user: str) -> None:
+        async with client_for(app, x_test_user=user) as client:
+            for _ in range(5):
+                result = await client.call_tool(
+                    "okta_groups", {"command": "get", "args": {"group": APPROVED}}
+                )
+                results[user].append(envelope(result))
+
+    async with serving(app), anyio.create_task_group() as tg:
+        tg.start_soon(run, "alice")
+        tg.start_soon(run, "bob")
+    assert all(r == {"untrusted": True, "item": {"id": APPROVED}} for r in results["alice"])
+    assert all(r["error"]["code"] == "forbidden_by_policy" for r in results["bob"])
+    assert len(okta.gets) == 5
+
+
+# --- configuration --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "MCP_POLICY_FILE",
+        "MCP_ISSUER",
+        "MCP_PUBLIC_URL",
+        "MCP_ALLOWED_CLIENT_IDS",
+        "MCP_DEV_MODE",
+    ],
+)
+def test_embedded_config_refuses_what_it_replaces(tmp_path: Path, name: str) -> None:
+    values = {
+        "MCP_POLICY_FILE": str(EXAMPLE),
+        "MCP_ISSUER": "https://example.okta.com/oauth2/default",
+        "MCP_PUBLIC_URL": "https://mcp.example.com/mcp",
+        "MCP_ALLOWED_CLIENT_IDS": "0oa1client0000000000",
+        "MCP_DEV_MODE": "true",
+    }
+    with pytest.raises(ConfigError) as caught:
+        load_config(env(tmp_path, **{name: values[name]}), embedded=True)
+    assert f"{name}: not used when embedded; unset it" in caught.value.errors
+
+
+def test_standalone_config_still_requires_the_policy_file(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError) as caught:
+        load_config(
+            env(
+                tmp_path,
+                MCP_ISSUER="https://example.okta.com/oauth2/default",
+                MCP_PUBLIC_URL="https://mcp.example.com/mcp",
+                MCP_ALLOWED_CLIENT_IDS="0oa1client0000000000",
+            )
+        )
+    assert "MCP_POLICY_FILE: required" in caught.value.errors
+
+
+def test_embedded_is_not_an_environment_variable(tmp_path: Path) -> None:
+    pilot = Path(__file__).parent / "policy" / "fixtures" / "pilot.yaml"
+    standalone = env(
+        tmp_path,
+        MCP_ISSUER="https://example.okta.com/oauth2/default",
+        MCP_PUBLIC_URL="https://mcp.example.com/mcp",
+        MCP_ALLOWED_CLIENT_IDS="0oa1client0000000000",
+        MCP_POLICY_FILE=str(pilot),
+        embedded="true",
+        EMBEDDED="true",
+        MCP_EMBEDDED="true",
+    )
+    assert load_config(standalone).embedded is False
+
+
+def test_build_app_checks_the_timeout(tmp_path: Path) -> None:
+    for bad in (0, -1, 61, float("nan")):
+        with pytest.raises(ValueError, match="provider_timeout"):
+            build_app(identity=HeaderIdentity(), authorization=Rules({}), provider_timeout=bad)
+
+
+# --- field limits ---------------------------------------------------------------------------
+
+
+def test_limit_fields() -> None:
+    item = {
+        "id": "1",
+        "profile": {"name": "n", "email": "e", "nested": {"a": 1, "b": 2}},
+        "list": [{"a": 1, "b": 2}, {"a": 3}, "scalar"],
+        "_links": {"self": {"href": "h"}, "other": {"href": "o"}},
+        "flat": "x",
+    }
+    limit = field_limit(("id", "profile.nested.a", "list.a", "_links.self", "flat.deeper"))
+    assert limit_fields(item, limit) == {
+        "id": "1",
+        "profile": {"nested": {"a": 1}},
+        "list": [{"a": 1}, {"a": 3}, None],
+        "_links": {"self": {"href": "h"}},
+    }
+    assert limit_fields(item, ()) == {}
+    assert limit_fields([item], field_limit(("id",))) == [{"id": "1"}]
+
+
+@pytest.mark.parametrize("bad", ["*", "a.*", "", "a..b", " a", "a. b"])
+def test_field_limits_say_exactly_what_they_allow(bad: str) -> None:
+    with pytest.raises(ValueError):
+        Allow(fields=(bad,))
+    with pytest.raises(ValueError):
+        field_limit((bad,))
+
+
+def test_allow_fields_must_be_a_tuple() -> None:
+    with pytest.raises(ValueError, match="tuple"):
+        Allow(fields=["id"])  # type: ignore[arg-type]
