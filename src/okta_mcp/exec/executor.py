@@ -549,6 +549,12 @@ class Executor:
         return grant
 
     async def _resolved(self, command: Command, options: _Options) -> dict[str, Any]:
+        if (
+            options.grant is not None
+            and command.handler is None
+            and command.op().operation_id == ("getUser")
+        ):
+            return await self._by_id(command, options, options.grant)
         if not _resolves(command):
             return options.args
         # `__init__` refused a missing resolver while any command resolves.
@@ -562,6 +568,22 @@ class Executor:
             }
             if looked_up:
                 await options.grant.again(looked_up)
+        return out
+
+    async def _by_id(self, command: Command, options: _Options, grant: _Grant) -> dict[str, Any]:
+        """Embedded mode's `users get`: Okta's getUser takes an ID, a login or a login
+        shortname, so a non-ID is looked up first (exact login only), decided again by the ID
+        it names, and then fetched by that ID, as for a `resolve: user_id` arg."""
+        resolver = cast(UserResolver, self._resolver)
+        out = dict(options.args)
+        looked_up: dict[str, str] = {}
+        for name, arg in command.entry.args.items():
+            if arg.path_param is not None and name in out:
+                found = await resolver.user_id(name, out[name], options.lookups)
+                if found != out[name]:
+                    looked_up[name] = out[name] = found
+        if looked_up:
+            await grant.again(looked_up)
         return out
 
     async def _composite(self, command: Command, options: _Options) -> str:

@@ -676,6 +676,39 @@ async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
 
 
 @pytest.mark.anyio
+async def test_users_get_decides_a_login_by_its_id(tmp_path: Path) -> None:
+    async def by_id(request: AuthorizationRequest) -> Allow | None:
+        return None if request.resolved.get("user") == USER else Allow(fields=("id",))
+
+    okta = Okta()
+    rules = Rules({"alice": [("users", "get")]}, by_id)
+    app = app_for(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        refused = await client.call_tool("okta_users", {"command": "get", "args": {"user": LOGIN}})
+        shortname = await client.call_tool(
+            "okta_users", {"command": "get", "args": {"user": "alice"}}
+        )
+    assert envelope(refused)["error"]["code"] == "not_found"
+    assert envelope(shortname)["error"] == {
+        **envelope(refused)["error"],
+        "request_id": envelope(shortname)["error"]["request_id"],
+    }
+    # The login lookup only: the record by ID was never fetched.
+    assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}", "/api/v1/users/alice"]
+    assert [dict(r.resolved) for r in rules.requests] == [{}, {"user": USER}, {}]
+
+
+@pytest.mark.anyio
+async def test_users_get_by_login_is_fetched_by_id_once_allowed(tmp_path: Path) -> None:
+    okta = Okta()
+    app = app_for(tmp_path, okta, Rules({"alice": [("users", "get")]}, Allow(fields=("id",))))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool("okta_users", {"command": "get", "args": {"user": LOGIN}})
+    assert envelope(result)["item"] == {"id": USER}
+    assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}", f"/api/v1/users/{USER}"]
+
+
+@pytest.mark.anyio
 async def test_an_id_is_not_looked_up_or_decided_twice(tmp_path: Path) -> None:
     okta = Okta()
     rules = Rules({"alice": [GET_GROUPS]}, Allow())
