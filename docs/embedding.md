@@ -19,7 +19,7 @@ You supply two objects:
 |---|---|---|---|
 | `IdentityProvider` | `identify(request) -> Caller \| None` | Every request to `/mcp` | Raises, times out or returns anything but a `Caller`: 401 |
 | `AuthorizationProvider` | `visible(caller) -> Iterable[(domain, command)]` | Every request to `/mcp`, after `identify` | Raises, times out or returns a malformed list: nothing visible, every call refused |
-| | `authorize(request) -> Allow \| None` | Every tool call that passed `visible` and validation, a resumed page included, before any Okta request; again after a login is looked up | Raises, times out, `None` or anything but an `Allow`: `forbidden_by_policy`, no further Okta request |
+| | `authorize(request) -> Allow \| None` | Every tool call that passed `visible` and validation, a resumed page included, before any Okta request; again after a login is looked up | Raises, times out, `None` or anything but an `Allow`: `forbidden_by_policy` (`not_found` if it was the decision after a login lookup), no further Okta request |
 
 - **`identify`** gets the Starlette request: headers, client address, URL. The body is not readable there. Verify every credential you rely on, for example the gateway's own and, separately, the identity of the person it acts for. `Caller.id` must be stable and never reused for someone else: cursors, the per-user rate limit and the audit log key on it.
 - **`visible`** drives tool lists, `okta_help`, `okta_status` and the first check of each call. It is fetched again on every request, so a tool list a client cached grants nothing. Cache in your provider if your permission service needs it.
@@ -42,13 +42,16 @@ A search can read back a field without returning it (`search: profile.email sw "
 - A free-text or fixed-set match (`q`, the `filter`s whose matched fields can't be read from the expression) is refused.
 - Without a limit (`fields=None`) both work as for the standalone server, short of redacted attributes, which are never searchable.
 
-**Other args are yours to vet.** An arg without a search rule can still select on a field: `since`/`until` on `logs list` narrow to an event's hidden `published` time, a `status` filter reveals a hidden status, and `apps list` with `filter: user.id eq "00u…"` reaches a user's app assignments whose ID never appears in `resolved`. `authorize` sees every arg; under a field limit, refuse any that filters on a field you hide. `okta_help`'s search line doesn't know your field limit, so it may list attributes a call will be refused for.
+**Other args are yours to vet.** An arg without a search rule can still select on a field: `since`/`until` on `logs list` narrow to an event's hidden `published` time, a `status` filter reveals a hidden status. `authorize` sees every arg; under a field limit, refuse any that filters on a field you hide.
+
+**Expressions can name other objects.** Without a field limit, an expression is checked only against redaction, as for the standalone server: `apps list` with `filter: user.id eq "00u…"` (or `group.id`) returns that user's or group's app assignments, and the ID is in the expression, never in `resolved`. If your policy is by user or group ID, read `filter` on `apps list`, or set a field limit (under one, `user.id` is refused: an app has no such field to return). `okta_help`'s search line doesn't know your field limit, so it may list attributes a call will be refused for.
 
 ## Limits of this milestone
 
 - **No argument that raises a call to sensitive** (for example `groups list` with `expand: stats`): the interface has no way yet to grant one.
 - The audit log's `roles` is `["embedded"]` for every caller; `uid`, `sub` and `client_id` are the `Caller`'s. A call `authorize` (or the field-limit check) refused logs `event: tool_denied`, `reason: provider_refused`, also when the caller was answered `not_found` after a login lookup; one `visible` didn't list logs the standalone reasons. A provider failure is also logged as the operational event `embed_provider_failed` (`provider`, `reason`: `error`, `timeout` or `invalid`; at most once a minute per provider method).
 - Cursors are encrypted (AES-GCM under a key derived from `MCP_CURSOR_KEY`), so they show nothing a field limit hides. They are not portable to a standalone server with the same key, nor back.
+- The `not_found` after a refused lookup hides whether a login exists in its text, not its timing: it answers after one more `authorize` round trip than a login that doesn't exist. If that matters, make a refusal by ID take about as long as your permission service's other answers, or refuse logins outright on the first decision and require IDs.
 - As for the standalone server, the per-user rate limit is per process, and replicas need the same `MCP_CURSOR_KEY` for a cursor from one to work on another.
 
 ## Example

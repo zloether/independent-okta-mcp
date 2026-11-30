@@ -667,8 +667,11 @@ async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
     refused, absent = envelope(result)["error"], envelope(missing)["error"]
     assert (refused["code"], refused["message"]) == (absent["code"], absent["message"])
     assert refused["code"] == "not_found"
-    assert [r.url.path for r in okta.gets][:1] == [f"/api/v1/users/{LOGIN}"]
-    assert len([r for r in okta.gets if USER in r.url.path]) == 0
+    # Nothing after the refused lookup (the 404 is the missing login's own lookup).
+    assert [str(r.url) for r in okta.gets] == [
+        f"{ORG}/api/v1/users/{LOGIN}",
+        f"{ORG}/api/v1/users/nobody@example.com",
+    ]
     assert [dict(r.resolved) for r in rules.requests][:2] == [{}, {"user": USER}]
     lines = [json.loads(x) for x in (tmp_path / "audit.log").read_text().splitlines()]
     assert (lines[0]["event"], lines[0]["reason"]) == ("tool_denied", "provider_refused")
@@ -699,13 +702,14 @@ async def test_users_get_decides_a_login_by_its_id(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
-async def test_users_get_by_login_is_fetched_by_id_once_allowed(tmp_path: Path) -> None:
+async def test_users_get_by_login_is_one_request_once_allowed(tmp_path: Path) -> None:
     okta = Okta()
     app = app_for(tmp_path, okta, Rules({"alice": [("users", "get")]}, Allow(fields=("id",))))
     async with serving(app), client_for(app, x_test_user="alice") as client:
         result = await client.call_tool("okta_users", {"command": "get", "args": {"user": LOGIN}})
     assert envelope(result)["item"] == {"id": USER}
-    assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}", f"/api/v1/users/{USER}"]
+    # The lookup's user is the result: one getUser, as without embedding.
+    assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}"]
 
 
 @pytest.mark.anyio
@@ -770,6 +774,21 @@ async def test_concurrent_callers_keep_their_own_grants(tmp_path: Path) -> None:
     assert all(r == {"untrusted": True, "item": {"id": APPROVED}} for r in results["alice"])
     assert all(r["error"]["code"] == "forbidden_by_policy" for r in results["bob"])
     assert len(okta.gets) == 5
+
+
+@pytest.mark.anyio
+async def test_help_keeps_a_closed_attribute_set_and_notes_the_limit(tmp_path: Path) -> None:
+    app = app_for(tmp_path, Okta(), Rules({"alice": [("logs", "list"), LIST]}, Allow()))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        logs = await client.call_tool("okta_help", {"tool": "okta_logs", "command": "list"})
+        groups = await client.call_tool("okta_help", {"tool": "okta_groups", "command": "list"})
+    (logs_text,), (groups_text,) = logs.content, groups.content
+    assert isinstance(logs_text, types.TextContent) and isinstance(groups_text, types.TextContent)
+    assert "Search: expressions may name only: eventType" in logs_text.text
+    assert "under a field limit, only fields the results return" in logs_text.text
+    assert "Search: expressions may name attributes that results don't redact; under a field" in (
+        groups_text.text
+    )
 
 
 # --- configuration --------------------------------------------------------------------------

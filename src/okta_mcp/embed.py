@@ -21,7 +21,8 @@ Per request to `/mcp`:
 
 Fail closed: a provider that raises, takes longer than `provider_timeout` (even if it then
 returns), or returns anything but what its signature says is a refusal (401 for `identify`,
-nothing visible for `visible`, `forbidden_by_policy` for `authorize`), and no further Okta
+nothing visible for `visible`, `forbidden_by_policy` for `authorize`, or `not_found` for the
+decision after a login lookup, as for a login that doesn't exist), and no further Okta
 request is sent. Under a field limit, a search, filter or sort expression may name only
 returned fields, and a `q` (or other free-text match) is refused: either could read back what
 the limit hides. Arguments that raise a call to sensitive are refused in this mode. Cursors
@@ -136,8 +137,10 @@ class Allow:
 
     fields: tuple[str, ...] | None = None
     """Dotted paths (`id`, `profile.name`) of each result item that may leave the server, after
-    redaction; everything else is dropped before `select` or `links` read the item. `None`:
-    no limit. `()`: empty items. Raises `ValueError` for a path with `*` or an empty segment."""
+    redaction; everything else is dropped before `select` or `links` read the item. Keys match
+    ignoring case, as Okta reads attribute names. `None`: no limit. `()`: empty items. Under a
+    limit, a call's search expressions may name only these fields, and `q` is refused. Raises
+    `ValueError` for a path with `*` or an empty segment."""
 
     def __post_init__(self) -> None:
         if self.fields is not None:

@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from okta_mcp.auth.principal import Principal
+from okta_mcp.exec.authorize import Granted
 from okta_mcp.exec.cursor import RESUMED_WARNING, Cursors
 from okta_mcp.exec.envelope import UNPAGED_WARNING
 from okta_mcp.exec.executor import (  # pyright: ignore[reportPrivateUsage]
@@ -40,11 +41,13 @@ from okta_mcp.policy.engine import Engine, Verdict
 from okta_mcp.policy.loader import build_policy
 from okta_mcp.registry.loader import (
     REGISTRY,
+    Domain,
     Registry,
     UniqueKeyLoader,
     build_registry,
     load_registry,
 )
+from okta_mcp.registry.schema import InvalidArguments
 from okta_mcp.registry.spec import SpecIndex, load_spec
 
 
@@ -242,6 +245,44 @@ class Okta:
                 return httpx2.Response(200, json=[{"id": "e1", "type": "email", "status": "x"}])
             case _:
                 return _not_found()
+
+
+def test_an_authorizer_needs_a_resolver_for_users_get(
+    registry: Registry, okta: Okta, spec: SpecIndex
+) -> None:
+    async def allow(*args: Any, **kwargs: Any) -> Granted:
+        return Granted()
+
+    ex = make(registry, okta, spec=spec)
+    users = registry.domains["users"]
+    only = Registry({"users": Domain("users", users.description, {"get": users.commands["get"]})})
+    common: dict[str, Any] = {
+        "engine": ex._engine,  # pyright: ignore[reportPrivateUsage]
+        "client": ex._client,  # pyright: ignore[reportPrivateUsage]
+        "cursors": Cursors(KEY),
+        "resolver": None,
+        "org_url": ORG,
+        "default_limit": 50,
+        "max_items": 1000,
+        "max_bytes": 65536,
+        "call_timeout": 30,
+    }
+    Executor(registry=only, **common)  # no authorizer: `users get` sends the value as is
+    with pytest.raises(ValueError, match="needs a resolver"):
+        Executor(registry=only, authorizer=allow, **common)
+
+
+def test_a_list_query_is_capped_so_its_cursor_comes_back(
+    registry: Registry, okta: Okta, spec: SpecIndex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever `max_bytes` allows, a resumable list's query keeps its cursor under
+    `CURSOR_MAX`, or the cursor the server hands out would be refused on the way back."""
+    monkeypatch.setattr("okta_mcp.exec.executor._CURSOR_QUERY_MAX", 100)
+    ex = make(registry, okta, spec=spec, max_bytes=10**6)
+    command = registry.domains["groups"].commands["list"]
+    ex._query_fits(command, {"search": "x" * 100})  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(InvalidArguments, match="at most 100 characters"):
+        ex._query_fits(command, {"search": "x" * 101})  # pyright: ignore[reportPrivateUsage]
 
 
 def make(
