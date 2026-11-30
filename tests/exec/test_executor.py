@@ -603,6 +603,27 @@ async def test_a_404_without_a_resolved_arg_keeps_okta_s_text(ex: Executor, okta
 
 
 @pytest.mark.anyio
+async def test_users_get_answers_an_id_only_with_that_user(ex: Executor, okta: Okta) -> None:
+    """Okta's getUser also reads an ID-shaped value as a login shortname: a user whose login
+    merely looks like the ID must not answer for it."""
+    lookalike = "00u1lookalike0000000"
+
+    def shortname(request: httpx2.Request) -> httpx2.Response | None:
+        if request.url.path == f"/api/v1/users/{lookalike}":
+            return httpx2.Response(200, json=okta.alice)
+        return None
+
+    okta.override = shortname
+    out = await run(ex, who(READERS), "users", "get", args={"user": lookalike})
+    assert failed(out, Code.NOT_FOUND).message == NOT_FOUND
+    # An ID nobody has answers the same, so the two can't be told apart.
+    out = await run(ex, who(READERS), "users", "get", args={"user": "00u1nobody0000000000"})
+    assert failed(out, Code.NOT_FOUND).message == NOT_FOUND
+    out = await run(ex, who(READERS), "users", "get", args={"user": ALICE})
+    assert out["item"]["id"] == ALICE
+
+
+@pytest.mark.anyio
 async def test_not_found(ex: Executor, okta: Okta) -> None:
     out = await run(ex, who(READERS), "users", "get-groups", args={"user": "zed@example.com"})
     assert failed(out, Code.NOT_FOUND).message == NOT_FOUND

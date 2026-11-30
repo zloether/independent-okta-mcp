@@ -13,6 +13,10 @@ Changes an operator or user of the server would notice. The format follows [Keep
 - `docker/compose.example.yaml` and runbook §1 run `0.2.0`, `ghcr.io/zloether/independent-okta-mcp:0.2.0`, pinned by its index digest; runbook §2 checks out the `v0.2.0` tag.
 - CI and the release workflow build and test the arm64 image on `ubuntu-26.04-arm` (was `ubuntu-24.04-arm`), the same Ubuntu release `ubuntu-latest` now gives the amd64 jobs. The next release's arm64 image is the first built there.
 
+### Security
+
+- `users get` with a value shaped like a user ID (`00u` + 17 characters) answers only with the user that has exactly that ID, or `not_found` (also for an ID no user has, which was `upstream_error` with Okta's 404 text). Okta's getUser also reads the value as a login shortname, so a user whose login's local part looked like an ID could be returned for it. What to check: nothing to change; a role allowed `users get` can no longer get a different user than the ID it named.
+
 ## 0.2.0 - 2026-11-30
 
 Beta: suitable for initial production use, with no warranty (the README and `SECURITY.md` say what has and hasn't been checked). The commands, policy file format and environment variables are the same as `0.1.1`'s. Before `1.0` a minor version can still rename them; the changelog will say so.
