@@ -1,7 +1,8 @@
 domain: users
 description: Read Okta users, their groups, apps, factors, grants and admin roles (read-only).
 # Every `user` arg except `get`'s takes an ID (00u…) or an exact login: the resolver turns a
-# login into an ID first (design §5.6), so a login shortname never reaches those endpoints.
+# login into an ID first (design §5.6), so a login shortname never reaches those endpoints (an
+# ID-shaped value is passed as is; `get` checks the user it gets back has that ID).
 # Other IDs: where Okta's prefix varies by type (factors, enrollments, tokens, grants), only the
 # character set is fixed; §6.4 and the spec's reserved segments apply to every path value.
 commands:
