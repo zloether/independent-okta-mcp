@@ -4,7 +4,15 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+## 0.2.0 - unreleased
+
+Beta: suitable for initial production use, with no warranty (the README and `SECURITY.md` say what has and hasn't been checked). The commands, policy file format and environment variables are the same as `0.1.1`'s. Before `1.0` a minor version can still rename them; the changelog will say so.
+
 ### Changed
+
+- The README's status is Beta; it no longer warns against pointing the server at a production org. `SECURITY.md` keeps the no-independent-human-review disclosure and the no-warranty terms.
+- The compatibility matrix covers the Claude connector (claude.ai) and ChatGPT (developer mode), with how to configure each. Switching users within one Claude Code session can leave the first user's tool list in place; the server still checks every call.
+- Runbook: the rate-limit menu paths are corrected, and key rotation with `terraform/okta/` is checked (no gap; the apply removes the old key).
 
 - `docker/compose.example.yaml` and runbook §1 run `0.1.1`, `ghcr.io/zloether/independent-okta-mcp:0.1.1`, pinned by its index digest, which runs natively on ARM hosts (an arm64 Mac, Graviton); the `platform: linux/amd64` note is gone.
 - The runbook, checked by a deployment on a clean machine: commands to fetch the compose and policy files, verify the image's attestation and generate the service key; `okta-setup.py` run from a checkout of the release's tag; Caddy install and run steps, including a single-machine trial on `localhost`; Docker Desktop on macOS; what to do when a client signs in but the server rejects its token. Snippets no longer carry trailing comments, which interactive zsh runs as a command.
@@ -14,6 +22,10 @@ Changes an operator or user of the server would notice. The format follows [Keep
 - With `MCP_AUDIT_ARGS=full`, an object or array passed as an argument value is logged with the `scrub.yaml` redaction results get, at any depth. Plain string values are logged as before; use `hash` if callers may paste secrets.
 - Registry: `users get-enrollments` and `get-enrollment` mark `disclose_identifiers` as reviewed instead of a sensitivity raise that did nothing (both commands are sensitive already). Behavior is unchanged: any role allowed either command may unmask phone numbers. The loader now refuses such a raise.
 - Runbook §4.3 and the setup guide: the admin console's Clear User Sessions revoked the user's OAuth tokens too, with no option to keep them (seen on one trial org, 2026-11-28); the API call without `oauthTokens=true` leaves refresh tokens working.
+
+### Security
+
+- No third-party fixes in the image: since `0.1.1` only build tools were updated (uv in the build stage, ruff for development), so the image's Python packages and base are `0.1.1`'s, apart from Debian security updates the build installs. Nothing to check after upgrading beyond the `MCP_AUDIT_ARGS=full` and `okta-setup.py` changes above.
 
 ## 0.1.1 - 2026-11-24
 

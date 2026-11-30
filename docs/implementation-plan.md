@@ -573,12 +573,12 @@ Verify: `docker buildx imagetools inspect` on the `0.1.1` digest lists both plat
 
 ### 8.5 Beta (`Development Status :: 4 - Beta`, a `0.x` release) ☐
 Depends: 8.4 · Beta tells operators the interface is safe to write policies and config against; it is that promise, more than a quality claim.
-- [ ] Live checks closed: 4.6/0.6 (closed 2026-11-29: refresh under option B with Claude Code; the Claude connector and ChatGPT), 9.1's IdP and threat events (8.2's closed 2026-11-29). Not gating (user decision, 2026-11-29): scopes and features none of the available orgs offer (V6's unverified roles, 8.2.1 check 2's skipped commands); they stay listed as untested. The README's "Not yet done" row empty, or holding only items accepted as out of scope (user decision, logged)
+- [x] Live checks closed: 4.6/0.6 (closed 2026-11-29: refresh under option B with Claude Code; the Claude connector and ChatGPT) (8.2's closed 2026-11-29). Not gating (user decisions, 2026-11-29): scopes and features none of the available orgs offer (V6's unverified roles, 8.2.1 check 2's skipped commands), and 9.1's IdP and threat events (no second org or social IdP to test with); they stay listed as untested. The README's "Not yet done" row empty, or holding only items accepted as out of scope (user decision, logged)
 - [x] 7.3: a deployment from the runbook on a clean machine (2026-11-28)
 - [x] 7.3: no runbook step marked **unverified** (2026-11-29: §4.4's Terraform rotation and §4.9's menu path checked)
 - [x] No planned renames of commands, policy file format or environment variables (checked 2026-11-29: none in `src/`, the design, runbook, setup guide, backlog or changelog; decisions log)
 - [x] 8.3's README usage written (2026-11-28)
-- [ ] In the version bump: classifier `Development Status :: 4 - Beta`; the README's status line says Beta, suitable for initial production use, and drops "Don't point it at a production org"; `SECURITY.md`'s review status drops "Treat the server accordingly until one has" (both keep the no-independent-review disclosure and the no-warranty text); `tests/test_package_metadata.py` pins the new pair
+- [x] In the version bump (`0.2.0`, user decision 2026-11-29): classifier `Development Status :: 4 - Beta`; the README's status line says Beta, suitable for initial production use, and drops "Don't point it at a production org"; `SECURITY.md`'s review status drops "Treat the server accordingly until one has" (both keep the no-independent-review disclosure and the no-warranty text); `tests/test_package_metadata.py` pins the new pair
 
 Verify: the README's status table matches; CI green on the tag.
 

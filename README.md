@@ -6,7 +6,7 @@ An independent project: not affiliated with, endorsed by or supported by Okta, I
 
 ## Status
 
-**Alpha. Don't point it at a production org yet.** `0.1.0` is the first release. Before `1.0` a minor version can rename commands or change the policy file format and environment variables; read the [changelog](https://github.com/zloether/independent-okta-mcp/blob/main/CHANGELOG.md) before upgrading.
+**Beta.** Suitable for initial production use; read the no-warranty terms below and the [runbook](https://github.com/zloether/independent-okta-mcp/blob/main/docs/runbook.md) first. Before `1.0` a minor version can rename commands or change the policy file format and environment variables; read the [changelog](https://github.com/zloether/independent-okta-mcp/blob/main/CHANGELOG.md) before upgrading.
 
 **No warranty.** The software is provided "as is", with no guarantee or warranty of any kind, express or implied, including fitness for a particular purpose. To the fullest extent the law allows, the author and contributors are not liable for any damage or loss from using it, including to your Okta org or its data. Anyone who uses it assumes all risk. Nothing in this repository's documentation, its tests or its reviews changes that; the binding terms are sections 7 and 8 of the [LICENSE](https://github.com/zloether/independent-okta-mcp/blob/main/LICENSE).
 
