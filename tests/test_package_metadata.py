@@ -39,7 +39,7 @@ def test_development_status_matches_the_readme() -> None:
             "treat the server accordingly",
         ):
             assert retired not in text, (doc, retired)
-        assert "alpha" not in text, doc
+        assert not re.search(r"\balpha\b", text), doc
 
 
 def test_readme_links_work_on_pypi() -> None:

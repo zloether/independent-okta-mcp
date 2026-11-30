@@ -2,19 +2,19 @@
 
 Changes an operator or user of the server would notice. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Design and review history is in the [decisions log](docs/decisions-log.md).
 
-## Unreleased
-
 ## 0.2.0 - unreleased
 
 Beta: suitable for initial production use, with no warranty (the README and `SECURITY.md` say what has and hasn't been checked). The commands, policy file format and environment variables are the same as `0.1.1`'s. Before `1.0` a minor version can still rename them; the changelog will say so.
 
+### Added
+
+- The compatibility matrix covers the Claude connector (claude.ai) and ChatGPT (developer mode), with how to configure each. Switching users within one Claude Code session can leave the first user's tool list in place; the server still checks every call.
+- `docs/comparison.md`, linked from the README: when to use Okta's own MCP server instead, and how the two differ.
+
 ### Changed
 
 - The README's status is Beta; it no longer warns against pointing the server at a production org. `SECURITY.md` keeps the no-independent-human-review disclosure and the no-warranty terms.
-- The compatibility matrix covers the Claude connector (claude.ai) and ChatGPT (developer mode), with how to configure each. Switching users within one Claude Code session can leave the first user's tool list in place; the server still checks every call.
-- `docs/comparison.md`, linked from the README: when to use Okta's own MCP server instead, and how the two differ.
-- Runbook: the rate-limit menu paths are corrected, and key rotation with `terraform/okta/` is checked (no gap; the apply removes the old key).
-
+- Runbook and setup guide: the admin console's menu paths are corrected (Applications → Applications → the app), and key rotation with `terraform/okta/` is checked (no gap; the apply removes the old key).
 - `docker/compose.example.yaml` and runbook §1 run `0.1.1`, `ghcr.io/zloether/independent-okta-mcp:0.1.1`, pinned by its index digest, which runs natively on ARM hosts (an arm64 Mac, Graviton); the `platform: linux/amd64` note is gone.
 - The runbook, checked by a deployment on a clean machine: commands to fetch the compose and policy files, verify the image's attestation and generate the service key; `okta-setup.py` run from a checkout of the release's tag; Caddy install and run steps, including a single-machine trial on `localhost`; Docker Desktop on macOS; what to do when a client signs in but the server rejects its token. Snippets no longer carry trailing comments, which interactive zsh runs as a command.
 - The README has a usage section: connecting Claude Code, signing in, and what a user sees.

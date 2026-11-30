@@ -118,7 +118,7 @@ Pulled forward from 4.6: if a target client can't sign in with a pre-registered 
 - [x] Check server and tests (mock JWKS: valid token, wrong `aud`/`iss`, expired, missing `uid`, disallowed `cid`, missing scope → 403, `HS256`/`none`)
 - [x] For each target client: register its redirect URI on the public client, connect to the server (4.6), sign in as each test user, call a pilot command (Claude Code done; the Claude connector with both users, ChatGPT with the helpdesk user, closed as done by user decision, 2026-11-29)
 - [x] Refresh tokens tested both ways (A: none; B: rotating); both supported by `scripts/okta-setup.py` and `terraform/okta/` via `refresh_tokens`, A the default; `offline_access` added to the rule in both
-- [x] Fill the [compatibility matrix](compatibility-matrix.md) (discovery URLs from the server log, client-ID and redirect configuration, scopes requested, result)
+- [x] Fill the [compatibility matrix](compatibility-matrix.md) (discovery URLs from the server log, client-ID and redirect configuration, scopes requested, result). The server logs no requests, so the Claude connector's discovery URLs aren't recorded and ChatGPT's come from its own settings page (2026-11-29)
 
 Verify: at least Claude Code completes sign-in and `whoami` shows the user's `uid` and group ID; every target client has a matrix row. A client that can't connect is a design decision (drop it, or revisit §8.3), recorded in the [decisions log](decisions-log.md).
 
@@ -519,7 +519,7 @@ Review of 2026-11-15 before making the repository public (see the [decisions log
 - [x] **Independent security review: not a release gate** (user decision, 2026-11-29: an independent human review isn't expected to happen). The README and `SECURITY.md` keep saying there has been none, for as long as that is true. History: 2026-11-28: an adversarial review of `c998b36` by another vendor's model (4 findings, all fixed; see the decisions log). User decision: model reviews don't close this item; the README and `SECURITY.md` say there have been security reviews by models from more than one vendor and no independent human review
 - [x] Relicensing (user decision, 2026-11-15: the license must stay changeable): `CONTRIBUTING.md` has contributors grant the licensor the right to relicense their contribution. It is a statement in a file, not a signed CLA; if outside contributions become frequent, a CLA check on pull requests makes the agreement explicit per contributor
 - [x] Delete `spikes/` (2026-11-23, ahead of 0.6 and 4.6, whose client checks now run against the server): the service probe kept as `scripts/okta-probe.py` with tests, the rest dropped (see the [decisions log](decisions-log.md))
-- [ ] The live checks the README lists as not yet done are 9.1's live items (8.2's, 7.3's and 4.6's closed 2026-11-29); the README's status table changes as they close (7.2, V16 and the 7.4 manifest moved to its checked row 2026-11-23; 9.1's sign-in failures too, the same day, leaving its IdP and threat events)
+- [x] The live checks the README lists as not yet done are 9.1's live items, accepted as untested (user decision, 2026-11-29; 8.2's, 7.3's and 4.6's closed the same day); the README's status table changes as they close (7.2, V16 and the 7.4 manifest moved to its checked row 2026-11-23; 9.1's sign-in failures too, the same day, leaving its IdP and threat events)
 
 Verify: the settings item is done within the hour after the visibility change; README status matches this plan.
 
@@ -571,7 +571,7 @@ Verify: `docker buildx imagetools inspect` on the `0.1.1` digest lists both plat
 - **Maintainer's own checks** (the attestation on the index from a workstation, a native arm64 pull on their machine): not reported in this step's hand-off, so not recorded.
 - **The `v0.1.1` tag's** `docker/compose.example.yaml` still pins `0.1.0`, since the switch landed after the tag: runbook §1 and the file's header say to take the `0.1.1` files from `main`; the next release's tag carries them.
 
-### 8.5 Beta (`Development Status :: 4 - Beta`, a `0.x` release) ☐
+### 8.5 Beta (`Development Status :: 4 - Beta`, a `0.x` release) ◐ (waiting on the `v0.2.0` tag)
 Depends: 8.4 · Beta tells operators the interface is safe to write policies and config against; it is that promise, more than a quality claim.
 - [x] Live checks closed: 4.6/0.6 (closed 2026-11-29: refresh under option B with Claude Code; the Claude connector and ChatGPT) (8.2's closed 2026-11-29). Not gating (user decisions, 2026-11-29): scopes and features none of the available orgs offer (V6's unverified roles, 8.2.1 check 2's skipped commands), and 9.1's IdP and threat events (no second org or social IdP to test with); they stay listed as untested. The README's "Not yet done" row empty, or holding only items accepted as out of scope (user decision, logged)
 - [x] 7.3: a deployment from the runbook on a clean machine (2026-11-28)
