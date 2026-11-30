@@ -23,7 +23,7 @@ PUBLISHING = {"id-token", "packages", "attestations"}
 # The image's platforms, each on a GitHub-hosted runner of that architecture (not QEMU).
 PLATFORMS = {
     "linux/amd64": ("ubuntu-latest", "x86_64"),
-    "linux/arm64": ("ubuntu-24.04-arm", "aarch64"),
+    "linux/arm64": ("ubuntu-26.04-arm", "aarch64"),
 }
 
 

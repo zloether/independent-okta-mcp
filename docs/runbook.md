@@ -28,16 +28,16 @@ You need:
 
 - An Okta org with API Access Management ([prerequisites](okta-setup.md#prerequisites)) and a Super Administrator to run setup.
 - A Linux host with Docker Engine ≥ 25 and Compose v2, and a reverse proxy with a certificate for the public hostname.
-- The image the [compose example](../docker/compose.example.yaml) pins: `ghcr.io/zloether/independent-okta-mcp:0.1.1@sha256:3a4d9cd4e6fafa07b4f0ecf248d8cb69c6ee2d28130ba64d55eb44664400296b`, the digest in the release notes. It is one index of `linux/amd64` and `linux/arm64`, so an ARM host runs it natively. Check its attestation before the first `up` and after each bump, with the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). The flags pin it to `release.yml` run for that tag on a GitHub-hosted runner; `--repo` alone accepts any workflow or branch in the repository ([Checking a release](releasing.md#checking-a-release)):
+- The image the [compose example](../docker/compose.example.yaml) pins: `ghcr.io/zloether/independent-okta-mcp:0.2.0@sha256:6bdbda02e3aaad86c5f13be2e4c79cc6ef5aa9f446d5d467ca2f2e7de8177d0e`, the digest in the release notes. It is one index of `linux/amd64` and `linux/arm64`, so an ARM host runs it natively. Check its attestation before the first `up` and after each bump, with the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). The flags pin it to `release.yml` run for that tag on a GitHub-hosted runner; `--repo` alone accepts any workflow or branch in the repository ([Checking a release](releasing.md#checking-a-release)):
 
   ```sh
   gh attestation verify \
-    oci://ghcr.io/zloether/independent-okta-mcp@sha256:3a4d9cd4e6fafa07b4f0ecf248d8cb69c6ee2d28130ba64d55eb44664400296b \
+    oci://ghcr.io/zloether/independent-okta-mcp@sha256:6bdbda02e3aaad86c5f13be2e4c79cc6ef5aa9f446d5d467ca2f2e7de8177d0e \
     --repo zloether/independent-okta-mcp \
     --signer-workflow zloether/independent-okta-mcp/.github/workflows/release.yml \
-    --source-ref refs/tags/v0.1.1 --deny-self-hosted-runners
+    --source-ref refs/tags/v0.2.0 --deny-self-hosted-runners
   ```
-- `docker/compose.example.yaml` and `docker/policy.example.yaml` from the release's tag: a checkout of the tag, or the two files downloaded to an empty directory on the host. For `0.1.1` take them from `main` instead: the switch to `0.1.1` landed after its tag, whose compose file still pins `0.1.0` (`linux/amd64` only).
+- `docker/compose.example.yaml` and `docker/policy.example.yaml` from the release's tag: a checkout of the tag, or the two files downloaded to an empty directory on the host. For `0.2.0` take them from `main` instead: the switch to `0.2.0` landed after its tag, whose compose file still pins `0.1.1`.
 
   For a later release, set `REF` to its tag (`vX.Y.Z`):
 
@@ -54,12 +54,12 @@ You need:
 Follow [`okta-setup.md`](okta-setup.md) with either `scripts/okta-setup.py` or `terraform/okta/`, not both. Both run on a trusted machine (not the server) from a checkout of the release's tag, with [uv](https://docs.astral.sh/uv/) for the script; the server host needs neither. The checkout pins the script's dependencies to `uv.lock`, which matters for a tool that holds a Super Administrator token:
 
 ```sh
-git clone --branch v0.1.1 https://github.com/zloether/independent-okta-mcp
+git clone --branch v0.2.0 https://github.com/zloether/independent-okta-mcp
 cd independent-okta-mcp && uv sync --frozen --no-dev
 cp scripts/okta-setup.example.yaml okta-setup.yaml
 ```
 
-`okta-setup.yaml` names your org: don't commit it (git ignores it at the checkout's root from the release after `0.1.1`), and keep it for `check` (§4.8).
+`okta-setup.yaml` names your org: don't commit it (git ignores it at the checkout's root from `0.2.0`), and keep it for `check` (§4.8).
 
 In short:
 
@@ -86,7 +86,7 @@ Then make the Okta-side controls the server can't check (§8.2, §10, R7). Neith
 
 ### 3.1 Files
 
-From the directory holding `compose.example.yaml` and `policy.example.yaml` (§1; not the §2 setup checkout of the `v0.1.1` tag, whose compose file pins `0.1.0`):
+From the directory holding `compose.example.yaml` and `policy.example.yaml` (§1; not the §2 setup checkout of the `v0.2.0` tag, whose compose file pins `0.1.1`):
 
 ```sh
 cp policy.example.yaml policy.yaml

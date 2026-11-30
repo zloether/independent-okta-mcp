@@ -29,7 +29,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 5. Registry authoring (all domains) | 5.0–5.7 | ◐ |
 | 6. Audit, limits, logging | 6.1–6.2 | ◐ |
 | 7. Packaging & deployment | 7.1–7.4 | ◐ |
-| 8. Hardening & release | 8.1–8.6 (8.4.1 done: `0.1.1` released, multi-arch; next 8.5 Beta) | ◐ |
+| 8. Hardening & release | 8.1–8.6 (8.5 done: `0.2.0` Beta released; next 8.6 Stable) | ◐ |
 | 9. Composite commands (before 8.4) | 9.1 | ◐ |
 | 10. Post-v1 enhancements (not release-blocking) | 10.1–10.3 | ◐ |
 
@@ -569,9 +569,10 @@ Verify: `docker buildx imagetools inspect` on the `0.1.1` digest lists both plat
 - **arm64** `image-test` leg: the platform check matched `aarch64`, `gh attestation verify` (the pinned flags) passed, `tests/container/` 34 passed, and the `docker save` + Trivy step scanned the arm64 image: 0 vulnerabilities (Debian 13.8 and Python packages). No warnings, errors, tokens or keys in either `image-test` log.
 - **Anonymous arm64 pull** (here, logged out): the index's `linux/arm64` manifest (`sha256:41ae…b7a5`) pulls and inspects as `linux/arm64`; this host has no arm64 CPU or QEMU, so it doesn't run (`exec format error`). The native run is the `image-test` leg's, which pulls logged in: the two together cover the anonymous-pull-runs-natively item.
 - **Maintainer's own checks** (the attestation on the index from a workstation, a native arm64 pull on their machine): not reported in this step's hand-off, so not recorded.
+- **arm64 runner label:** `ubuntu-24.04-arm` above became `ubuntu-26.04-arm` on 2026-11-30 (`ci.yml`, `release.yml`, `tests/test_release_workflow.py`; decisions log).
 - **The `v0.1.1` tag's** `docker/compose.example.yaml` still pins `0.1.0`, since the switch landed after the tag: runbook §1 and the file's header say to take the `0.1.1` files from `main`; the next release's tag carries them.
 
-### 8.5 Beta (`Development Status :: 4 - Beta`, a `0.x` release) ◐ (waiting on the `v0.2.0` tag)
+### 8.5 Beta (`Development Status :: 4 - Beta`, a `0.x` release) ☑
 Depends: 8.4 · Beta tells operators the interface is safe to write policies and config against; it is that promise, more than a quality claim.
 - [x] Live checks closed: 4.6/0.6 (closed 2026-11-29: refresh under option B with Claude Code; the Claude connector and ChatGPT) (8.2's closed 2026-11-29). Not gating (user decisions, 2026-11-29): scopes and features none of the available orgs offer (V6's unverified roles, 8.2.1 check 2's skipped commands), and 9.1's IdP and threat events (no second org or social IdP to test with); they stay listed as untested. The README's "Not yet done" row empty, or holding only items accepted as out of scope (user decision, logged)
 - [x] 7.3: a deployment from the runbook on a clean machine (2026-11-28)
@@ -580,7 +581,10 @@ Depends: 8.4 · Beta tells operators the interface is safe to write policies and
 - [x] 8.3's README usage written (2026-11-28)
 - [x] In the version bump (`0.2.0`, user decision 2026-11-29): classifier `Development Status :: 4 - Beta`; the README's status line says Beta, suitable for initial production use, and drops "Don't point it at a production org"; `SECURITY.md`'s review status drops "Treat the server accordingly until one has" (both keep the no-independent-review disclosure and the no-warranty text); `tests/test_package_metadata.py` pins the new pair
 
-Verify: the README's status table matches; CI green on the tag.
+Verify: the README's status table matches; CI green on the tag. **Done 2026-11-30** (see the [decisions log](decisions-log.md)):
+- **Run** `46338852467` (`v0.2.0`, `release.yml`) green on #101's merge commit `9e38e35`; the release published 2026-11-30.
+- **Index** `ghcr.io/zloether/independent-okta-mcp:0.2.0@sha256:6bdb…7d0e`: `docker buildx imagetools inspect` on the tag shows that digest, the release notes' digest, with `linux/amd64` and `linux/arm64`, each with an attestation manifest. The compose example and runbook §1 pin it.
+- **The `v0.2.0` tag's** `docker/compose.example.yaml` still pins `0.1.1`, since the pin landed after the tag: runbook §1 and the file's header say to take the `0.2.0` files from `main`, as for `0.1.1`.
 
 ### 8.6 Stable (`Development Status :: 5 - Production/Stable`, `1.0`) ☐
 Depends: 8.5
