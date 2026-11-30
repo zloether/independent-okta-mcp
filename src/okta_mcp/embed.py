@@ -16,12 +16,16 @@ Per request to `/mcp`:
    validated args, every time, a resumed page included. Only an `Allow` lets it reach Okta,
    and its `fields` limit every item returned, whatever `select` or `links` the call asks for.
 
+   If a user arg was given as a login, `authorize` is asked once more after the lookup, with
+   the user ID (`AuthorizationRequest.resolved`), before the call's own request.
+
 Fail closed: a provider that raises, takes longer than `provider_timeout` (even if it then
 returns), or returns anything but what its signature says is a refusal (401 for `identify`,
-nothing visible for `visible`, `forbidden_by_policy` for `authorize`), and no Okta request is
-sent. Search, filter and sort
-expressions and arguments that raise a call to sensitive are refused for every caller in this
-mode, and so is every `q` or `filter` arg: each could probe fields a field limit hides.
+nothing visible for `visible`, `forbidden_by_policy` for `authorize`), and no further Okta
+request is sent. Under a field limit, a search, filter or sort expression may name only
+returned fields, and a `q` (or other free-text match) is refused: either could read back what
+the limit hides. Arguments that raise a call to sensitive are refused in this mode. Cursors
+are encrypted, so they show nothing a field limit hides.
 """
 
 import logging
@@ -116,10 +120,14 @@ class AuthorizationRequest:
     """Command in that domain: `get`."""
     args: Mapping[str, Any]
     """The validated args, read-only, named as `okta_help` names them (`{"group": "00g…"}`).
-    The target is as the caller wrote it: a `user` arg may be a login, which is looked up
-    in Okta only after you allow the call. Require IDs if your policy is by ID."""
+    The target is as the caller wrote it: a `user` arg may be a login, looked up in Okta only
+    after you allow the call, and then decided again with `resolved`."""
     resumed: bool
     """The call carries a cursor from an earlier page of the same command and args."""
+    resolved: Mapping[str, str]
+    """Each user arg given as a login → the user ID it names. Empty on the first decision of
+    a new call; filled on the decision after the lookup, and on a resumed call (from the
+    cursor). Decide by these IDs if your policy is by ID."""
 
 
 @dataclass(frozen=True)
@@ -155,7 +163,8 @@ class AuthorizationProvider(Protocol):
 
     async def authorize(self, request: AuthorizationRequest) -> Allow | None:
         """Decide one call. Called on every call, a resumed page included, after the command
-        passed `visible` and validation and before any Okta request."""
+        passed `visible` and validation and before any Okta request; and again, with
+        `resolved` filled, after a login given as a user arg has been looked up."""
         ...
 
 
@@ -315,12 +324,18 @@ class _Authorize:
         args: Mapping[str, Any],
         *,
         resumed: bool,
+        resolved: Mapping[str, str],
     ) -> Granted | None:
         caller = _caller.get()
         if caller is None or caller.id != principal.uid:
             return None
         request = AuthorizationRequest(
-            caller=caller, domain=domain, command=command, args=args, resumed=resumed
+            caller=caller,
+            domain=domain,
+            command=command,
+            args=args,
+            resumed=resumed,
+            resolved=resolved,
         )
         result = await self.bounded(
             "authorize", lambda: self.authorization.authorize(request), _allow_of

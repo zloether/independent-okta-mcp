@@ -2,7 +2,7 @@
 
 For running the server behind your own MCP gateway and permission system, as a Python dependency, instead of `okta-mcp` with Okta OAuth and `policy.yaml`. Everything else is the same code: command validation, the read-only Okta client, pagination, redaction, budgets and the audit log.
 
-Status: first milestone (plan 10.4). The interface below is the supported one; see [What you can rely on](#what-you-can-rely-on).
+Status: first milestone (plan 10.4), **provisional**: supported, but not yet part of the `1.0` interface; see [What you can rely on](#what-you-can-rely-on).
 
 ## How it works
 
@@ -19,11 +19,11 @@ You supply two objects:
 |---|---|---|---|
 | `IdentityProvider` | `identify(request) -> Caller \| None` | Every request to `/mcp` | Raises, times out or returns anything but a `Caller`: 401 |
 | `AuthorizationProvider` | `visible(caller) -> Iterable[(domain, command)]` | Every request to `/mcp`, after `identify` | Raises, times out or returns a malformed list: nothing visible, every call refused |
-| | `authorize(request) -> Allow \| None` | Every tool call that passed `visible` and validation, a resumed page included, before any Okta request | Raises, times out, `None` or anything but an `Allow`: `forbidden_by_policy`, no Okta request |
+| | `authorize(request) -> Allow \| None` | Every tool call that passed `visible` and validation, a resumed page included, before any Okta request; again after a login is looked up | Raises, times out, `None` or anything but an `Allow`: `forbidden_by_policy`, no further Okta request |
 
 - **`identify`** gets the Starlette request: headers, client address, URL. The body is not readable there. Verify every credential you rely on, for example the gateway's own and, separately, the identity of the person it acts for. `Caller.id` must be stable and never reused for someone else: cursors, the per-user rate limit and the audit log key on it.
 - **`visible`** drives tool lists, `okta_help`, `okta_status` and the first check of each call. It is fetched again on every request, so a tool list a client cached grants nothing. Cache in your provider if your permission service needs it.
-- **`authorize`** gets an `AuthorizationRequest`: the caller, the domain and command (`groups`, `get`), and the validated args, read-only, named as `okta_help` names them. A target such as `user` is as the caller wrote it: a login is looked up in Okta only after you allow the call. If your policy is by ID, refuse anything that isn't one.
+- **`authorize`** gets an `AuthorizationRequest`: the caller, the domain and command (`groups`, `get`), and the validated args, read-only, named as `okta_help` names them. A target such as `user` is as the caller wrote it. If it is a login, it is looked up in Okta only after you allow the call, and `authorize` is then asked again with `resolved` (`{"user": "00u…"}`) before the call's own request; decide by that ID if your policy is by ID. A resumed call gets `resolved` from its cursor in its one decision. When two decisions both allow, the result keeps only the fields both `Allow`s name.
 - **`Allow(fields=...)`** limits each returned item to those dotted paths (`id`, `profile.name`), after redaction and before `select` or `links` read it, so `select: "*"` can't widen it. `fields=None` is no limit; `()` returns empty items.
 
 Each provider call, and reading what it returns, is bounded by `provider_timeout` (default 5 s); once that fires the answer is refused, even if the provider then returns. Keep `visible` cheap and non-blocking: a synchronous iterable it returns is read on the event loop.
@@ -34,11 +34,21 @@ Each provider call, and reading what it returns, is bounded by `provider_timeout
 
 The app serves `/mcp`, `/healthz` and `/readyz` (ready once the service token is in hand). Put TLS in front of it, as for the standalone server.
 
+## Searches under a field limit
+
+A search can read back a field without returning it (`search: profile.email sw "a"`, then `"ab"`, …), so with `Allow(fields=...)`:
+
+- A search, filter or sort **expression** (`search`, `sort_by`, a `filter` that takes one) may name only attributes the limit returns, or that sit under one it returns, spelled exactly. Anything else is refused.
+- A free-text or fixed-set match (`q`, the `filter`s whose matched fields can't be read from the expression) is refused.
+- Without a limit (`fields=None`) both work as for the standalone server, short of redacted attributes, which are never searchable.
+
+You see these args in `authorize` too, and can refuse more. `okta_help`'s search line doesn't know your field limit, so it may list attributes a call will be refused for.
+
 ## Limits of this milestone
 
-- **No search, filter, sort or `q` arguments (any argument with an `arg_rule`), and no argument that raises a call to sensitive** (for example `groups list` with `expand: stats`). They are refused for every caller: an expression can read back a field a field limit hides, one character at a time, and the provider interface has no way yet to say which attributes a caller may name.
-- The audit log's `roles` is `["embedded"]` for every caller; `uid`, `sub` and `client_id` are the `Caller`'s. A refused call's `reason` doesn't say which check refused it; a provider failure is logged as the operational event `embed_provider_failed` (`provider`, `reason`: `error`, `timeout` or `invalid`; at most once a minute per provider method).
-- A list's `next_cursor` is signed, not encrypted: it carries the next page's query (often the last item's ID) and any user ID a login resolved to. If an ID is a field you hide, refuse list commands or resumption for that caller.
+- **No argument that raises a call to sensitive** (for example `groups list` with `expand: stats`): the interface has no way yet to grant one.
+- The audit log's `roles` is `["embedded"]` for every caller; `uid`, `sub` and `client_id` are the `Caller`'s. A call `authorize` (or the field-limit check) refused logs `reason: provider_refused`; one `visible` didn't list logs the standalone reasons. A provider failure is also logged as the operational event `embed_provider_failed` (`provider`, `reason`: `error`, `timeout` or `invalid`; at most once a minute per provider method).
+- Cursors are encrypted (AES-GCM under a key derived from `MCP_CURSOR_KEY`), so they show nothing a field limit hides. They are not portable to a standalone server with the same key, nor back.
 - As for the standalone server, the per-user rate limit is per process, and replicas need the same `MCP_CURSOR_KEY` for a cursor from one to work on another.
 
 ## Example
@@ -47,4 +57,6 @@ The app serves `/mcp`, `/healthz` and `/readyz` (ready once the service token is
 
 ## What you can rely on
 
-The supported interface is `okta_mcp.embed`'s `__all__`: `build_app`, `Caller`, `Allow`, `AuthorizationRequest`, `IdentityProvider`, `AuthorizationProvider`, `ConfigError` and `Request` (Starlette's, re-exported), with the behavior this page describes. Every other module under `okta_mcp` is private and may change in any release. Changes to the interface follow [versioning](versioning.md) and are listed in the [changelog](../CHANGELOG.md).
+The supported interface is `okta_mcp.embed`'s `__all__`: `build_app`, `Caller`, `Allow`, `AuthorizationRequest`, `IdentityProvider`, `AuthorizationProvider`, `ConfigError` and `Request` (Starlette's, re-exported), with the behavior this page describes. Every other module under `okta_mcp` is private and may change in any release.
+
+It is **provisional**: a change to it is listed in the [changelog](../CHANGELOG.md), marked **Breaking:** where it breaks, but even from `1.0` it may change in a minor release until the changelog says it is stable. Whether it joins the `1.0` interface is decided in plan 8.6. Until then, pin the minor version (`okta-mcp~=0.2.0`).

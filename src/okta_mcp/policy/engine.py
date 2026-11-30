@@ -120,13 +120,9 @@ class Engine:
                 # both first; neither is let through if that ever stops being true.
                 return Verdict.FORBIDDEN
             rule = arg.arg_rule
-            if rule is None:
-                continue
-            if rule.reviewed is not None:
-                # Reviewed because what it matches on is returned; embedded mode's field limit
-                # (`Principal.grants` set) can hide that, and the arg would read it back.
-                if principal.grants is not None:
-                    return Verdict.FORBIDDEN
+            # A `reviewed` arg under embedded mode's field limit is the executor's to refuse
+            # (`exec.authorize.within_limit`): only it knows the limit.
+            if rule is None or rule.reviewed is not None:
                 continue
             if rule.attribute_expression:
                 allowed = effective.search.get(grant, frozenset())

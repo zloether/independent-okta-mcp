@@ -9,6 +9,11 @@ A cursor never holds a path or a host. On resume the URL is the operation's temp
 with the cursor's path params (through the same character rule as a first call) on the Okta org,
 plus the stored query, so even a cursor signed with a leaked key can't send the service token
 off the operation's path. The tag is checked before the payload is decoded.
+
+Sealed cursors (embedded mode, `okta_mcp.embed`) encrypt the payload with AES-256-GCM under a
+key derived from `MCP_CURSOR_KEY`, so the caller can't read the page's query or the resolved
+path params, which may hold values a field limit hides. The outer format and the HMAC tag are
+the same; the tag is still checked first.
 """
 
 import base64
@@ -16,6 +21,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import os
 import time
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import aclosing
@@ -23,6 +29,8 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 import httpx2
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from okta_mcp.exec.params import build_url, path_segment
 from okta_mcp.okta.client import on_origin
@@ -36,6 +44,10 @@ RESUMED_WARNING = "resumed list: items may repeat or be missing if it changed si
 
 _VERSION = 1
 _TAG_BYTES = 16
+_NONCE_BYTES = 12
+_SEAL_LABEL = b"okta-mcp cursor seal v1"
+"""Derives the encryption key from the cursor key (HMAC-SHA256 as the KDF), so the HMAC key
+and the AES key are never the same bytes."""
 _KEYS = frozenset("vutcapqse")
 _INVALID = "cursor is not valid for this call; run the command again without it"
 NOT_VALID = _INVALID
@@ -74,11 +86,18 @@ def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _payload(body: str) -> dict[str, Any] | None:
+def _unb64(body: str) -> bytes | None:
+    try:
+        return base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+    except (binascii.Error, ValueError):
+        return None
+
+
+def _payload(raw: bytes) -> dict[str, Any] | None:
     """The payload of an authentic cursor, or None if it isn't this version's shape."""
     try:
-        payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-    except (binascii.Error, ValueError, RecursionError):
+        payload = json.loads(raw)
+    except (ValueError, RecursionError):
         return None
     if not isinstance(payload, dict):
         return None
@@ -106,11 +125,32 @@ class Cursors:
     """Issues and verifies cursors with one key. Rotating the key (new key, restart) voids the
     cursors outstanding, which callers handle by running the command again."""
 
-    def __init__(self, key: bytes, *, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self, key: bytes, *, clock: Callable[[], float] = time.time, seal: bool = False
+    ) -> None:
+        """`seal`: encrypt each payload (embedded mode)."""
         if len(key) < 32:
             raise ValueError("cursor key must be at least 32 bytes")
         self._key = key
         self._clock = clock
+        self._aead = AESGCM(hmac.digest(key, _SEAL_LABEL, "sha256")) if seal else None
+
+    def _encode(self, payload: bytes) -> str:
+        if self._aead is None:
+            return _b64(payload)
+        nonce = os.urandom(_NONCE_BYTES)
+        return _b64(nonce + self._aead.encrypt(nonce, payload, None))
+
+    def _decode(self, body: str) -> bytes | None:
+        raw = _unb64(body)
+        if raw is None or self._aead is None:
+            return raw
+        if len(raw) < _NONCE_BYTES:
+            return None
+        try:
+            return self._aead.decrypt(raw[:_NONCE_BYTES], raw[_NONCE_BYTES:], None)
+        except InvalidTag:
+            return None
 
     def _tag(self, body: str) -> str:
         return _b64(hmac.digest(self._key, body.encode("ascii"), "sha256")[:_TAG_BYTES])
@@ -143,7 +183,7 @@ class Cursors:
                 "s": index + 1,
                 "e": int(self._clock()) + CURSOR_TTL,
             }
-            body = _b64(json.dumps(payload, separators=(",", ":")).encode("ascii"))
+            body = self._encode(json.dumps(payload, separators=(",", ":")).encode("ascii"))
             return f"{body}.{self._tag(body)}"
 
         return issue
@@ -177,7 +217,9 @@ class Cursors:
             or not hmac.compare_digest(tag.encode("ascii"), self._tag(body).encode("ascii"))
         ):
             raise CursorError(_INVALID)
-        payload = _payload(body)  # None for an authentic cursor of another format version
+        raw = self._decode(body)
+        # None for an authentic cursor of another format version, or sealed and not
+        payload = None if raw is None else _payload(raw)
         if payload is None or (payload["u"], payload["t"], payload["c"]) != (uid, tool, command):
             raise CursorError(_INVALID)
         if self._clock() >= payload["e"]:

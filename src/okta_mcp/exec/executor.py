@@ -13,7 +13,9 @@ The order of the steps is a security property:
 4. `Engine.check` on the validated args. Only `ALLOWED` goes on; every other verdict, including
    one this module doesn't know, is a refusal. In embedded mode the executor's `Authorizer` then
    decides on the same args, cursor or not; only a `Granted` goes on, and its field limit holds
-   for every item the call returns, whatever `select` or `links` ask for.
+   for every item the call returns, whatever `select` or `links` ask for. Under a limit the
+   args must not read back what it hides (`authorize.within_limit`). A user arg given as a
+   login is decided again with the ID it resolved to, before the call's own request.
 5. Then, and only then, Okta: the `user_id` resolver (first calls only: a cursor holds resolved
    path params), then the request, under the call's deadline. A refused call sends nothing, so
    the resolver can't tell a caller whether a login exists; on an allowed call that looked a
@@ -29,7 +31,7 @@ import copy
 import enum
 import json
 import logging
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any, cast
@@ -39,7 +41,7 @@ import anyio
 import httpx2
 
 from okta_mcp.auth.principal import Principal
-from okta_mcp.exec.authorize import Authorizer, Granted
+from okta_mcp.exec.authorize import Authorizer, Granted, Refused, narrower, within_limit
 from okta_mcp.exec.composite import Context, Handler
 from okta_mcp.exec.cursor import (
     NOT_VALID,
@@ -122,6 +124,9 @@ class Failure:
     code: Code
     message: str
     """Safe to return to the caller."""
+    reason: str | None = None
+    """For the audit log's `reason`, when the executor knows it better than the audit log can
+    work out (`provider_refused`). Never returned to the caller."""
 
     def text(self, request_id: str) -> str:
         """The error envelope (§5.5, T1 §3.4). `request_id` comes from the server (4.1)."""
@@ -201,8 +206,18 @@ class _Options:
     resume: Resume | None
     lookups: dict[str, str] = field(default_factory=dict[str, str])
     """The resolver's per-call cache: non-empty once it looked a login up on this call."""
-    fields: FieldLimit | None = None
-    """The authorizer's field limit (`Granted.fields`), set once it has granted the call."""
+    grant: "_Grant | None" = None
+    """Embedded mode: the call's grant, once the authorizer has given one."""
+
+
+@dataclass
+class _Grant:
+    """One call's grant in embedded mode. `fields` only narrows: each further decision
+    (`again`, after a login resolves) keeps what both allow."""
+
+    fields: FieldLimit | None
+    again: Callable[[Mapping[str, str]], Awaitable[None]]
+    """Decide again with these resolved user IDs (arg → ID); raises `Refused`."""
 
 
 NOT_FOUND_HELD = NOT_FOUND + ", or what the call's other args name doesn't hold that user"
@@ -215,6 +230,30 @@ def _not_found(command: Command) -> str:
     isn't, say, assigned to the app it named (8.1 sweep)."""
     path_args = [a for a in command.entry.args.values() if a.path_param is not None]
     return NOT_FOUND if len(path_args) == 1 else NOT_FOUND_HELD
+
+
+PROVIDER_REFUSED = "provider_refused"
+"""Audit `reason` for a call embedded mode's authorizer refused."""
+
+
+def _resumed_ids(command: Command, options: _Options) -> dict[str, str]:
+    """On a resumed call, each user arg given as a login → the ID its cursor holds."""
+    if options.resume is None:
+        return {}
+    out: dict[str, str] = {}
+    for name, arg in command.entry.args.items():
+        if arg.resolve == "user_id" and arg.path_param is not None and name in options.args:
+            held = options.resume.path_params.get(arg.path_param)
+            if held is not None and held != options.args[name]:
+                out[name] = held
+    return out
+
+
+def _on_user(grant: _Grant) -> Callable[[str, str], Awaitable[None]]:
+    async def on_user(arg: str, user_id: str) -> None:
+        await grant.again({arg: user_id})
+
+    return on_user
 
 
 def _logged(name: object) -> str:
@@ -296,6 +335,8 @@ class Executor:
             # a path-rule regression relabelled as the caller's error still leaves a trace.
             log.debug("request URL refused by the HTTP client: %s", type(e).__name__)
             return Failure(Code.INVALID_ARGUMENTS, TOO_LONG)
+        except Refused:
+            return Failure(Code.FORBIDDEN_BY_POLICY, FORBIDDEN, reason=PROVIDER_REFUSED)
         except NotFound as e:
             return Failure(Code.NOT_FOUND, str(e))
         except (UpstreamError, PaginationError) as e:
@@ -346,16 +387,7 @@ class Executor:
             case _:  # pyright: ignore[reportUnnecessaryComparison]
                 raise RuntimeError("unknown policy verdict")
         if self._authorizer is not None:
-            granted = await self._authorizer(
-                principal,
-                call.domain,
-                call.command,
-                MappingProxyType(copy.deepcopy(options.args)),
-                resumed=options.resume is not None,
-            )
-            if type(granted) is not Granted:
-                return Failure(Code.FORBIDDEN_BY_POLICY, FORBIDDEN)
-            options = replace(options, fields=granted.fields)
+            options = replace(options, grant=await self._grant(call, command, options))
         # 5. Okta, under the call's deadline.
         try:
             with anyio.fail_after(self._call_timeout):
@@ -466,12 +498,54 @@ class Executor:
     def _unreadable(self, call: Call, command: Command) -> str:
         return f"{EXPRESSION}; {searchable(self._engine, call.principal, command)}"
 
+    async def _ask(
+        self, call: Call, options: _Options, resolved: Mapping[str, str]
+    ) -> FieldLimit | None:
+        """One decision of the authorizer's; raises `Refused` unless it is a `Granted`."""
+        authorizer = cast(Authorizer, self._authorizer)
+        granted = await authorizer(
+            call.principal,
+            call.domain,
+            call.command,
+            MappingProxyType(copy.deepcopy(options.args)),
+            resumed=options.resume is not None,
+            resolved=MappingProxyType(dict(resolved)),
+        )
+        if type(granted) is not Granted:
+            raise Refused
+        return granted.fields
+
+    async def _grant(self, call: Call, command: Command, options: _Options) -> _Grant:
+        """Embedded mode's first decision, before any Okta request: on a resumed call with the
+        user IDs the cursor holds, else with none resolved yet."""
+
+        async def again(resolved: Mapping[str, str]) -> None:
+            fields = narrower(grant.fields, await self._ask(call, options, resolved))
+            if not within_limit(command, options.args, fields):
+                raise Refused
+            grant.fields = fields
+
+        known = _resumed_ids(command, options)
+        grant = _Grant(await self._ask(call, options, known), again)
+        if not within_limit(command, options.args, grant.fields):
+            raise Refused
+        return grant
+
     async def _resolved(self, command: Command, options: _Options) -> dict[str, Any]:
         if not _resolves(command):
             return options.args
         # `__init__` refused a missing resolver while any command resolves.
         resolver = cast(UserResolver, self._resolver)
-        return await resolver.resolve(command, options.args, options.lookups)
+        out = await resolver.resolve(command, options.args, options.lookups)
+        if options.grant is not None:
+            looked_up = {
+                name: out[name]
+                for name, arg in command.entry.args.items()
+                if arg.resolve == "user_id" and name in out and out[name] != options.args[name]
+            }
+            if looked_up:
+                await options.grant.again(looked_up)
+        return out
 
     async def _composite(self, command: Command, options: _Options) -> str:
         """A handler command's result: whatever the handler returns, scrubbed and held to
@@ -483,6 +557,7 @@ class Executor:
             resolver=cast(UserResolver, self._resolver),  # `__init__` refused None
             org_url=self._org_url,
             max_bytes=self._max_bytes,
+            on_user=None if options.grant is None else _on_user(options.grant),
         )
         result = await self._handlers[cast(str, command.handler)](context, options.args)
         return item_result(
@@ -491,7 +566,7 @@ class Executor:
             links=False,
             cols=None,
             max_bytes=self._max_bytes,
-            fields=options.fields,
+            fields=None if options.grant is None else options.grant.fields,
         )
 
     async def _item(self, command: Command, options: _Options) -> str:
@@ -507,7 +582,7 @@ class Executor:
             links=options.links,
             cols=options.cols,
             max_bytes=self._max_bytes,
-            fields=options.fields,
+            fields=None if options.grant is None else options.grant.fields,
         )
 
     async def _list(self, call: Call, command: Command, options: _Options) -> str:
@@ -583,5 +658,5 @@ class Executor:
             next_cursor=issue,
             warnings=warnings,
             cut_by_okta=cut_by_okta,
-            fields=options.fields,
+            fields=None if options.grant is None else options.grant.fields,
         )

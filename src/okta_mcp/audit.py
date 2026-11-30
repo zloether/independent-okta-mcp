@@ -55,7 +55,11 @@ _OPTIONS = ("select", "links", "limit")
 
 ArgsMode = Literal["full", "hash"]
 Reason = Literal[
-    "unknown_tool", "tool_not_permitted", "command_not_permitted", "args_not_permitted"
+    "unknown_tool",
+    "tool_not_permitted",
+    "command_not_permitted",
+    "args_not_permitted",
+    "provider_refused",
 ]
 
 
@@ -242,7 +246,11 @@ class AuditLog:
             line["outcome"] = outcome.code.value
             if outcome.code is Code.FORBIDDEN_BY_POLICY:
                 line["event"] = "tool_denied"
-                line["reason"] = self._reason(principal, tool, domain, command, given)
+                line["reason"] = (
+                    cast(Reason, outcome.reason)
+                    if outcome.reason == "provider_refused"
+                    else self._reason(principal, tool, domain, command, given)
+                )
         else:
             line["outcome"] = "ok"
             text = cast(str, getattr(outcome, "text", ""))

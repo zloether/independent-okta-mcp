@@ -98,9 +98,10 @@ can never name it (`RoleEntry` takes IDs only)."""
 def embedded_policy(registry: Registry, scrub: ScrubRules) -> Policy:
     """Embedded mode's ceiling (`okta_mcp.embed`): one role that allows every command, which
     each request's grant snapshot (`Principal.grants`) then narrows and the embedder's
-    authorizer decides per call. It grants no sensitivity-raising argument and no search
-    attribute, so a search, filter or sort expression (which could probe fields a field limit
-    hides) and an argument that raises a call to sensitive are refused for every caller."""
+    authorizer decides per call. It grants no sensitivity-raising argument, so those are refused
+    for every caller. It allows any attribute in an expression that results don't redact (`*`):
+    the executor then refuses one that names a field the call's field limit hides
+    (`exec.authorize.within_limit`)."""
     every = frozenset(
         (d.name, c.name) for d in registry.domains.values() for c in d.commands.values()
     )
@@ -110,7 +111,7 @@ def embedded_policy(registry: Registry, scrub: ScrubRules) -> Policy:
         allow=every,
         allow_raised=frozenset(),
         deny=frozenset(),
-        search_attributes=frozenset(),
+        search_attributes=frozenset({WILDCARD}),
     )
     return Policy(roles=MappingProxyType({EMBEDDED_ROLE: role}), warnings=(), scrub=scrub)
 

@@ -1,6 +1,7 @@
 """Embedded mode (`okta_mcp.embed`, docs/embedding.md): custom identity and authorization
 around the same validation, Okta client and output path."""
 
+import base64
 import importlib.util
 import json
 import sys
@@ -35,6 +36,8 @@ ORG = "https://example.okta.com"
 BASE = "https://mcp.example.com"
 URL = BASE + "/mcp"
 APPROVED = "00g1approved00000000"
+USER = "00u1alice00000000000"
+LOGIN = "alice@example.com"
 OTHER = "00g1other00000000000"
 GATEWAY_KEY = "example-gateway-key"
 EXAMPLE = Path(__file__).parent.parent / "examples" / "embedded" / "gateway_example.py"
@@ -70,6 +73,14 @@ class Okta:
             return httpx2.Response(200, json=group(APPROVED, "Approved"))
         if path == f"/api/v1/groups/{OTHER}":
             return httpx2.Response(200, json=group(OTHER, "Other"))
+        if path in (f"/api/v1/users/{LOGIN}", f"/api/v1/users/{USER}"):
+            return httpx2.Response(
+                200, json={"id": USER, "status": "ACTIVE", "profile": {"login": LOGIN}}
+            )
+        if path == f"/api/v1/users/{USER}/groups":
+            return httpx2.Response(200, json=[group(APPROVED, "Approved"), group(OTHER, "O")])
+        if path == "/api/v1/logs":
+            return httpx2.Response(200, json=[])
         if path == "/api/v1/groups":
             return httpx2.Response(
                 200, json=[group(APPROVED, "Approved"), group(OTHER, "Other"), group(OTHER, "3")]
@@ -98,7 +109,7 @@ def env(tmp_path: Path, **extra: str) -> dict[str, str]:
         "MCP_CURSOR_KEY": "A" * 44,
         "MCP_AUDIT_LOG": str(tmp_path / "audit.log"),
         "OKTA_ORG_URL": ORG,
-        "OKTA_SCOPES": "okta.groups.read",
+        "OKTA_SCOPES": "okta.groups.read okta.users.read okta.logs.read",
         "OKTA_CLIENT_ID": "0oa1service000000000",
         "OKTA_PRIVATE_KEY_FILE": str(write_key(tmp_path)),
         "OKTA_DPOP": "false",
@@ -535,28 +546,147 @@ async def test_a_resumed_page_is_authorized_again(tmp_path: Path) -> None:
     assert [r.resumed for r in rules.requests] == [False, True, True]
 
 
+LIMITED = Allow(fields=("id", "profile.name"))
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "args",
+    ("args", "decision", "sent"),
     [
-        {"search": 'profile.name sw "A"'},
-        {"sort_by": "profile.name"},
-        {"expand": "stats"},  # raises the call to sensitive
-        {"q": "App"},  # reviewed: matches the name, which a field limit can hide
-        {"filter": 'type eq "OKTA_GROUP"'},
+        # An expression may name what the limit returns, and nothing else.
+        ({"search": 'profile.name sw "A"'}, LIMITED, True),
+        ({"sort_by": "profile.name"}, LIMITED, True),
+        ({"search": 'profile.description sw "A"'}, LIMITED, False),
+        ({"search": 'profile.name sw "A" and type eq "OKTA_GROUP"'}, LIMITED, False),
+        ({"sort_by": "type"}, LIMITED, False),
+        ({"search": 'PROFILE.NAME sw "A"'}, LIMITED, False),  # matched exactly
+        # A free-text or reviewed match only without a limit.
+        ({"q": "App"}, LIMITED, False),
+        ({"filter": 'type eq "OKTA_GROUP"'}, LIMITED, False),
+        ({"q": "App"}, Allow(), True),
+        ({"search": 'profile.description sw "A"'}, Allow(), True),
+        # Raising the call to sensitive: never in this mode.
+        ({"expand": "stats"}, Allow(), False),
     ],
 )
-async def test_expressions_and_raising_args_are_refused_whatever_the_provider_says(
-    tmp_path: Path, args: dict[str, str]
+async def test_args_never_read_back_what_the_field_limit_hides(
+    tmp_path: Path, args: dict[str, str], decision: Allow, sent: bool
 ) -> None:
     okta = Okta()
-    rules = Rules({"alice": [LIST]}, Allow())
+    rules = Rules({"alice": [LIST]}, decision)
     app = app_for(tmp_path, okta, rules)
     async with serving(app), client_for(app, x_test_user="alice") as client:
         result = await client.call_tool("okta_groups", {"command": "list", "args": args})
+    body = envelope(result)
+    if sent:
+        assert "error" not in body
+        assert len(okta.gets) == 1
+    else:
+        assert body["error"]["code"] == "forbidden_by_policy"
+        assert okta.gets == []
+
+
+@pytest.mark.anyio
+async def test_a_redacted_attribute_is_never_searchable(tmp_path: Path) -> None:
+    okta = Okta()
+    rules = Rules({"alice": [("users", "list")]}, Allow())
+    app = app_for(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool(
+            "okta_users",
+            {"command": "list", "args": {"search": 'credentials.password.value sw "a"'}},
+        )
     assert envelope(result)["error"]["code"] == "forbidden_by_policy"
-    assert rules.requests == []
+    assert rules.requests == []  # the engine's invariant, before the provider
     assert okta.gets == []
+
+
+GET_GROUPS = ("users", "get-groups")
+
+
+@pytest.mark.anyio
+async def test_a_login_is_decided_again_by_the_id_it_names(tmp_path: Path) -> None:
+    """The first decision sees the login; the lookup runs; the second sees the ID, and a
+    refusal there sends nothing more."""
+
+    async def by_id(request: AuthorizationRequest) -> Allow | None:
+        if not request.resolved:
+            return Allow(fields=("id", "profile.name"))
+        return Allow(fields=("id",)) if request.resolved.get("user") == USER else None
+
+    okta = Okta()
+    rules = Rules({"alice": [GET_GROUPS]}, by_id)
+    app = app_for(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool(
+            "okta_users", {"command": "get-groups", "args": {"user": LOGIN}, "limit": 1}
+        )
+        cursor = envelope(result)["next_cursor"]
+        resumed = await client.call_tool(
+            "okta_users",
+            {"command": "get-groups", "args": {"user": LOGIN}, "limit": 1, "cursor": cursor},
+        )
+    # The two decisions' limits narrow to what both allow.
+    assert envelope(result)["rows"] == [[APPROVED, None, None]]
+    assert envelope(resumed)["rows"] == [[OTHER, None, None]]
+    assert [(dict(r.resolved), r.resumed) for r in rules.requests] == [
+        ({}, False),
+        ({"user": USER}, False),
+        ({"user": USER}, True),  # from the cursor: one decision, no lookup
+    ]
+    assert [r.url.path for r in okta.gets] == [
+        f"/api/v1/users/{LOGIN}",
+        f"/api/v1/users/{USER}/groups",
+        f"/api/v1/users/{USER}/groups",
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool", "command"), [("okta_users", "get-groups"), ("okta_diagnostics", "login-failures")]
+)
+async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
+    tmp_path: Path, tool: str, command: str
+) -> None:
+    async def login_only(request: AuthorizationRequest) -> Allow | None:
+        return None if request.resolved else Allow()
+
+    okta = Okta()
+    domain = tool.removeprefix("okta_")
+    rules = Rules({"alice": [(domain, command)]}, login_only)
+    app = app_for(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool(tool, {"command": command, "args": {"user": LOGIN}})
+    assert envelope(result)["error"]["code"] == "forbidden_by_policy"
+    assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}"]
+    assert [dict(r.resolved) for r in rules.requests] == [{}, {"user": USER}]
+    (line,) = [json.loads(x) for x in (tmp_path / "audit.log").read_text().splitlines()]
+    assert line["reason"] == "provider_refused"
+
+
+@pytest.mark.anyio
+async def test_an_id_is_not_looked_up_or_decided_twice(tmp_path: Path) -> None:
+    okta = Okta()
+    rules = Rules({"alice": [GET_GROUPS]}, Allow())
+    app = app_for(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        await client.call_tool("okta_users", {"command": "get-groups", "args": {"user": USER}})
+    assert [dict(r.resolved) for r in rules.requests] == [{}]
+    assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{USER}/groups"]
+
+
+@pytest.mark.anyio
+async def test_cursors_are_sealed(tmp_path: Path) -> None:
+    okta = Okta()
+    app = app_for(tmp_path, okta, Rules({"alice": [GET_GROUPS]}, Allow(fields=("profile",))))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool(
+            "okta_users", {"command": "get-groups", "args": {"user": LOGIN}, "limit": 1}
+        )
+    body = envelope(result)["next_cursor"].partition(".")[0]
+    raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+    assert USER.encode() not in raw
+    assert b'"p"' not in raw  # not the plain JSON payload
 
 
 @pytest.mark.anyio
@@ -568,6 +698,8 @@ async def test_the_audit_log_names_the_caller(tmp_path: Path) -> None:
     assert line["uid"] == "alice"
     assert line["sub"] == "alice@example.com"
     assert line["outcome"] == "forbidden_by_policy"
+    assert line["reason"] == "provider_refused"
+    assert line["roles"] == ["embedded"]
 
 
 @pytest.mark.anyio
