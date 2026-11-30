@@ -263,13 +263,15 @@ def _gets_user(command: Command) -> bool:
     return command.handler is None and command.op().operation_id == "getUser"
 
 
-def _id_shaped(command: Command, args: Mapping[str, Any]) -> bool:
-    return any(
-        arg.path_param is not None
+def _user_ids(command: Command, args: Mapping[str, Any]) -> list[str]:
+    """The ID-shaped path values the caller sent (the values the policy decided on)."""
+    return [
+        value
+        for name, arg in command.entry.args.items()
+        if arg.path_param is not None
         and isinstance(value := args.get(name), str)
         and USER_ID.fullmatch(value) is not None
-        for name, arg in command.entry.args.items()
-    )
+    ]
 
 
 def _same_user(command: Command, args: Mapping[str, Any], body: Any) -> None:
@@ -277,10 +279,7 @@ def _same_user(command: Command, args: Mapping[str, Any], body: Any) -> None:
     getUser also reads the value as a login shortname, so a login whose local part merely looks
     like an ID would otherwise answer for an ID the policy (or provider) decided on. Raises
     `NotFound`, the resolver's answer for a user that isn't there."""
-    for name, arg in command.entry.args.items():
-        value = args.get(name)
-        if not (arg.path_param is not None and isinstance(value, str) and USER_ID.fullmatch(value)):
-            continue
+    for value in _user_ids(command, args):
         if not isinstance(body, dict) or cast(dict[str, Any], body).get("id") != value:
             raise NotFound(NOT_FOUND)
 
@@ -441,7 +440,8 @@ class Executor:
                 raise NotFound(NOT_FOUND) from None
         except UpstreamError as e:
             # Okta's own 404 after a lookup gets the resolver's answer. An ID given as is, or a
-            # cursor (which never resolves), keeps Okta's text: no lookup to give away.
+            # cursor (which never resolves), keeps Okta's text: no lookup to give away. (`users get`
+            # with an ID-shaped value answers `not_found` in `_item`, before this.)
             if e.status != 404 or not options.lookups:
                 raise
         raise NotFound(_not_found(command))
@@ -647,7 +647,7 @@ class Executor:
             except UpstreamError as e:
                 # An ID nobody has answers as an ID someone's login merely looks like
                 # (`_same_user`), so neither tells whether such a login exists.
-                if e.status == 404 and _gets_user(command) and _id_shaped(command, args):
+                if e.status == 404 and _gets_user(command) and _user_ids(command, options.args):
                     raise NotFound(NOT_FOUND) from None
                 raise
             body = json_body(response)

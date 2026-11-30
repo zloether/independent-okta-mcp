@@ -662,6 +662,29 @@ async def test_users_get_answers_an_id_only_with_that_user(ex: Executor, okta: O
     assert failed(out, Code.NOT_FOUND).message == NOT_FOUND
     out = await run(ex, who(READERS), "users", "get", args={"user": ALICE})
     assert out["item"]["id"] == ALICE
+    # The lookalike and the unknown ID cost the same: one request each.
+    assert okta.paths[:2] == [
+        f"/api/v1/users/{lookalike}",
+        "/api/v1/users/00u1nobody0000000000",
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("body", [[{"id": ALICE}], {"status": "ACTIVE"}, "x"])
+async def test_users_get_by_id_refuses_a_body_without_that_id(
+    ex: Executor, okta: Okta, body: Any
+) -> None:
+    okta.override = lambda request: httpx2.Response(200, json=body)
+    out = await run(ex, who(READERS), "users", "get", args={"user": ALICE})
+    assert failed(out, Code.NOT_FOUND).message == NOT_FOUND
+
+
+@pytest.mark.anyio
+async def test_users_get_by_login_is_not_held_to_an_id(ex: Executor, okta: Okta) -> None:
+    """A login (not ID-shaped) is sent as is and its user returned, as before."""
+    okta.override = lambda request: httpx2.Response(200, json=okta.alice)
+    out = await run(ex, who(READERS), "users", "get", args={"user": "alice"})
+    assert out["item"]["id"] == ALICE
 
 
 @pytest.mark.anyio

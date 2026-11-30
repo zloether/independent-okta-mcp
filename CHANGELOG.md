@@ -17,7 +17,8 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ### Security
 
-- `users get` with a value shaped like a user ID (`00u` + 17 characters) answers only with the user that has exactly that ID, or `not_found` (also for an ID no user has, which was `upstream_error` with Okta's 404 text). Okta's getUser also reads the value as a login shortname, so a user whose login's local part looked like an ID could be returned for it. What to check: nothing to change; a role allowed `users get` can no longer get a different user than the ID it named.
+- `users get` with a value shaped like a user ID (`00u` + 17 characters) answers only with the user that has exactly that ID, or `not_found`. Okta's getUser also reads the value as a login shortname, so a user whose login's local part looked like an ID could be returned for it. Nothing to change in policies.
+- **Breaking:** `users get` with an ID no user has answers `not_found` ("no user has that ID or exact login"), not `upstream_error` with Okta's 404 text, so it can't be told apart from the case above. A client that read `upstream_error` with a 404 as "no such user" should read `not_found` for this command.
 
 ## 0.2.0 - 2026-11-30
 
