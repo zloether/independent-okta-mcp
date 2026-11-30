@@ -2,7 +2,14 @@
 
 Changes an operator or user of the server would notice. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Design and review history is in the [decisions log](docs/decisions-log.md).
 
-## 0.2.0 - unreleased
+## Unreleased
+
+### Changed
+
+- `docker/compose.example.yaml` and runbook §1 run `0.2.0`, `ghcr.io/zloether/independent-okta-mcp:0.2.0`, pinned by its index digest; runbook §2 checks out the `v0.2.0` tag.
+- CI and the release workflow build and test the arm64 image on `ubuntu-26.04-arm` (was `ubuntu-24.04-arm`), the same Ubuntu release `ubuntu-latest` now gives the amd64 jobs. The next release's arm64 image is the first built there.
+
+## 0.2.0 - 2026-11-30
 
 Beta: suitable for initial production use, with no warranty (the README and `SECURITY.md` say what has and hasn't been checked). The commands, policy file format and environment variables are the same as `0.1.1`'s. Before `1.0` a minor version can still rename them; the changelog will say so.
 
