@@ -21,7 +21,7 @@ returns), or returns anything but what its signature says is a refusal (401 for 
 nothing visible for `visible`, `forbidden_by_policy` for `authorize`), and no Okta request is
 sent. Search, filter and sort
 expressions and arguments that raise a call to sensitive are refused for every caller in this
-mode: an expression could probe fields a field limit hides.
+mode, and so is every `q` or `filter` arg: each could probe fields a field limit hides.
 """
 
 import logging

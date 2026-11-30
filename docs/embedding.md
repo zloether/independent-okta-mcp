@@ -36,8 +36,9 @@ The app serves `/mcp`, `/healthz` and `/readyz` (ready once the service token is
 
 ## Limits of this milestone
 
-- **No search, filter or sort expressions, and no argument that raises a call to sensitive** (for example `groups list` with `expand: stats`). They are refused for every caller: an expression can read back a field a field limit hides, one character at a time, and the provider interface has no way yet to say which attributes a caller may name.
+- **No search, filter, sort or `q` arguments (any argument with an `arg_rule`), and no argument that raises a call to sensitive** (for example `groups list` with `expand: stats`). They are refused for every caller: an expression can read back a field a field limit hides, one character at a time, and the provider interface has no way yet to say which attributes a caller may name.
 - The audit log's `roles` is `["embedded"]` for every caller; `uid`, `sub` and `client_id` are the `Caller`'s. A refused call's `reason` doesn't say which check refused it; a provider failure is logged as the operational event `embed_provider_failed` (`provider`, `reason`: `error`, `timeout` or `invalid`; at most once a minute per provider method).
+- A list's `next_cursor` is signed, not encrypted: it carries the next page's query (often the last item's ID) and any user ID a login resolved to. If an ID is a field you hide, refuse list commands or resumption for that caller.
 - As for the standalone server, the per-user rate limit is per process, and replicas need the same `MCP_CURSOR_KEY` for a cursor from one to work on another.
 
 ## Example

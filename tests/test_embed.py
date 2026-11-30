@@ -542,6 +542,8 @@ async def test_a_resumed_page_is_authorized_again(tmp_path: Path) -> None:
         {"search": 'profile.name sw "A"'},
         {"sort_by": "profile.name"},
         {"expand": "stats"},  # raises the call to sensitive
+        {"q": "App"},  # reviewed: matches the name, which a field limit can hide
+        {"filter": 'type eq "OKTA_GROUP"'},
     ],
 )
 async def test_expressions_and_raising_args_are_refused_whatever_the_provider_says(
