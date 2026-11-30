@@ -263,6 +263,19 @@ def _gets_user(command: Command) -> bool:
     return command.handler is None and command.op().operation_id == "getUser"
 
 
+def _same_user(command: Command, args: Mapping[str, Any], body: Any) -> None:
+    """`users get` with a value shaped like a user ID answers only with that user. Okta's
+    getUser also reads the value as a login shortname, so a login whose local part merely looks
+    like an ID would otherwise answer for an ID the policy (or provider) decided on. Raises
+    `NotFound`, the resolver's answer for a user that isn't there."""
+    for name, arg in command.entry.args.items():
+        value = args.get(name)
+        if not (arg.path_param is not None and isinstance(value, str) and USER_ID.fullmatch(value)):
+            continue
+        if not isinstance(body, dict) or cast(dict[str, Any], body).get("id") != value:
+            raise NotFound(NOT_FOUND)
+
+
 def _on_user(grant: _Grant) -> Callable[[str, str], Awaitable[None]]:
     async def on_user(arg: str, user_id: str) -> None:
         await grant.again({arg: user_id})
@@ -577,20 +590,16 @@ class Executor:
         return out
 
     async def _by_login(self, command: Command, options: _Options, grant: _Grant) -> Any | None:
-        """Embedded mode's `users get`: Okta's getUser also takes a login shortname, so the
-        value goes through the resolver's lookup, which accepts the user only if its `id` is
-        exactly the value (one shaped like an ID: the provider decided on that ID, and a login
-        that merely looks like one must not answer for it) or its login is (anything else).
-        A login is then decided again by the ID it names. The user the lookup returned is the
-        result: one request, as without embedding. `None` for a value that isn't a string,
-        which validation should have refused, fetched as usual."""
+        """Embedded mode's `users get` with a login: Okta's getUser also takes a login
+        shortname, so the value goes through the resolver's exact-login lookup instead, the
+        call is decided again by the ID it names, and the user the lookup returned is the
+        result (one request, as without embedding). `None` for a value shaped like an ID,
+        which the caller fetches as usual (and `_same_user` checks)."""
         (name,) = [n for n, a in command.entry.args.items() if a.path_param is not None]
         value = options.args.get(name)
-        if not isinstance(value, str):
+        if not isinstance(value, str) or USER_ID.fullmatch(value):
             return None
         user = await cast(UserResolver, self._resolver).user(name, value)
-        if USER_ID.fullmatch(value):
-            return user  # `user` checked its id is `value`: decided on already
         options.lookups[value] = cast(str, user["id"])  # `user` checked it is a user ID
         await grant.again({name: options.lookups[value]})
         return user
@@ -628,6 +637,8 @@ class Executor:
             body = json_body(response)
             if body is None:
                 raise UpstreamError(response.status_code, "Okta's response is not JSON")
+            if _gets_user(command):
+                _same_user(command, options.args, body)
         return item_result(
             body,
             self._engine.scrub,
