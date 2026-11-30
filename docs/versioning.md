@@ -40,9 +40,13 @@ The interface is what an operator configures and what a user, client or log pipe
 
 ## New commands and `"*"`
 
-A role that allows `"*"` in a domain gets every normal (non-sensitive) command in it, including ones a later release adds. So **an upgrade can widen what a role may call**, without a breaking change and without a policy edit. Sensitive commands are never picked up this way: they need their name, or the domain in the role's `include_sensitive`.
+Wildcards are expanded against the registry of the version that runs, so **an upgrade can widen what a role may call**, without a breaking change and without a policy edit:
 
-New commands come only in minor or major releases, never a patch, and each is listed under **Added** with its domain and its sensitivity. Before upgrading, read **Added** for each domain where a role allows `"*"`; if a role shouldn't have a new command, list the commands it should have instead of `"*"`, or add a `deny`.
+- `"*"` as a command (`users: ["*"]`) grants every normal command in the domain, including ones a later release adds.
+- `"*"` as a domain (`"*": ["*"]`) does the same in every domain, including a new domain, once `OKTA_SCOPES` has its scope (until then its commands show as `unavailable`).
+- A domain in the role's `include_sensitive` (or `include_sensitive: ["*"]`) extends that to new **sensitive** commands there. Without it, a new sensitive command reaches a role only by name.
+
+New commands come only in minor or major releases, never a patch, and each is listed under **Added** with its domain and its sensitivity. Before upgrading, read **Added** for each domain where a role allows `"*"` (every domain, for a role with a `"*"` domain); if a role shouldn't have a new command, list the commands it should have instead of `"*"`, or add a `deny`.
 
 ## How changes are announced
 
