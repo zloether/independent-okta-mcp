@@ -27,10 +27,10 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 3. Policy & tool surface | 3.1–3.4 | ☑ |
 | 4. MCP server & auth | 4.1–4.6 | ☑ |
 | 5. Registry authoring (all domains) | 5.0–5.7 | ◐ |
-| 6. Audit, limits, logging | 6.1–6.2 | ◐ |
-| 7. Packaging & deployment | 7.1–7.4 | ◐ |
+| 6. Audit, limits, logging | 6.1–6.2 | ☑ |
+| 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.6 (8.5 done: `0.2.0` Beta released; next 8.6 Stable) | ◐ |
-| 9. Composite commands (before 8.4) | 9.1 | ◐ |
+| 9. Composite commands (before 8.4) | 9.1 | ☑ |
 | 10. Post-v1 enhancements (not release-blocking) | 10.1–10.3 | ◐ |
 
 **Ordering note vs design §15:** the MCP server (Phase 4) comes *before* bulk registry authoring (Phase 5), so two pilot domains run end to end early and every later registry entry can be smoke-tested through the real server.
@@ -475,7 +475,7 @@ Verify: the page's C section covers both; `/code-review`.
 - [x] `scripts/okta-setup.py check` against a real org that has a role group with members (from the 8.1 second sweep, 2026-11-15; after that change merges and before the public release, user decision): the existing-group check reads `GET /api/v1/groups/{id}/users?limit=200` and the `status` of the managed server, policy and rule, all tested against the in-memory fake only. Confirm a populated group not yet in the rule is reported `manual` with its ID, creation date and member count; that listing its ID under `reviewed_groups` clears it; and that a group already in the rule stays `ok` with members (all three on the dev org, 2026-11-21, see the [decisions log](decisions-log.md))
 - [x] E2E checklist: groups claim; per-role tool lists; revocation (A: group removal takes effect within one access-token lifetime; B: group removal and role changes at the next refresh, token revocation ends the chain, an expired Okta session doesn't); 429 behavior under load. Done 2026-11-28 for option B (the 7.3 deploy, Claude Code, access tokens cut to 5 minutes): a user in an unmapped role group gets a token and only `okta_status`; a role added or removed, and a group removed, take effect at the next refresh with no browser; revoking tokens ends the chain; signing out of Okta doesn't; the server's per-user limit and Okta's 429 at a 5% share both return `rate_limited` (see the [decisions log](decisions-log.md)). Done 2026-11-28 for the rest (user, see the [decisions log](decisions-log.md)): under option A a group removal takes effect when the user's current token is next renewed, not before; under option B refresh tokens outlive the user's interactive Okta session and expire as the authorization server's policy sets
 
-### 8.2.1 Live-org CI 🔒 ◐
+### 8.2.1 Live-org CI 🔒 ☑
 Design: §14, §6.4, §12.1 · Depends: 5.x, 7.2, 0.5 · Decided 2026-11-14 (see the [decisions log](decisions-log.md))
 
 Live checks of what only Okta decides: the service token, routing, response shapes, roles and paging. The user side stays on the local test issuer: automating a real Okta sign-in needs a user that gets tokens unattended (password grant, or MFA off), which weakens the org being tested.
@@ -502,14 +502,14 @@ Live checks of what only Okta decides: the service token, routing, response shap
   - **Seeds, in the infra repo's Terraform** (written 2026-11-22: its `okta-signin/` module, on in the CI stack with `signin_checks = true`; applied from the infra repo's PR #24; its README has the setup, including `okta-scenarios.py activate-signin` for the password and a global session policy for the group so an org-wide MFA-at-sign-in rule doesn't stop every case): user `<prefix>-signin@<domain>` (ACTIVE, with a password) in its own group; OIDC apps with the Interaction Code grant and redirect URI `http://localhost:8080/login/callback`: `<prefix>-signin-mfa` (assigned to the group; authentication policy: password + another factor), `<prefix>-signin-unassigned` (not assigned), `<prefix>-signin-deny` (assigned; authentication policy with a DENY rule for the group); password policy `<prefix>-signin-password` for the group only, with a lockout threshold of 1 to 10 and auto-unlock. **By hand, once:** enroll the user in Google Authenticator. Interaction Code must be enabled for the org authorization server.
 
   Still manual, on a local machine: device assurance and posture (a managed Mac with Okta Verify from the Admin Console and the osquery profile), FastPass and passkey prompts. IdP and threat events stay untested live (see 9.1)
-- [ ] **Not in CI:** 429 behavior and V16 (a shared bucket), Okta sign-in / MFA / refresh (4.6, 8.2 manual), anything that writes
+- [x] **Not in CI:** 429 behavior and V16 (a shared bucket), Okta sign-in / MFA / refresh (4.6, 8.2 manual), anything that writes. A scope statement, not a task: each was checked by hand instead (V16 in 6.2, sign-in and refresh in 4.6 and 8.2), and writes are out of scope (read-only invariant). Closed 2026-11-30
 
 Verify: a manual `workflow_dispatch` run is green (done 2026-11-22, run 21; a `push` run was green before it); a planted failure (a command whose role is removed, a view naming a missing field) fails it with no response body in the log (done 2026-11-23, run 27: the CI app's Super Admin swapped for Read Only Admin; a view field can't be planted, the loader rejects it first); `/security-review` of the workflow and `tests/live/`.
 
 ### 8.3 Documentation pass ☑
 - [x] README usage, AGENTS.md current, design doc reflects what was built (bump revision if changed). 8.3.1 fixed the design's header, domain and tool counts, V5 and the §17 row; §15's milestones and the "post-v1" wording were brought up to date on 2026-11-16 (a status column, the composite milestone M8, §7.2's composite resumability). The last check of AGENTS.md and the design against what ships was done 2026-11-23 (design r5; the drift a test can catch is in `tests/test_docs_drift.py`: §11.3 variables, §13 events, §5.1 tools and counts, the §4.1 tree, trust boundaries, doc links; see the [decisions log](decisions-log.md)). README usage written from the 7.3 walkthrough, and §15 statuses and §16 V-items re-checked, 2026-11-28 (§15's M7 row fixed; decisions log)
 
-### 8.3.1 Public readiness ◐
+### 8.3.1 Public readiness ☑
 Review of 2026-11-15 before making the repository public (see the [decisions log](decisions-log.md)): docs, design, history and repo hygiene; not a code review.
 - [x] History and tree scanned for secrets, real org hostnames and real email domains: none
 - [x] `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `NOTICE` (Okta spec attribution, non-affiliation); README status says what has and hasn't run live, and that there is no independent audit
@@ -589,7 +589,7 @@ Verify: the README's status table matches; CI green on the tag. **Done 2026-11-3
 ### 8.6 Stable (`Development Status :: 5 - Production/Stable`, `1.0`) ☐
 Depends: 8.5
 - [x] ~~8.3.1's independent security review of the 🔒 paths~~: dropped as a gate (user decision, 2026-11-29); the README and `SECURITY.md` keep the no-independent-review disclosure
-- [ ] A written compatibility policy (deprecate before removing; breaking changes only in a major version); `SECURITY.md`'s support statement re-checked against how releases have gone
+- [x] A written compatibility policy (deprecate before removing; breaking changes only in a major version); `SECURITY.md`'s support statement re-checked against how releases have gone. Done 2026-11-30: [`versioning.md`](versioning.md); the changelog marks breaking entries from the release after `0.2.0` (`tests/test_docs_drift.py`); `SECURITY.md` now says a pre-`1.0` security fix may come with breaking changes, since only the latest release is supported and releases are tagged from `main`
 - [ ] Time against a real org without a breaking fix (a few `0.x` Beta patch releases)
 
 Verify: CI green on the tag.
@@ -600,7 +600,7 @@ Verify: CI green on the tag.
 
 Before the release (user decision, 2026-11-14): 8.4 waits for 9.1's slices that are marked as release-blocking.
 
-### 9.1 `diagnostics login-failures` 🔒 ◐
+### 9.1 `diagnostics login-failures` 🔒 ☑
 Design: §5.6 (composite commands, `diagnostics`), §9.2, §12.2 · Depends: 2.10, 3.2 · Reference: okta-skills `okta-logs` (`diagnose_login.py`, behavioral only)
 
 Helpdesk-style roles diagnose a user's failed sign-ins without read access to logs, policies, users or groups. The server does the triage in code and returns derived attributes and IDs, never raw events or objects. Calls run in parallel where they don't depend on each other; an operation whose scope the service app lacks is skipped and reported, not fatal.
@@ -612,7 +612,7 @@ Helpdesk-style roles diagnose a user's failed sign-ins without read access to lo
   - Done 2026-11-15 (`handlers/policy_eval.py`, `policy_fetch.py`): all of the above, plus `rule_context` for other policy types the event names, Expression Language as attribute names only, result trimming to `MCP_MAX_BYTES`; the live check of slice 1 covers it too
 - [x] **Slice 3, device assurance and advanced posture checks:** assurance policies named by a rule (`getDeviceAssurancePolicy`), posture checks (`listDevicePostureChecks`, optional: an org without them needs no scope), failing requirements only, integrator errors as failures
   - Done 2026-11-15 (`handlers/device_eval.py`): static and Windows per-major OS versions, encryption, screen lock, secure hardware, jailbreak, third-party signals (integrator errors), posture checks with remediation text, grace periods; dynamic OS requirements undecided (Okta's latest-release list isn't in the Management API); posture definitions read only when used. Confirmed live 2026-11-22: the assurance `devicePostureChecks` shape, and a posture check's result on a DENY event is `OSQUERY: {variableName: {"queryLastUpdated": …, "value": …}}` in the `UDDevice` target's `deviceIntegrator`
-- [ ] `/code-review` and `/security-review` per slice; dev-org live checks per slice
+- [x] `/code-review` and `/security-review` per slice; dev-org live checks per slice. Reviews: slice 1 (2026-11-14), slices 2 and 3 (2026-11-15), the live-check fixes (2026-11-22), all in the [decisions log](decisions-log.md). Live: every cause the orgs can produce (2026-11-22, and nightly in 8.2.1); IdP and threat events accepted as untested (user decision, 2026-11-29). Closed 2026-11-30
 
 Verify: `uv run pytest tests/handlers tests/exec/test_composite.py tests/registry/test_loader.py`; through stdio dev mode, a helpdesk principal with only `diagnostics: [login-failures]` gets a diagnosis and nothing from `okta_logs`, `okta_policies` or `okta_users`.
 

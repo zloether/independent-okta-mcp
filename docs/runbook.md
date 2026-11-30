@@ -272,7 +272,7 @@ docker compose -f compose.example.yaml run --rm okta-mcp --check
 docker compose -f compose.example.yaml up -d --wait
 ```
 
-If the check fails, the running server is untouched: fix the policy (§4.2) or put the old tag and digest back. Outstanding cursors survive a restart if the cursor key is unchanged. Okta-side objects don't change on upgrade. Read the release notes for new scopes, since a new domain needs a grant, an `OKTA_SCOPES` change and possibly a broader role.
+If the check fails, the running server is untouched: fix the policy (§4.2) or put the old tag and digest back. Outstanding cursors survive a restart if the cursor key is unchanged. Okta-side objects don't change on upgrade. Read the release notes for new scopes, since a new domain needs a grant, an `OKTA_SCOPES` change and possibly a broader role. Read the changelog's **Breaking:** entries, and its **Added** entries for every domain where a role allows `"*"`: a new normal command in that domain is callable by that role after the upgrade, with no policy change and no `--check` failure ([versioning](versioning.md#new-commands-and-)).
 
 ### 4.2 Policy change
 
