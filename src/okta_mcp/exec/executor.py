@@ -57,7 +57,7 @@ from okta_mcp.exec.envelope import (
 )
 from okta_mcp.exec.output import columns
 from okta_mcp.exec.params import build_request, check_args
-from okta_mcp.exec.resolve import NOT_FOUND, NotFound, UserResolver
+from okta_mcp.exec.resolve import NOT_FOUND, USER_ID, NotFound, UserResolver
 from okta_mcp.handlers import HANDLERS
 from okta_mcp.logs import log_internal
 from okta_mcp.okta import ratelimit
@@ -210,6 +210,33 @@ def _not_found(command: Command) -> str:
     return NOT_FOUND if len(path_args) == 1 else NOT_FOUND_HELD
 
 
+def _gets_user(command: Command) -> bool:
+    """`users get`: a simple command on getUser, whose path value Okta reads as an ID, a
+    login or a login shortname."""
+    return command.handler is None and command.op().operation_id == "getUser"
+
+
+def _user_ids(command: Command, args: Mapping[str, Any]) -> list[str]:
+    """The ID-shaped path values the caller sent (the values the policy decided on)."""
+    return [
+        value
+        for name, arg in command.entry.args.items()
+        if arg.path_param is not None
+        and isinstance(value := args.get(name), str)
+        and USER_ID.fullmatch(value) is not None
+    ]
+
+
+def _same_user(command: Command, args: Mapping[str, Any], body: Any) -> None:
+    """`users get` with a value shaped like a user ID answers only with that user. Okta's
+    getUser also reads the value as a login shortname, so a login whose local part merely looks
+    like an ID would otherwise answer for an ID the policy decided on. Raises `NotFound`, the
+    resolver's answer for a user that isn't there."""
+    for value in _user_ids(command, args):
+        if not isinstance(body, dict) or cast(dict[str, Any], body).get("id") != value:
+            raise NotFound(NOT_FOUND)
+
+
 def _logged(name: object) -> str:
     return repr(name[:_LOGGED_NAME]) if isinstance(name, str) else type(name).__name__
 
@@ -348,7 +375,8 @@ class Executor:
                 raise NotFound(NOT_FOUND) from None
         except UpstreamError as e:
             # Okta's own 404 after a lookup gets the resolver's answer. An ID given as is, or a
-            # cursor (which never resolves), keeps Okta's text: no lookup to give away.
+            # cursor (which never resolves), keeps Okta's text: no lookup to give away. (`users get`
+            # with an ID-shaped value answers `not_found` in `_item`, before this.)
             if e.status != 404 or not options.lookups:
                 raise
         raise NotFound(_not_found(command))
@@ -471,10 +499,19 @@ class Executor:
     async def _item(self, command: Command, options: _Options) -> str:
         args = await self._resolved(command, options)
         url, params = build_request(command, args, self._org_url)
-        response = await self._client.get(url, params)
+        try:
+            response = await self._client.get(url, params)
+        except UpstreamError as e:
+            # An ID nobody has answers as an ID someone's login merely looks like
+            # (`_same_user`), so neither tells whether such a login exists.
+            if e.status == 404 and _gets_user(command) and _user_ids(command, options.args):
+                raise NotFound(NOT_FOUND) from None
+            raise
         body = json_body(response)
         if body is None:
             raise UpstreamError(response.status_code, "Okta's response is not JSON")
+        if _gets_user(command):
+            _same_user(command, options.args, body)
         return item_result(
             body,
             self._engine.scrub,
