@@ -38,6 +38,7 @@ URL = BASE + "/mcp"
 APPROVED = "00g1approved00000000"
 USER = "00u1alice00000000000"
 LOGIN = "alice@example.com"
+LOOKALIKE = "00u1lookalike0000000"
 OTHER = "00g1other00000000000"
 GATEWAY_KEY = "example-gateway-key"
 EXAMPLE = Path(__file__).parent.parent / "examples" / "embedded" / "gateway_example.py"
@@ -73,6 +74,11 @@ class Okta:
             return httpx2.Response(200, json=group(APPROVED, "Approved"))
         if path == f"/api/v1/groups/{OTHER}":
             return httpx2.Response(200, json=group(OTHER, "Other"))
+        if path == f"/api/v1/users/{LOOKALIKE}":
+            # Okta answering an ID-shaped value with another user: a login shortname match.
+            return httpx2.Response(
+                200, json={"id": USER, "status": "ACTIVE", "profile": {"login": LOGIN}}
+            )
         if path in (f"/api/v1/users/{LOGIN}", f"/api/v1/users/{USER}"):
             return httpx2.Response(
                 200, json={"id": USER, "status": "ACTIVE", "profile": {"login": LOGIN}}
@@ -710,6 +716,27 @@ async def test_users_get_by_login_is_one_request_once_allowed(tmp_path: Path) ->
     assert envelope(result)["item"] == {"id": USER}
     # The lookup's user is the result: one getUser, as without embedding.
     assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}"]
+
+
+@pytest.mark.anyio
+async def test_users_get_answers_an_id_only_with_that_user(tmp_path: Path) -> None:
+    """The provider decided on the ID the caller sent; a user Okta returns for it under
+    another ID (a login shortname that looks like an ID) is not that user."""
+    okta = Okta()
+    rules = Rules({"alice": [("users", "get")]}, Allow())
+    app = app_for(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        other = await client.call_tool(
+            "okta_users", {"command": "get", "args": {"user": LOOKALIKE}}
+        )
+        exact = await client.call_tool("okta_users", {"command": "get", "args": {"user": USER}})
+    assert envelope(other)["error"]["code"] == "not_found"
+    assert envelope(exact)["item"]["id"] == USER
+    assert [dict(r.resolved) for r in rules.requests] == [{}, {}]
+    assert [r.url.path for r in okta.gets] == [
+        f"/api/v1/users/{LOOKALIKE}",
+        f"/api/v1/users/{USER}",
+    ]
 
 
 @pytest.mark.anyio

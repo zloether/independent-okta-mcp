@@ -577,16 +577,20 @@ class Executor:
         return out
 
     async def _by_login(self, command: Command, options: _Options, grant: _Grant) -> Any | None:
-        """Embedded mode's `users get` with a login: Okta's getUser also takes a login
-        shortname, so the value goes through the resolver's exact-login lookup instead, the
-        call is decided again by the ID it names, and the user the lookup returned is the
-        result (one request, as without embedding). `None` for a value shaped like an ID,
-        which the caller fetches as usual."""
+        """Embedded mode's `users get`: Okta's getUser also takes a login shortname, so the
+        value goes through the resolver's lookup, which accepts the user only if its `id` is
+        exactly the value (one shaped like an ID: the provider decided on that ID, and a login
+        that merely looks like one must not answer for it) or its login is (anything else).
+        A login is then decided again by the ID it names. The user the lookup returned is the
+        result: one request, as without embedding. `None` for a value that isn't a string,
+        which validation should have refused, fetched as usual."""
         (name,) = [n for n, a in command.entry.args.items() if a.path_param is not None]
         value = options.args.get(name)
-        if not isinstance(value, str) or USER_ID.fullmatch(value):
+        if not isinstance(value, str):
             return None
         user = await cast(UserResolver, self._resolver).user(name, value)
+        if USER_ID.fullmatch(value):
+            return user  # `user` checked its id is `value`: decided on already
         options.lookups[value] = cast(str, user["id"])  # `user` checked it is a user ID
         await grant.again({name: options.lookups[value]})
         return user

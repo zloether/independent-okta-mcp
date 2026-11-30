@@ -591,7 +591,8 @@ Depends: 8.5
 - [x] ~~8.3.1's independent security review of the 🔒 paths~~: dropped as a gate (user decision, 2026-11-29); the README and `SECURITY.md` keep the no-independent-review disclosure
 - [x] A written compatibility policy (deprecate before removing; breaking changes only in a major version); `SECURITY.md`'s support statement re-checked against how releases have gone. Done 2026-11-30: [`versioning.md`](versioning.md); the changelog marks breaking entries from the release after `0.2.0` (`tests/test_docs_drift.py`); `SECURITY.md` now says a pre-`1.0` security fix may come with breaking changes, since only the latest release is supported and releases are tagged from `main`
 - [ ] Time against a real org without a breaking fix (a few `0.x` Beta patch releases)
-- [ ] Decide whether `okta_mcp.embed` (10.4) joins the `1.0` interface or stays provisional (`versioning.md`): it is the first Python API, and freezing it commits every later release to it
+- [x] `okta_mcp.embed` (10.4) joins the `1.0` interface (user decision, 2026-11-30); provisional until then
+- [ ] At the `1.0` release: drop "provisional" from `versioning.md` and `embedding.md`, and say in the changelog that `okta_mcp.embed` is now covered like the rest of the interface
 
 Verify: CI green on the tag.
 
@@ -689,7 +690,7 @@ First milestone (this step):
 - [x] Searches under a field limit: expressions may name only returned fields; `q` and reviewed matches only without a limit (`exec/authorize.within_limit`)
 - [x] A login is decided again by the ID it names (`AuthorizationRequest.resolved`), for simple and composite commands; a resumed call gets it from its cursor
 - [x] Cursors sealed (AES-GCM) in embedded mode; audit `reason: provider_refused`
-- [x] Interface marked provisional; 8.6 decides whether it joins `1.0`
+- [x] Interface marked provisional until `1.0`, when it joins the interface (8.6)
 - [ ] Later: a way to grant sensitivity-raising args
 
 Verify: `uv run pytest tests/test_embed.py` plus the standard checks; `/code-review` and `/security-review` (identity, authorization and egress).
