@@ -4,13 +4,16 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+## 0.3.0rc1 - 2026-11-30
+
+Release candidate: tests the pipeline (TestPyPI, a GHCR `0.3.0rc1` tag and a GitHub pre-release). `0.3.0` will carry these entries.
+
 ### Added
 
 - Embedded mode, [`docs/embedding.md`](docs/embedding.md): `okta_mcp.embed.build_app` serves the same app behind your own identity provider and permission service, in place of Okta OAuth and `policy.yaml`. The permission service is asked on every request what a caller may see, and again before every call, a resumed page included; a refusal, error or timeout sends nothing to Okta. It can limit the fields each result returns, and `select: "*"` can't widen that. Under a field limit a search may name only returned fields, and `q` is refused. A user given as a login is decided again by the ID it names. Cursors are encrypted in this mode, and the audit log's `reason` is `provider_refused` for a call the permission service refused. `okta_mcp.embed` is the first supported Python interface, provisional until `1.0`, when it joins the stable interface ([versioning](docs/versioning.md)); a vendor-neutral example is in `examples/embedded/`. Standalone OAuth and `policy.yaml` behave as before. In this mode `users get` takes an ID or an exact login, not a login shortname; a refusal by ID after a login lookup answers `not_found`, as for a login that doesn't exist; and field limits match keys ignoring case. New operational event `embed_provider_failed`.
 - `docs/versioning.md`: what a release may change before and from `1.0`, what counts as breaking (commands, arguments, results, error codes, policy file, config, endpoints, container, logs, Okta-side requirements), and that a role allowing `"*"` in a domain gets commands a later release adds there. From the next release, breaking entries start with **Breaking:**, and a release with none says so.
 
 ### Changed
-
 
 - `docker/compose.example.yaml` and runbook §1 run `0.2.0`, `ghcr.io/zloether/independent-okta-mcp:0.2.0`, pinned by its index digest; runbook §2 checks out the `v0.2.0` tag.
 - CI and the release workflow build and test the arm64 image on `ubuntu-26.04-arm` (was `ubuntu-24.04-arm`), the same Ubuntu release `ubuntu-latest` now gives the amd64 jobs. The next release's arm64 image is the first built there.
