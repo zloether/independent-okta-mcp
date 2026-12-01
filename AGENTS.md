@@ -9,7 +9,7 @@ Rules for agents working in this repo. Loaded every session: keep it to what eve
 | File | Read when |
 |---|---|
 | [`docs/implementation-plan.md`](docs/implementation-plan.md) | Starting or finishing a step: its status, checklist, Verify block and "How to work a step" |
-| [`docs/decisions-log.md`](docs/decisions-log.md) | Before changing something a step decided (search by step ID); append a row for every decision and review outcome |
+| [`docs/decisions-log.md`](docs/decisions-log.md) | Before changing something a step decided (search `docs/decisions-log*` by step ID: older rows are archived by release); append a row for every decision and review outcome |
 | [`docs/design/mcp-server.md`](docs/design/mcp-server.md) | Only the § refs the step names; update it in the same PR if the step changes the design |
 | [`docs/embedding.md`](docs/embedding.md) | Changing `okta_mcp.embed` or anything it relies on (human doc: update it with them) |
 | [`docs/releasing.md`](docs/releasing.md) | Changing `release.yml`, `scripts/release-verify.py` or the release steps (human doc: update it with them) |
