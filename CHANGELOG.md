@@ -4,9 +4,9 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
-## 0.3.0rc1 - 2026-11-30
+## 0.3.0 - 2026-11-30
 
-Release candidate: tests the pipeline (TestPyPI, a GHCR `0.3.0rc1` tag and a GitHub pre-release). `0.3.0` will carry these entries.
+Embedded mode and a `users get` security fix, with one breaking change (below). The release candidate `0.3.0rc1` (TestPyPI, a GHCR `0.3.0rc1` tag and a GitHub pre-release) only tested the pipeline and had the same entries; use `0.3.0`.
 
 ### Added
 
