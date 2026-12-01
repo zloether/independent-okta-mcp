@@ -31,7 +31,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.6 (8.5 done: `0.2.0` Beta released; next 8.6 Stable) | ◐ |
 | 9. Composite commands (before 8.4) | 9.1 | ☑ |
-| 10. Post-v1 enhancements (not release-blocking) | 10.1–10.4 | ◐ |
+| 10. Post-v1 enhancements (not release-blocking) | 10.1–10.4 (10.4's first milestone released in `0.3.0`) | ◐ |
 
 **Ordering note vs design §15:** the MCP server (Phase 4) comes *before* bulk registry authoring (Phase 5), so two pilot domains run end to end early and every later registry entry can be smoke-tested through the real server.
 
@@ -263,7 +263,7 @@ Design: §5.5, §5.6 · Depends: 2.4, 2.6, 2.9
 - [x] Tests: pilot commands end to end against mocked Okta; each error code reachable; forbidden call records no Okta request (no resolver oracle)
 - [x] Dev-org check (2026-11-13, see [decisions log](decisions-log.md)): how Okta routes `/api/v1/users/me.json`, `/api/v1/users/me;x`, `/api/v1/groups/rules.json` and the like. **Matrix parameters are stripped** (`me;x` routes to `me`, `00u…;x` returns that user), so the `;` refusal is load-bearing; **suffixes are not** (`me.json`, `00u….json` are looked up as literals, `rules.json` is `E0000008`), so the `.` rule could be narrowed so logins such as `me.smith@…` resolve again (not done: a 🔒 change of its own)
 Verify: `uv run pytest tests/exec/`; `/security-review` (resolver).
-- **`users get` ID fix shipped in `0.3.0`** (2026-11-30, found in 10.4's reviews; [decisions log](decisions-log.md)): an ID-shaped value answers only with the user that has that ID, or `not_found`. Released by run `46573878326` on `2333563`, index `sha256:bb8e…92ce` (10.4 below).
+- **`users get` ID fix** (fixed 2026-11-30, found in 10.4's reviews; shipped in `0.3.0`; [decisions log](decisions-log.md)): an ID-shaped value answers only with the user that has that ID, or `not_found`. Released by run `46573878326` on `2333563`, index `sha256:bb8e…92ce` (10.4 below).
 
 ---
 

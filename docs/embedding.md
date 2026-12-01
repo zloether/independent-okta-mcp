@@ -62,4 +62,4 @@ A search can read back a field without returning it (`search: profile.email sw "
 
 The supported interface is `okta_mcp.embed`'s `__all__`: `build_app`, `Caller`, `Allow`, `AuthorizationRequest`, `IdentityProvider`, `AuthorizationProvider`, `ConfigError` and `Request` (Starlette's, re-exported), with the behavior this page describes. Every other module under `okta_mcp` is private and may change in any release.
 
-It is **provisional until `1.0`**: before then a minor release may change it, as for the rest of the interface, with each break marked **Breaking:** in the [changelog](../CHANGELOG.md). From `1.0` it is covered like the rest: breaking changes only in a major release, after a deprecation. Until `1.0`, pin the minor version (`okta-mcp~=0.3.0`).
+It is **provisional until `1.0`**: before then a minor release may change it, as for the rest of the interface, with each break marked **Breaking:** in the [changelog](../CHANGELOG.md). From `1.0` it is covered like the rest: breaking changes only in a major release, after a deprecation. Until `1.0`, pin the minor version (`independent-okta-mcp~=0.3.0`).
