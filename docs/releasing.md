@@ -25,7 +25,7 @@ For the maintainer. How [`release.yml`](../.github/workflows/release.yml) works 
 
 ## Cutting a release
 
-1. On a branch, set `version` in `pyproject.toml` (canonical PEP 440: `0.1.0rc1`, `0.1.0`), run `uv lock`, and move the changelog's **Unreleased** entries under the version. Merge to `main` with CI green. An `rcN` only tests the pipeline; a final folds its rc sections' entries into its own. Keep the classifier and the README's status in step (`tests/test_package_metadata.py`).
+1. On a branch, set `version` in `pyproject.toml` (canonical PEP 440: `0.1.0rc1`, `0.1.0`), run `uv lock`, and move the changelog's **Unreleased** entries under the version. Date its heading (`## X.Y.Z - YYYY-MM-DD`) with your local date on the day you push the tag, not UTC. Merge to `main` with CI green. An `rcN` only tests the pipeline; a final folds its rc sections' entries into its own. Keep the classifier and the README's status in step (`tests/test_package_metadata.py`).
 2. Tag that merge commit on `main` and push the tag:
 
    ```bash

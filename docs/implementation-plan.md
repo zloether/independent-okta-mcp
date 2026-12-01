@@ -263,6 +263,7 @@ Design: §5.5, §5.6 · Depends: 2.4, 2.6, 2.9
 - [x] Tests: pilot commands end to end against mocked Okta; each error code reachable; forbidden call records no Okta request (no resolver oracle)
 - [x] Dev-org check (2026-11-13, see [decisions log](decisions-log.md)): how Okta routes `/api/v1/users/me.json`, `/api/v1/users/me;x`, `/api/v1/groups/rules.json` and the like. **Matrix parameters are stripped** (`me;x` routes to `me`, `00u…;x` returns that user), so the `;` refusal is load-bearing; **suffixes are not** (`me.json`, `00u….json` are looked up as literals, `rules.json` is `E0000008`), so the `.` rule could be narrowed so logins such as `me.smith@…` resolve again (not done: a 🔒 change of its own)
 Verify: `uv run pytest tests/exec/`; `/security-review` (resolver).
+- **`users get` ID fix shipped in `0.3.0`** (2026-11-30, found in 10.4's reviews; [decisions log](decisions-log.md)): an ID-shaped value answers only with the user that has that ID, or `not_found`. Released by run `46573878326` on `2333563`, index `sha256:bb8e…92ce` (10.4 below).
 
 ---
 
@@ -693,7 +694,11 @@ First milestone (this step):
 - [x] Interface marked provisional until `1.0`, when it joins the interface (8.6)
 - [ ] Later: a way to grant sensitivity-raising args
 
-Verify: `uv run pytest tests/test_embed.py` plus the standard checks; `/code-review` and `/security-review` (identity, authorization and egress).
+Verify: `uv run pytest tests/test_embed.py` plus the standard checks; `/code-review` and `/security-review` (identity, authorization and egress). **First milestone shipped in `0.3.0`** (2026-12-01 UTC; see the [decisions log](decisions-log.md)):
+- **Run** `46573878326` (`v0.3.0`, `release.yml`) green on #107's merge commit `2333563`; the release published 2026-12-01 (changelog `0.3.0 - 2026-11-30`, the maintainer's local date).
+- **Index** `ghcr.io/zloether/independent-okta-mcp:0.3.0@sha256:bb8e…92ce`: `docker buildx imagetools inspect` on the tag shows that digest, the release notes' digest, with `linux/amd64` and `linux/arm64`, each with an attestation manifest; `gh attestation verify` with the pinned flags (`--source-ref refs/tags/v0.3.0`) passes. The compose example and runbook §1 pin it.
+- **The `v0.3.0` tag's** `docker/compose.example.yaml` still pins `0.2.0`, since the pin landed after the tag: runbook §1 and the file's header say to take the `0.3.0` files from `main`, as for `0.2.0`.
+- Stays ◐ for the one open item (granting sensitivity-raising args).
 
 ---
 
