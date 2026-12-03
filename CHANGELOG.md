@@ -6,6 +6,7 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ### Changed
 
+- The key-generation commands in runbook §2 and §4.4 and `docs/okta-setup.md` make a 4096-bit RSA service key (were 2048). Keys of 2048 bits or more are still accepted; an existing key needs no change until its next rotation. Design §12.5 and `SECURITY.md` state what this does and doesn't protect against: it is not post-quantum.
 - `docker/compose.example.yaml` and runbook §1 run `0.3.0`, `ghcr.io/zloether/independent-okta-mcp:0.3.0`, pinned by its index digest; runbook §2 checks out the `v0.3.0` tag.
 
 ## 0.3.0 - 2026-11-30

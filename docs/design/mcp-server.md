@@ -902,6 +902,25 @@ Results include PII. Roles should be scoped accordingly; `select` is a convenien
 
 ---
 
+### 12.5 Key strength and post-quantum limits
+
+No public-key operation the server does is quantum-resistant, and most can't be until Okta supports ML-DSA. What each piece uses, and who chooses it:
+
+| Use | Algorithm | Chosen by | Against a quantum computer |
+|---|---|---|---|
+| Service app assertion (`private_key_jwt`, §6.5) | RS256 with the operator's RSA key: 2048 bits or more accepted, **4096 recommended** (the docs' commands make 4096) | Operator | Broken at any RSA size |
+| DPoP proofs (§6.5) | ES256, P-256, a new key per process | Server | Broken |
+| User access tokens (§8.5) | RS256 (RSA ≥ 2048) or ES256 (P-256), whatever the issuer's JWKS holds | Okta | Broken |
+| TLS, client → proxy and server → Okta | Key exchange: hybrid X25519MLKEM768 only where both ends offer it; certificates classical | Proxy, the image's OpenSSL, Okta | Key exchange safe only when hybrid is negotiated; certificates broken |
+| Cursor tags, sealed cursors, audit hashes (§7.3, §8.7, §12.3) | HMAC-SHA256 (128-bit tag), AES-256-GCM | Server | Safe at these sizes |
+
+What follows from that:
+
+- **A 4096-bit key is a classical margin, not post-quantum.** It raises the cost of factoring the service key on classical hardware (about 112 → about 140 bits of security); a cryptographically relevant quantum computer breaks it too (it needs more qubits, not a different attack). The signing cost is irrelevant here (one assertion per token fetch). 2048 stays the minimum because raising it would refuse keys already registered (a breaking change, [versioning](../versioning.md)), and the user tokens the server accepts are signed with keys Okta chooses, so the weakest link isn't the operator's key.
+- **Signatures aren't exposed to "harvest now, decrypt later".** Assertions, DPoP proofs and access tokens live minutes; forging one needs a quantum computer at the time of the attack, and a recorded one is useless later. The service key is the exception: its public half is registered in Okta, so it must be rotated to a post-quantum algorithm before such a computer exists. That needs Okta to accept one.
+- **Confidentiality is the real exposure.** Okta result bodies (PII) cross TLS twice. A recording of those sessions can be decrypted later unless the key exchange was hybrid post-quantum on both hops. That depends on the deployment's proxy and the image's OpenSSL (3.5 or later offers X25519MLKEM768 by default), and on Okta's edge accepting it **[unverified]**, which this project doesn't control or test.
+- **Fail closed stays.** The verifier accepts only RS256 and ES256; adding a post-quantum algorithm is a design change to §8.5 and a trust-boundary review, not a config switch.
+
 ## 13. Observability
 
 - JSON logs to stderr (`MCP_LOG_LEVEL`), every line tagged with `request_id`; 429s, retries, limiter rejections, truncations and JWKS refresh failures are logged as structured events.

@@ -693,6 +693,14 @@ def test_load_private_key(tmp_path: Path, key: rsa.RSAPrivateKey) -> None:
     assert load_private_key(path).private_numbers() == key.private_numbers()
 
 
+def test_load_private_key_4096(tmp_path: Path) -> None:
+    """The docs' key size (design §12.5) loads."""
+    big = rsa.generate_private_key(public_exponent=65537, key_size=4096)
+    path = tmp_path / "okta.pem"
+    path.write_bytes(_pem(big))
+    assert load_private_key(path).key_size == 4096
+
+
 @pytest.mark.parametrize(
     "content",
     [
