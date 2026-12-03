@@ -66,7 +66,7 @@ In short:
 1. Generate the service app's key pair on that machine, in the checkout (git ignores `*.pem`). `public_key_file` in `okta-setup.yaml` names the public half; the private key goes only to the server's secrets directory (§3.1):
 
    ```sh
-   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out okta-mcp-service.pem
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out okta-mcp-service.pem
    openssl pkey -in okta-mcp-service.pem -pubout -out okta-mcp-service.pub.pem
    ```
 2. Fill `okta-setup.yaml`, including `mcp_public_url` (what clients will connect to, ending in `/mcp`; `https`, since the image runs with `MCP_ENV=production`, which refuses `http` even on `localhost`, though the setup tool accepts it for dev mode), each MCP client's exact redirect URI (from the client's section in [`compatibility-matrix.md`](compatibility-matrix.md); for Claude Code `http://localhost:8765/callback`, not the example's `127.0.0.1`), and `refresh_tokens` if you chose B (§1). On an org set up before, use the existing objects' names and token lifetimes: the tool finds objects by name, creates any it doesn't find, and never changes an existing client's grant types or the rule's lifetimes, so a mismatch shows as `manual`.
@@ -323,7 +323,7 @@ Rotate on a schedule (at least yearly), whenever someone who could read the key 
 1. Generate the new pair:
 
    ```sh
-   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out okta-mcp-service-2.pem
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out okta-mcp-service-2.pem
    openssl pkey -in okta-mcp-service-2.pem -pubout -out okta-mcp-service-2.pub.pem
    ```
 
