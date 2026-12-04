@@ -91,7 +91,9 @@ def _url(value: str, *, origin_only: bool = False, http_loopback: bool = False) 
     return value
 
 
-def _cursor_key(v: str) -> bytes:
+def decode_key(v: str) -> bytes:
+    """A key setting's value: base64 (any line wrapping, padded or not, URL-safe or not) of at
+    least 32 bytes. Also `okta-mcp audit-hash`'s key file."""
     # Accept wrapped lines (`openssl rand -base64`) and unpadded URL-safe base64
     # (`secrets.token_urlsafe`).
     s = "".join(v.split()).replace("-", "+").replace("_", "/")
@@ -153,7 +155,7 @@ class Config(BaseModel):
     (the setup tools cap it at 30 min; Okta allows a day)."""
     policy_file: Path | None = Field(None, alias="MCP_POLICY_FILE", validate_default=True)
     """Required except in embedded mode, where it is refused."""
-    cursor_key: Annotated[SecretBytes, BeforeValidator(_cursor_key)] = Field(alias="MCP_CURSOR_KEY")
+    cursor_key: Annotated[SecretBytes, BeforeValidator(decode_key)] = Field(alias="MCP_CURSOR_KEY")
     allowed_origins: CommaList = Field((), alias="MCP_ALLOWED_ORIGINS")
     """Canonical origins, as `_url(origin_only=True)` returns them."""
     host: str = Field("127.0.0.1", alias="MCP_HOST")
@@ -173,11 +175,16 @@ class Config(BaseModel):
     audit_log: str = Field("stdout", alias="MCP_AUDIT_LOG")
     """`stdout`, `stderr` or an absolute file path (`audit.open_sink`)."""
     audit_args: Literal["full", "hash"] = Field("full", alias="MCP_AUDIT_ARGS")
-    audit_hash_key: Annotated[SecretBytes | None, BeforeValidator(_cursor_key)] = Field(
+    audit_hash_key: Annotated[SecretBytes | None, BeforeValidator(decode_key)] = Field(
         None, alias="MCP_AUDIT_HASH_KEY"
     )
     """Keys `MCP_AUDIT_ARGS=hash` (`audit.hash_key`); unset, the cursor key does, as before
     plan 10.5, and rotating it changes every hash."""
+    audit_result_ids: bool = Field(False, alias="MCP_AUDIT_RESULT_IDS")
+    """Log the IDs of the items each call returns (`result_ids`), hashed per `audit_args`."""
+    audit_result_ids_max: int = Field(100, gt=0, le=250, alias="MCP_AUDIT_RESULT_IDS_MAX")
+    """`result_ids` per line. At most 250, which keeps a line well under the 16 KB at which
+    container log drivers split lines, even hashed (~40 bytes an ID)."""
     log_level: Annotated[
         Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"], BeforeValidator(str.upper)
     ] = Field("INFO", alias="MCP_LOG_LEVEL")

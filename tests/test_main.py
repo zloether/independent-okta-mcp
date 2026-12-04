@@ -1,6 +1,8 @@
 """The `okta-mcp` entrypoint (plan 4.1, design §8.6): which transport starts, and when it
 refuses to."""
 
+import base64
+import io
 import os
 import sys
 from pathlib import Path
@@ -12,6 +14,7 @@ from mcp import Client, StdioServerParameters
 
 from okta_mcp import __main__ as entry
 from okta_mcp.__main__ import (
+    AUDIT_HASH_FAILED,
     CANNOT_START,
     CHECK_FAILED,
     CHECK_PASSED,
@@ -20,7 +23,7 @@ from okta_mcp.__main__ import (
     STDIO_NEEDS_DEV_MODE,
     main,
 )
-from okta_mcp.audit import OTHERS_CAN_ACCESS, probe_sink
+from okta_mcp.audit import OTHERS_CAN_ACCESS, hash_key, hash_value, key_id, probe_sink
 from okta_mcp.config import Config
 
 PILOT = Path(__file__).parent / "policy" / "fixtures" / "pilot.yaml"
@@ -428,3 +431,81 @@ def test_probe_sink_unwritable(tmp_path: Path) -> None:
             probe_sink(str(locked / "new.jsonl"))
     finally:
         locked.chmod(0o700)
+
+
+# --- audit-hash (plan 10.5 M6) -------------------------------------------------------------
+
+AUDIT_KEY = base64.b64encode(b"a" * 32).decode()
+
+
+def key_file(tmp_path: Path, value: str = AUDIT_KEY, name: str = "audit_hash_key") -> str:
+    path = tmp_path / name
+    path.write_text(value + "\n")
+    return str(path)
+
+
+def test_audit_hash_prints_what_lines_hold(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    key = hash_key(b"a" * 32)
+    assert main(["audit-hash", "--key-file", key_file(tmp_path), "jane@example.com", "00u1"]) == 0
+    out, err = capsys.readouterr()
+    assert out.splitlines() == [hash_value(key, "jane@example.com"), hash_value(key, "00u1")]
+    assert err.strip() == f"key_id: {key_id(key)}"
+    assert "jane@example.com" not in out + err
+
+
+def test_audit_hash_reads_stdin_and_the_environment(
+    clean_env: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Values from stdin stay out of shell history; the key from the server's own variable."""
+    clean_env.setenv("MCP_AUDIT_HASH_KEY_FILE", key_file(tmp_path))
+    clean_env.setattr("sys.stdin", io.StringIO("jane@example.com\n\n  00u1  \n"))
+    assert main(["audit-hash"]) == 0
+    key = hash_key(b"a" * 32)
+    assert capsys.readouterr().out.splitlines() == [
+        hash_value(key, "jane@example.com"),
+        hash_value(key, "00u1"),
+    ]
+
+
+def test_audit_hash_with_the_cursor_key(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Lines written before an audit key was set derive from the cursor key."""
+    cursor = tmp_path / "cursor_key"
+    cursor.write_text("A" * 44)
+    assert main(["audit-hash", "--cursor-key-file", str(cursor), "x"]) == 0
+    key = hash_key(base64.b64decode("A" * 44))
+    assert capsys.readouterr().out.strip() == hash_value(key, "x")
+
+
+def test_audit_hash_checks_the_key_id(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    key = key_id(hash_key(b"a" * 32))
+    assert main(["audit-hash", "--key-file", key_file(tmp_path), "--key-id", key, "x"]) == 0
+    capsys.readouterr()
+    code = main(["audit-hash", "--key-file", key_file(tmp_path), "--key-id", "000000000000", "x"])
+    (line,) = failed(capsys, code, AUDIT_HASH_FAILED)
+    assert key in line and "000000000000" in line
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ([], "no key"),
+        (["--key-file", "/nonexistent/key"], "--key-file: cannot read"),
+        (["--key-file", "BAD"], "--key-file: must be base64"),
+        (["--key-file", "SHORT"], "--key-file: must decode to at least 32 bytes"),
+        (["--key-file", "OK", "--cursor-key-file", "OK"], "not both"),
+    ],
+)
+def test_audit_hash_refuses_a_bad_key(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], args: list[str], message: str
+) -> None:
+    files = {
+        "BAD": key_file(tmp_path, "not base64!", "bad"),
+        "SHORT": key_file(tmp_path, base64.b64encode(b"a" * 31).decode(), "short"),
+        "OK": key_file(tmp_path),
+    }
+    args = [files.get(a, a) for a in args]
+    (line,) = failed(capsys, main(["audit-hash", *args, "x"]), AUDIT_HASH_FAILED)
+    assert message in line
+    assert "YWFh" not in line  # never the key

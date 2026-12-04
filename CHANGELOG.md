@@ -7,9 +7,13 @@ Changes an operator or user of the server would notice. The format follows [Keep
 ### Added
 
 - `MCP_AUDIT_HASH_KEY` (or `MCP_AUDIT_HASH_KEY_FILE`): a key of its own for the audit log's `hash` mode, so rotating `MCP_CURSOR_KEY` no longer changes audit hashes. Unset, hashes are keyed from the cursor key as before, and startup and `--check` warn in `hash` mode. It must not equal the cursor key. Each `hash`-mode audit line has a new field, `key_id`, naming the key that verifies it ([runbook §4.6](docs/runbook.md#46-audit-log)). Setting the key changes hashes from then on, as a rotation does.
+- Audit log fields for investigating who viewed a record ([runbook §4.6](docs/runbook.md#investigating-a-lookup)): `targets`, the ID each path argument named, the same whether a user was given by ID, login or shortname (hashed in `hash` mode); `okta_request_ids` (Okta's `X-Okta-Request-Id`s, up to 10, then `okta_request_ids_truncated`); and on a resumed page `parent_request_id`, the first page's `request_id`.
+- `MCP_AUDIT_RESULT_IDS` (default `false`) and `MCP_AUDIT_RESULT_IDS_MAX` (default 100, at most 250): log the IDs of the items each call returns as `result_ids`, hashed in `hash` mode, with `result_ids_truncated` past the cap.
+- `okta-mcp audit-hash`: prints the hash a `hash`-mode line holds for each value, and the key's `key_id`, from the audit key file, for finding a user's lines without reimplementing the hash.
 
 ### Changed
 
+- Cursors carry the first page's request ID (format version 2). Cursors issued before the upgrade are refused as not valid; clients run the command again, as after a cursor key rotation.
 - `docker/compose.example.yaml` and runbook §1 run `0.3.0`, `ghcr.io/zloether/independent-okta-mcp:0.3.0`, pinned by its index digest; runbook §2 checks out the `v0.3.0` tag.
 
 ## 0.3.0 - 2026-11-30

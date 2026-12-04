@@ -28,6 +28,7 @@ from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 
 from okta_mcp import __version__
+from okta_mcp.attribution import record_okta_request_id
 from okta_mcp.audit import (
     AuditError,
     AuditLog,
@@ -158,6 +159,7 @@ def build_runtime(
         rate_limit_max_wait=config.okta_rate_limit_max_wait,
         on_request=limiter.charge,
         on_sent=record_sent,
+        on_request_id=record_okta_request_id,
         share=InflightShare(share_of(config.okta_max_inflight)),
     )
     executor = Executor(
@@ -172,6 +174,7 @@ def build_runtime(
         max_bytes=config.max_bytes,
         call_timeout=config.call_timeout,
         authorizer=authorizer,
+        result_ids_max=config.audit_result_ids_max if config.audit_result_ids else 0,
     )
     resources = Resources(registry, engine)
     tools = Tools(

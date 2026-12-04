@@ -207,6 +207,7 @@ independent-okta-mcp/
 │   ├── tools.py                 # per-principal tool definitions
 │   ├── resources.py
 │   ├── audit.py
+│   ├── attribution.py           # what one call touched, for its audit line (§12.3)
 │   └── data/                    # package data (ships in the wheel; no editable install needed)
 │       ├── specs/{management-minimal.yaml,PINNED.json}
 │       ├── registry/            # one YAML per domain: users.yaml, groups.yaml, …  (§6.2)
@@ -513,14 +514,15 @@ Rules:
 `cursor = base64url(payload) + "." + base64url(tag)`, where `tag` is the first 128 bits of HMAC-SHA256 over the encoded payload with `MCP_CURSOR_KEY` (RFC 2104 §5 permits truncation). The payload is compact JSON with one-letter keys ([T1](t1-tool-surface.md) D10), because the model echoes a cursor back as output tokens:
 
 ```jsonc
-{ "v": 1,                                  // format version
+{ "v": 2,                                  // format version (2: added "r")
   "u": "00u…",                             // caller (token subject)
   "t": "okta_users", "c": "get-groups",    // tool and command
   "a": "…",                                // first 128 bits of SHA-256 over the original args (canonical JSON), base64url
   "p": { "id": "00u1abcDEFghiJKLm0h7" },   // resolved path params
   "q": "after=00g9…&limit=200",            // query string of the last delivered item's page
   "s": 37,                                 // items of that page already delivered
-  "e": 1760000900 }                        // expiry, Unix seconds (15 min)
+  "e": 1760000900,                         // expiry, Unix seconds (15 min)
+  "r": "5f0c…" }                           // request_id of the chain's first call (audit `parent_request_id`, plan 10.5)
 ```
 
 About 285 characters for this example; Okta's `after` tokens are opaque and can be long, so that is a floor.
@@ -785,6 +787,7 @@ CI's `container` job builds the image and runs `tests/container/` against it (`O
 | `MCP_OKTA_MAX_INFLIGHT` |  | `10` | Concurrent Okta requests per process; one principal holds at most half (§6.5). Sizing: [runbook §4.9](../runbook.md#49-rate-limit-sizing) |
 | `MCP_REQUESTS_PER_MINUTE` |  | `600` | Okta requests per principal per minute, per process. Sizing: [runbook §4.9](../runbook.md#49-rate-limit-sizing) |
 | `MCP_AUDIT_LOG` / `MCP_AUDIT_ARGS` |  | `stdout` / `full` | Audit sink (`stdout`, `stderr` or an absolute path, §12.3); `hash` for arg privacy |
+| `MCP_AUDIT_RESULT_IDS` / `MCP_AUDIT_RESULT_IDS_MAX` |  | `false` / `100` | Log the IDs of the items each call returns (`result_ids`, hashed in `hash` mode), at most `_MAX` (1–250) per line (§12.3) |
 | `MCP_AUDIT_HASH_KEY` / `_FILE` |  | — | Base64 key (≥32 bytes, not the cursor key) that `hash` mode's hashes derive from; unset, they derive from `MCP_CURSOR_KEY` (§12.3) |
 | `MCP_LOG_LEVEL` |  | `INFO` | The server's own log level. Dependencies (httpx2, the MCP SDK) never log below `WARNING`, or below this level if it is stricter, and their exception text is withheld: httpx2 logs request URLs at INFO and the SDK can log messages and results |
 | `OKTA_ORG_URL` | ✔ | — | `https://<org>.okta.com` |
@@ -894,6 +897,11 @@ As built (step 6.1, `audit.py`):
 - **Denial reasons** come from the same `Engine.permitted` the call used: `unknown_tool`, `tool_not_permitted`, `command_not_permitted`, `args_not_permitted`; in embedded mode (§8.7) also `provider_refused`, which the executor sets on the `Failure` when its authorizer or the field-limit check refused; such a line is `tool_denied` even when the caller was answered `not_found` (a refusal after a login lookup). Only `forbidden_by_policy` is a denial; every other error (including `unavailable`) is a `tool_call` whose `outcome` is the error code. A call the client cancels logs `outcome: "cancelled"`. `okta_help` and `okta_status` calls are logged too; `tools/list` and resource reads are not.
 - **Args:** logged only for a command that exists, and only those it declares; undeclared keys are counted (`unknown_args`), never named. Caller-sent tool and command names are cut to 64 characters. A value is cut to 512 characters of its JSON. An arg named by a single-key scrub.yaml path is `[redacted]` (none is today). `select`, `limit` and `links` go in `options`; a cursor is logged only as `"cursor": true`, since it holds the page's query string.
 - **Hash mode:** each arg value becomes `hmac:` + 128 bits of HMAC-SHA256 under a key derived with its own label from `MCP_AUDIT_HASH_KEY`, or from `MCP_CURSOR_KEY` when that is unset (as before plan 10.5; startup warns). Keyed, because an unkeyed hash of a login is reversed by guessing; equal values still match across lines. Rotating the key the hashes derive from changes every hash, so a separate audit key lets the cursor key rotate without breaking matches against older lines. Every hash-mode line carries `key_id`, the first 48 bits of HMAC-SHA256 under the hash key with its own label: it names the key that verifies the line without revealing it. Caller free text outside the args is hashed too, the same way (its JSON), so one value has one hash wherever it was sent: a tool or command name that isn't one of ours, okta_help's target if it isn't, and `select`.
+- **Attribution** (plan 10.5, `okta_mcp.attribution`; recorded inside the call, read by the audit log after it):
+  - **`targets`**: arg name → the ID the request named for each path arg. A user arg given as a login is the ID it resolved to (`resolve: user_id`, embedded mode's exact-login lookup, a composite's `Context.user`); `users get`, which Okta looks up itself, takes the ID of the user Okta answered with. Recorded as soon as known: an ID given as is after the args are validated (step 2), a login when its lookup answers, before the call is decided again with it, so a refusal after a lookup names the user. A call refused at step 1 has no targets (its args aren't read). A resumed page takes them from its cursor's `p`. Hashed in hash mode exactly as an arg value, so an ID sent as an arg and the same ID as a target hash alike.
+  - **`result_ids`** (`MCP_AUDIT_RESULT_IDS`, default off): the top-level `id` of each item the call returned, taken in the executor before the field limit, `select` and column output (which can drop `id`) and after the byte and item cuts, so exactly the items delivered; a single resource's too, not a composite's. At most `MCP_AUDIT_RESULT_IDS_MAX` (≤250, so a hashed line stays well under the 16 KB container log drivers split at), then `result_ids_truncated: true`. Hashed in hash mode. None if a scrub rule ever names a top-level `id`.
+  - **`okta_request_ids`**: each Okta response's `X-Okta-Request-Id` (printable ASCII, ≤64 characters; anything else is dropped), retries and error responses included, in order, at most 10, then `okta_request_ids_truncated: true`. Okta's values, not the caller's, so never hashed.
+  - **`parent_request_id`**: on a resumed page, the cursor's `r`, the `request_id` of the chain's first call (carried forward page to page). In a standalone cursor it is readable by the caller, as `request_id` already is in error envelopes; embedded mode's sealed cursors hide it.
 - **`status`** is the last Okta response's status (null if none came back); **`okta_requests`** counts requests attempted, nonce and 429 retries included (the client's `on_sent` hook); one cancelled by the call's deadline counts, though it may not have reached Okta. `items` is the list `count` (1 for a single resource), `bytes` the result's UTF-8 size.
 - **Sink:** `MCP_AUDIT_LOG` is `stdout`, `stderr` or an absolute file path (appended, line-buffered, created mode 0600; an existing file keeps its mode, with a startup warning if others can read or write it). Over stdio, stdout is the transport, so `stdout` writes to stderr. A file that can't be opened stops startup. The file is opened once and not reopened, so rotate it with `copytruncate` (or log to stdout and let the container runtime rotate). A line is written before the result is returned; if the write fails, or building the line fails, the call returns `internal_error` instead of an unaudited result.
 

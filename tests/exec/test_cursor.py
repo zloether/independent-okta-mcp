@@ -102,7 +102,7 @@ def test_payload_is_compact_and_holds_no_path_or_host(cursors: Cursors, clock: C
     cursor = cursors.issue(PAGE, 36, **ISSUED)
     payload = payload_of(cursor)
     assert payload == {
-        "v": 1,
+        "v": 2,
         "u": BOUND["uid"],
         "t": "okta_groups",
         "c": "get-members",
@@ -111,6 +111,7 @@ def test_payload_is_compact_and_holds_no_path_or_host(cursors: Cursors, clock: C
         "q": "after=00u9&limit=200",
         "s": 37,
         "e": int(clock.now) + CURSOR_TTL,
+        "r": "",
     }
     assert len(base64.urlsafe_b64decode(payload["a"] + "==")) == 16
     assert "/api/" not in json.dumps(payload) and "example.okta.com" not in json.dumps(payload)
@@ -128,6 +129,19 @@ def test_args_hash_is_canonical_and_covers_original_args(cursors: Cursors) -> No
     assert payload_of(cursor)["a"] == expected.decode()
     # Key order doesn't matter.
     assert cursors.open(cursor, **merged(BOUND, {"args": dict(reversed(args.items()))}))
+
+
+def test_origin_round_trips(cursors: Cursors, sealed: Cursors) -> None:
+    """The chain's first request ID (plan 10.5 M5), readable in a plain cursor and sealed in
+    embedded mode's."""
+    origin = "5f0c" * 8
+    for c in (cursors, sealed):
+        cursor = c.issue(PAGE, 0, **ISSUED, origin=origin)
+        assert c.open(cursor, **BOUND).origin == origin
+    assert payload_of(cursors.issue(PAGE, 0, **ISSUED, origin=origin))["r"] == origin
+    assert origin not in base64.urlsafe_b64decode(
+        sealed.issue(PAGE, 0, **ISSUED, origin=origin).partition(".")[0] + "=="
+    ).decode("latin-1")
 
 
 def test_first_page_cursor_keeps_initial_query(cursors: Cursors) -> None:
@@ -251,7 +265,7 @@ def test_expired_cursor_of_another_caller_says_only_invalid(cursors: Cursors, cl
 
 
 GOOD: dict[str, Any] = {
-    "v": 1,
+    "v": 2,
     "u": BOUND["uid"],
     "t": "okta_groups",
     "c": "get-members",
@@ -260,6 +274,7 @@ GOOD: dict[str, Any] = {
     "q": "",
     "s": 0,
     "e": 2_000_000_000,
+    "r": "",
 }
 
 
@@ -273,7 +288,13 @@ GOOD: dict[str, Any] = {
         {},
         {k: v for k, v in GOOD.items() if k != "q"},
         GOOD | {"x": 1},
-        GOOD | {"v": 2},
+        GOOD | {"v": 1},
+        GOOD | {"v": 3},
+        # A version-1 cursor (no `r`), from before plan 10.5.
+        {k: v for k, v in GOOD.items() if k != "r"} | {"v": 1},
+        {k: v for k, v in GOOD.items() if k != "r"},
+        GOOD | {"r": None},
+        GOOD | {"r": 1},
         GOOD | {"v": True},
         GOOD | {"v": 1.0},
         GOOD | {"u": 1},
@@ -592,7 +613,7 @@ async def test_resume_yields_every_item_once_across_item_caps(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("page_size", [1, 4, 50])
-@pytest.mark.parametrize("max_bytes", [520, 600, 777, 1024, 2000])
+@pytest.mark.parametrize("max_bytes", [530, 600, 777, 1024, 2000])
 async def test_resume_yields_every_item_once_across_byte_caps(
     cursors: Cursors, members: Command, page_size: int, max_bytes: int
 ) -> None:
@@ -715,7 +736,7 @@ def test_sealed_and_plain_cursors_dont_open_each_other(cursors: Cursors, sealed:
 def test_a_signed_but_unsealed_payload_is_refused(sealed: Cursors, clock: Clock) -> None:
     """A holder of the HMAC tag alone (or of the key without the sealing step) gets nothing."""
     payload = {
-        "v": 1,
+        "v": 2,
         "u": BOUND["uid"],
         "t": BOUND["tool"],
         "c": BOUND["command"],
@@ -724,6 +745,7 @@ def test_a_signed_but_unsealed_payload_is_refused(sealed: Cursors, clock: Clock)
         "q": "",
         "s": 0,
         "e": int(clock.now) + 60,
+        "r": "",
     }
     for raw in (json.dumps(payload).encode(), b"short", b""):
         with pytest.raises(CursorError):

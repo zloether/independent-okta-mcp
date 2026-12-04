@@ -195,6 +195,7 @@ class OktaClient:
         on_request: Callable[[], None] | None = None,
         on_sent: Callable[[int | None], None] | None = None,
         share: InflightShare | None = None,
+        on_request_id: Callable[[str], None] | None = None,
     ) -> None:
         """`dpop` is the instance the token provider was given, so token and resource proofs
         share one key and nonce. `on_request` (`RequestLimiter.charge`) runs once per request
@@ -203,7 +204,9 @@ class OktaClient:
         (`audit.record_sent`) runs once per request actually sent, with the response's status
         or None for a transport error or a cancellation: a request attempted, which may not
         have reached Okta. `share`, if given, is taken before a global slot, so a principal's
-        waiting requests don't hold slots others could use."""
+        waiting requests don't hold slots others could use. `on_request_id`
+        (`attribution.record_okta_request_id`) gets each response's `X-Okta-Request-Id`, the
+        key Okta's own records (System Log `transaction.id`, support cases) are found by."""
         self._http = http
         self._origin = httpx2.URL(org_url)
         self._tokens = tokens
@@ -212,6 +215,7 @@ class OktaClient:
         self._max_wait = rate_limit_max_wait
         self._on_request = on_request
         self._on_sent = on_sent
+        self._on_request_id = on_request_id
         self._share = share
 
     async def get(
@@ -324,6 +328,9 @@ class OktaClient:
             raise
         else:
             self._sent(response.status_code)
+            okta_id = response.headers.get("X-Okta-Request-Id")
+            if self._on_request_id is not None and okta_id:
+                self._on_request_id(okta_id)
             return token, response
         self._sent(None)
         # Raised outside `except`: the httpx error holds the request and its Authorization header.

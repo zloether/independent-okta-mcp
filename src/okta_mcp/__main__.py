@@ -8,17 +8,24 @@ Startup problems go to stderr, one per line, and the exit status is 2.
 `--check` loads everything the chosen transport would (config, private key, spec, registry,
 scrub rules, policy, resources) and exits without serving or sending a request: 0 with the
 policy's warnings on stdout, or 2 with the same problems serving would print.
+
+`okta-mcp audit-hash` is for investigators (plan 10.5 M6, runbook §4.6): it prints the hash a
+`MCP_AUDIT_ARGS=hash` line holds for each value, and the key's `key_id`, from the audit key
+alone. It reads no other configuration and serves nothing.
 """
 
 import argparse
+import os
 import sys
 from collections.abc import Awaitable, Callable, Sequence
+from pathlib import Path
 
 import anyio
 
 from okta_mcp import __version__
 from okta_mcp.app import check, serve_http
-from okta_mcp.config import Config, ConfigError, load_config
+from okta_mcp.audit import hash_key, hash_value, key_id
+from okta_mcp.config import Config, ConfigError, decode_key, load_config
 from okta_mcp.exec.output import ScrubError
 from okta_mcp.logs import configure_logging
 from okta_mcp.policy.loader import PolicyError
@@ -88,9 +95,80 @@ def _refusal(config: Config, *, stdio: bool) -> str | None:
     return None
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+AUDIT_HASH = "audit-hash"
+AUDIT_HASH_FAILED = "okta-mcp audit-hash: failed"
+
+
+def _audit_key(args: argparse.Namespace) -> tuple[str, bytes]:
+    """(where the key came from, its bytes): `--key-file`, `--cursor-key-file` (lines whose
+    key derives from the cursor key), else `MCP_AUDIT_HASH_KEY(_FILE)`. Raises `ValueError`."""
+    if args.key_file and args.cursor_key_file:
+        raise ValueError("give --key-file or --cursor-key-file, not both")
+    if args.key_file or args.cursor_key_file:
+        path = args.key_file or args.cursor_key_file
+        source = "--key-file" if args.key_file else "--cursor-key-file"
+    elif path := os.environ.get("MCP_AUDIT_HASH_KEY_FILE", "").strip():
+        source = "MCP_AUDIT_HASH_KEY_FILE"
+    elif value := os.environ.get("MCP_AUDIT_HASH_KEY", "").strip():
+        return "MCP_AUDIT_HASH_KEY", decode_key(value)
+    else:
+        raise ValueError(
+            "no key: give --key-file (or --cursor-key-file for lines from before an audit key "
+            "was set), or set MCP_AUDIT_HASH_KEY_FILE"
+        )
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise ValueError(f"{source}: cannot read {path}") from None
+    try:
+        return source, decode_key(text.strip())
+    except ValueError as e:
+        raise ValueError(f"{source}: {e}") from None
+
+
+def _audit_hash(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
-        prog="okta-mcp", description="Read-only MCP server for the Okta Management API."
+        prog=f"okta-mcp {AUDIT_HASH}",
+        description=(
+            "Print the hash an MCP_AUDIT_ARGS=hash audit line holds for each value (an arg, or "
+            "a target or result ID), one per line, in order; key_id goes to stderr. With no "
+            "values, read one per line from stdin, so they stay out of shell history."
+        ),
+    )
+    parser.add_argument("values", nargs="*", help="values to hash (default: stdin lines)")
+    parser.add_argument("--key-file", help="the audit hash key (MCP_AUDIT_HASH_KEY_FILE)")
+    parser.add_argument(
+        "--cursor-key-file", help="the cursor key, for lines written without an audit key"
+    )
+    parser.add_argument(
+        "--key-id", help="the lines' key_id: refuse to hash with a key that isn't it"
+    )
+    args = parser.parse_args(argv)
+    try:
+        _, secret = _audit_key(args)
+    except ValueError as e:
+        return _fail([str(e)], AUDIT_HASH_FAILED)
+    key = hash_key(secret)
+    if args.key_id is not None and args.key_id != key_id(key):
+        return _fail(
+            [f"the key's key_id is {key_id(key)}, not {args.key_id}: use the key those lines name"],
+            AUDIT_HASH_FAILED,
+        )
+    values = args.values or [v for line in sys.stdin if (v := line.strip())]
+    print(f"key_id: {key_id(key)}", file=sys.stderr)
+    for value in values:
+        print(hash_value(key, value))
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == [AUDIT_HASH]:
+        return _audit_hash(argv[1:])
+    parser = argparse.ArgumentParser(
+        prog="okta-mcp",
+        description="Read-only MCP server for the Okta Management API.",
+        epilog=f"okta-mcp {AUDIT_HASH} --help: hash values as the audit log does (investigators)",
     )
     parser.add_argument("--stdio", action="store_true", help="serve stdio dev mode")
     parser.add_argument(
