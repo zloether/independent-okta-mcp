@@ -21,6 +21,10 @@ from dataclasses import dataclass, field
 
 OKTA_REQUEST_IDS_MAX = 10
 """Okta request IDs a line carries; past it, `okta_request_ids_truncated`."""
+RESULT_ID_MAX = 40
+"""Longest result ID recorded: Okta object IDs are 20 characters; a longer `id` (a URL-shaped
+schema ID) is left out and flagged, so `MCP_AUDIT_RESULT_IDS_MAX` bounds a line in `full` mode
+too."""
 _OKTA_REQUEST_ID = re.compile(r"[\x21-\x7e]{1,64}")
 """What an `X-Okta-Request-Id` looks like: printable ASCII, no space, bounded. Anything else
 isn't recorded (it is a response header, not ours to trust)."""
@@ -101,6 +105,15 @@ def record_result_id(value: str, cap: int) -> None:
     if len(stats.result_ids) < cap:
         stats.result_ids.append(value)
     else:
+        stats.result_ids_truncated = True
+
+
+def mark_result_ids_truncated() -> None:
+    """Some returned item's ID was left out (`RESULT_ID_MAX`)."""
+    stats = _stats.get()
+    if stats is not None:
+        if stats.result_ids is None:
+            stats.result_ids = []
         stats.result_ids_truncated = True
 
 

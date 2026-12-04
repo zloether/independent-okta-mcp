@@ -104,6 +104,14 @@ def _audit_key(args: argparse.Namespace) -> tuple[str, bytes]:
     key derives from the cursor key), else `MCP_AUDIT_HASH_KEY(_FILE)`. Raises `ValueError`."""
     if args.key_file and args.cursor_key_file:
         raise ValueError("give --key-file or --cursor-key-file, not both")
+    if (
+        os.environ.get("MCP_AUDIT_HASH_KEY_FILE", "").strip()
+        and os.environ.get("MCP_AUDIT_HASH_KEY", "").strip()
+    ):
+        # As the server refuses it: which one would be meant is a guess.
+        raise ValueError(
+            "MCP_AUDIT_HASH_KEY: set MCP_AUDIT_HASH_KEY or MCP_AUDIT_HASH_KEY_FILE, not both"
+        )
     if args.key_file or args.cursor_key_file:
         path = args.key_file or args.cursor_key_file
         source = "--key-file" if args.key_file else "--cursor-key-file"
@@ -132,7 +140,8 @@ def _audit_hash(argv: Sequence[str]) -> int:
         description=(
             "Print the hash an MCP_AUDIT_ARGS=hash audit line holds for each value (an arg, or "
             "a target or result ID), one per line, in order; key_id goes to stderr. With no "
-            "values, read one per line from stdin, so they stay out of shell history."
+            "values, read one per line from stdin, so they stay out of shell history. Put -- "
+            "before a value that starts with -."
         ),
     )
     parser.add_argument("values", nargs="*", help="values to hash (default: stdin lines)")

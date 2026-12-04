@@ -487,6 +487,22 @@ def test_audit_hash_checks_the_key_id(tmp_path: Path, capsys: pytest.CaptureFixt
     assert key in line and "000000000000" in line
 
 
+def test_audit_hash_takes_a_value_after_double_dash(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["audit-hash", "--key-file", key_file(tmp_path), "--", "-jdoe"]) == 0
+    assert capsys.readouterr().out.strip() == hash_value(hash_key(b"a" * 32), "-jdoe")
+
+
+def test_audit_hash_refuses_both_key_variables(
+    clean_env: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clean_env.setenv("MCP_AUDIT_HASH_KEY_FILE", key_file(tmp_path))
+    clean_env.setenv("MCP_AUDIT_HASH_KEY", AUDIT_KEY)
+    (line,) = failed(capsys, main(["audit-hash", "x"]), AUDIT_HASH_FAILED)
+    assert "not both" in line and "YWFh" not in line
+
+
 @pytest.mark.parametrize(
     ("args", "message"),
     [

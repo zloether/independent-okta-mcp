@@ -567,7 +567,10 @@ async def call(
         items = after(paginate(client, resume_url(command, resume, ORG), mode="link"), resume.skip)
         warnings = (RESUMED_WARNING,)
 
-    issue = cursors.issuer(path_params=path_params(command, bound["args"]), **bound)
+    # A real request ID's length (a uuid4 hex), as the executor passes: cursors are that long.
+    issue = cursors.issuer(
+        path_params=path_params(command, bound["args"]), origin="f" * 32, **bound
+    )
 
     text = await list_result(
         items,
@@ -613,7 +616,7 @@ async def test_resume_yields_every_item_once_across_item_caps(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("page_size", [1, 4, 50])
-@pytest.mark.parametrize("max_bytes", [530, 600, 777, 1024, 2000])
+@pytest.mark.parametrize("max_bytes", [580, 600, 777, 1024, 2000])
 async def test_resume_yields_every_item_once_across_byte_caps(
     cursors: Cursors, members: Command, page_size: int, max_bytes: int
 ) -> None:

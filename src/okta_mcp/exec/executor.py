@@ -45,7 +45,13 @@ from urllib.parse import quote
 import anyio
 import httpx2
 
-from okta_mcp.attribution import record_parent, record_result_id, record_target
+from okta_mcp.attribution import (
+    RESULT_ID_MAX,
+    mark_result_ids_truncated,
+    record_parent,
+    record_result_id,
+    record_target,
+)
 from okta_mcp.auth.principal import Principal
 from okta_mcp.exec.authorize import Authorizer, Granted, Refused, narrower, within_limit
 from okta_mcp.exec.composite import Context, Handler
@@ -388,9 +394,21 @@ class Executor:
         scrubbed = any(chain == ("id",) for chain, _ in engine.scrub.chains)
         self._result_ids = 0 if scrubbed else result_ids_max
 
-    def _result_id(self, item: Any) -> None:
-        if isinstance(item, dict) and isinstance(i := cast(dict[str, Any], item).get("id"), str):
-            record_result_id(i, self._result_ids)
+    def _record_result_ids(self, items: list[Any]) -> None:
+        """Record the IDs of items the call returns; call only once the result is built, so a
+        call that fails part-way names none. An item without a string `id` is skipped; one
+        longer than `RESULT_ID_MAX` (no Okta object ID is) flags the list incomplete instead,
+        which keeps the line's size bounded in `full` mode."""
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            value = cast(dict[str, Any], item).get("id")
+            if not isinstance(value, str):
+                continue
+            if len(value) > RESULT_ID_MAX:
+                mark_result_ids_truncated()
+            else:
+                record_result_id(value, self._result_ids)
 
     async def execute(self, call: Call) -> Outcome:
         """The response for `call`. Never raises, except for cancellation by the caller."""
@@ -710,7 +728,7 @@ class Executor:
             fields=None if options.grant is None else options.grant.fields,
         )
         if self._result_ids:
-            self._result_id(body)
+            self._record_result_ids([body])
         return text
 
     async def _list(self, call: Call, command: Command, options: _Options) -> str:
@@ -778,7 +796,8 @@ class Executor:
             if resumable(command, args)
             else None
         )
-        return await list_result(
+        returned: list[Any] = []
+        text = await list_result(
             items,
             self._engine.scrub,
             links=options.links,
@@ -789,5 +808,8 @@ class Executor:
             warnings=warnings,
             cut_by_okta=cut_by_okta,
             fields=None if options.grant is None else options.grant.fields,
-            on_row=self._result_id if self._result_ids else None,
+            on_row=returned.append if self._result_ids else None,
         )
+        if self._result_ids:
+            self._record_result_ids(returned)
+        return text

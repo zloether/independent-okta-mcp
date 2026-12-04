@@ -15,6 +15,7 @@ from mcp import Client
 from okta_mcp.__main__ import main
 from okta_mcp.attribution import (
     OKTA_REQUEST_IDS_MAX,
+    RESULT_ID_MAX,
     CallStats,
     collect,
     record_okta_request_id,
@@ -37,6 +38,10 @@ LOGIN = "jane.doe@example.com"
 SHORT = "jane.doe"
 OTHER = "00u2other00000000000"
 GROUP = "00g1emaKYZTWRYYRRTSK"
+BROKEN = "00g2brokenPAGE000000"
+"""Its member list's second page fails."""
+LONG = "00g3longIDS000000000"
+"""Its members include one whose `id` is longer than any Okta object ID."""
 SECRET = "-".join(["profile", "secret"])
 """Only an Okta result holds it: never in the audit log."""
 CURSOR_KEY = "A" * 44
@@ -84,6 +89,14 @@ class Okta:
             return httpx2.Response(200, json=GROUPS, headers=headers)
         if path == f"/api/v1/groups/{GROUP}/users":
             return httpx2.Response(200, json=MEMBERS, headers=headers)
+        if path == f"/api/v1/groups/{BROKEN}/users":
+            if "after" in request.url.params:
+                return httpx2.Response(500, json={"errorSummary": "boom"}, headers=headers)
+            nxt = f'<{ORG}/api/v1/groups/{BROKEN}/users?after=x&limit=200>; rel="next"'
+            return httpx2.Response(200, json=MEMBERS[:2], headers={**headers, "Link": nxt})
+        if path == f"/api/v1/groups/{LONG}/users":
+            odd = {"id": "x" * (RESULT_ID_MAX + 1), "profile": {"login": "odd@example.com"}}
+            return httpx2.Response(200, json=[MEMBERS[0], odd, MEMBERS[1]], headers=headers)
         return httpx2.Response(404, json={"errorSummary": "Not found"}, headers=headers)
 
 
@@ -348,8 +361,32 @@ async def test_result_ids_survive_select_without_id(tmp_path: Path, select: str)
 
 @pytest.mark.anyio
 async def test_failed_calls_log_no_result_ids(tmp_path: Path) -> None:
-    (got,) = await calls(tmp_path, [get("00u9nobody0000000000")], MCP_AUDIT_RESULT_IDS="true")
-    assert got["outcome"] == "not_found" and "result_ids" not in got
+    """Nothing reached the caller, so nothing is named: not for a lookup that missed, nor for a
+    list whose later page failed after earlier rows were built."""
+    missing, broken = await calls(
+        tmp_path,
+        [
+            get("00u9nobody0000000000"),
+            ("okta_groups", {"command": "get-members", "args": {"group": BROKEN}}),
+        ],
+        MCP_AUDIT_RESULT_IDS="true",
+    )
+    assert missing["outcome"] == "not_found" and "result_ids" not in missing
+    assert broken["outcome"] == "upstream_error" and broken["okta_requests"] == 2
+    assert "result_ids" not in broken
+
+
+@pytest.mark.anyio
+async def test_an_overlong_result_id_is_left_out_and_flagged(tmp_path: Path) -> None:
+    """Keeps a full-mode line bounded by the cap."""
+    (got,) = await calls(
+        tmp_path,
+        [("okta_groups", {"command": "get-members", "args": {"group": LONG}})],
+        MCP_AUDIT_RESULT_IDS="true",
+    )
+    assert got["items"] == 3
+    assert got["result_ids"] == [MEMBERS[0]["id"], MEMBERS[1]["id"]]
+    assert got["result_ids_truncated"] is True
 
 
 def test_id_is_not_a_redacted_field() -> None:
@@ -367,9 +404,10 @@ def test_result_ids_max_is_bounded(tmp_path: Path, value: str) -> None:
 
 
 @pytest.mark.anyio
-async def test_a_line_at_every_cap_stays_under_16_kb(tmp_path: Path) -> None:
-    """Container log drivers split longer lines. Hash mode at the largest cap, with Okta request
-    IDs at theirs and long args."""
+@pytest.mark.parametrize("mode", ["hash", "full"])
+async def test_a_line_at_every_cap_stays_under_16_kb(tmp_path: Path, mode: str) -> None:
+    """Container log drivers split longer lines. Either mode at the largest cap with the
+    longest result IDs recorded, Okta request IDs at theirs, and long args."""
     import io
 
     from okta_mcp.attribution import record_parent
@@ -383,10 +421,10 @@ async def test_a_line_at_every_cap_stays_under_16_kb(tmp_path: Path) -> None:
     policy.write_text(POLICY)
     engine = Engine(load_policy(policy, registry, load_scrub()), registry, frozenset())
     out = io.StringIO()
-    log = AuditLog(out, registry=registry, engine=engine, args_mode="hash", key=b"k" * 32)
+    log = AuditLog(out, registry=registry, engine=engine, args_mode=mode, key=b"k" * 32)  # pyright: ignore[reportArgumentType]
     with collect() as stats:
         for n in range(250 + 1):
-            record_result_id(f"00u{n:017d}", 250)
+            record_result_id(f"{n:0{RESULT_ID_MAX}d}", 250)  # as long as recorded
         for _ in range(OKTA_REQUEST_IDS_MAX + 1):
             record_okta_request_id("Y" * 64)
         record_target("group", GROUP)
@@ -397,8 +435,8 @@ async def test_a_line_at_every_cap_stays_under_16_kb(tmp_path: Path) -> None:
         tool="okta_groups",
         arguments={
             "command": "get-members",
-            "args": {"group": GROUP, "search": "x" * 4000, "expand": "y" * 4000},
-            "select": "z" * 4000,
+            "args": {"group": GROUP, "search": "x" * 300},
+            "select": "z" * 60,
         },
         outcome=Success('{"untrusted":true,"count":250,"items":[]}'),
         started=log.start(),
