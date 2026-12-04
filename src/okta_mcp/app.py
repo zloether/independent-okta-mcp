@@ -44,7 +44,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from okta_mcp.audit import cannot_open, probe_sink
+from okta_mcp.audit import cannot_open, key_warning, probe_sink
 from okta_mcp.auth.devmode import dev_principal
 from okta_mcp.auth.metadata import PRM_PATH, RequireToken, prm_routes
 from okta_mcp.auth.principal import Principal, VerifiedToken
@@ -357,4 +357,5 @@ async def check(config: Config, *, stdio: bool) -> list[str]:
         audit = probe_sink(config.audit_log)
     except OSError as e:
         raise ConfigError([cannot_open(e)]) from None
-    return [f"policy: {w}" for w in runtime.warnings] + ([audit] if audit else [])
+    key = key_warning(config.audit_args, config.audit_hash_key is not None)
+    return [f"policy: {w}" for w in runtime.warnings] + [w for w in (audit, key) if w]

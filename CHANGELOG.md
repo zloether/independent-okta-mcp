@@ -4,6 +4,10 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+### Added
+
+- `MCP_AUDIT_HASH_KEY` (or `MCP_AUDIT_HASH_KEY_FILE`): a key of its own for the audit log's `hash` mode, so rotating `MCP_CURSOR_KEY` no longer changes audit hashes. Unset, hashes are keyed from the cursor key as before, and startup and `--check` warn in `hash` mode. It must not equal the cursor key. Each `hash`-mode audit line has a new field, `key_id`, naming the key that verifies it ([runbook §4.6](docs/runbook.md#46-audit-log)). Setting the key changes hashes from then on, as a rotation does.
+
 ### Changed
 
 - `docker/compose.example.yaml` and runbook §1 run `0.3.0`, `ghcr.io/zloether/independent-okta-mcp:0.3.0`, pinned by its index digest; runbook §2 checks out the `v0.3.0` tag.

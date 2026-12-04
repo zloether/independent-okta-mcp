@@ -31,7 +31,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.6 (8.5 done: `0.2.0` Beta released; next 8.6 Stable) | ◐ |
 | 9. Composite commands (before 8.4) | 9.1 | ☑ |
-| 10. Post-v1 enhancements (not release-blocking) | 10.1–10.4 (10.4's first milestone released in `0.3.0`) | ◐ |
+| 10. Post-v1 enhancements (not release-blocking) | 10.1–10.5 (10.4's first milestone released in `0.3.0`; 10.5 in progress) | ◐ |
 
 **Ordering note vs design §15:** the MCP server (Phase 4) comes *before* bulk registry authoring (Phase 5), so two pilot domains run end to end early and every later registry entry can be smoke-tested through the real server.
 
@@ -699,6 +699,27 @@ Verify: `uv run pytest tests/test_embed.py` plus the standard checks; `/code-rev
 - **Index** `ghcr.io/zloether/independent-okta-mcp:0.3.0@sha256:bb8e…92ce`: `docker buildx imagetools inspect` on the tag shows that digest, the release notes' digest, with `linux/amd64` and `linux/arm64`, each with an attestation manifest; `gh attestation verify` with the pinned flags (`--source-ref refs/tags/v0.3.0`) passes. The compose example and runbook §1 pin it.
 - **The `v0.3.0` tag's** `docker/compose.example.yaml` still pins `0.2.0`, since the pin landed after the tag: runbook §1 and the file's header say to take the `0.3.0` files from `main`, as for `0.2.0`.
 - Stays ◐ for the one open item (granting sensitivity-raising args).
+
+### 10.5 Audit attribution of record lookups 🔒 ◐
+Design: §12.3, §7.3, §8.7 · Depends: 6.1, 2.9, 2.10, 10.4 · Doc: [runbook §4.6](runbook.md#46-audit-log)
+
+**Problem** (external feedback, 2026-12-04; assessment in the [decisions log](decisions-log.md)). The audit log can't reliably answer "which callers viewed the record of user/group/app X, and when?", and for reads it is the only per-person record (§10). (1) A target is logged as the caller typed it (ID, login or shortname), never as the ID it resolved to. (2) Records a list or search returned aren't named. (3) Hash mode's key derives from `MCP_CURSOR_KEY`, so rotating the cursor key, which a suspected leak calls for, breaks matching against every earlier line. (4) No Okta `X-Okta-Request-Id` joins a line to Okta-side evidence. (5) A resumed page doesn't name the call it continues.
+
+**Invariants.** Never a result body, token, key or cursor. A line that can't be written still fails the call. Caller-derived values (targets, result IDs) follow `MCP_AUDIT_ARGS`: no raw value in `hash` mode. Okta's request IDs are Okta's, not caller data, and stay readable in both modes. Bounded line size, and truncation always flagged. Fields are additive only (versioning: not breaking).
+
+**What the log still can't prove.** A record seen inside another result (a System Log event's actor or target, a composite's findings, an embedded member list) isn't a top-level item, so a missing line doesn't prove nobody saw it. The runbook says so.
+
+Milestones, each its own PR:
+- [x] **M1: independent audit hash key** (2026-12-04). `MCP_AUDIT_HASH_KEY` (or `_FILE`): base64, ≥32 bytes, must not equal `MCP_CURSOR_KEY`. The hash key derives from it under `HASH_LABEL`, or from the cursor key as today when unset (compatible). Every `hash`-mode line carries `key_id` (a keyed fingerprint of the hash key, not reversible), so a deployment that rotates knows which key verifies which lines. In `hash` mode with no audit key set, startup logs a warning and `--check` prints it. Runbook §4.5/§4.6: rotation guidance; design §11.3, §12.3
+- [ ] **M2: canonical target IDs.** `targets: {arg: id}` on every line for a resolvable arg (`resolve: user_id`), whether the caller sent an ID, a login or a shortname, and on `tool_denied` lines when the ID is known (embedded refusal after a lookup). A resumed page takes them from its cursor. Hashed in `hash` mode. Plumbed from the executor through a context variable, like `CallStats`
+- [ ] **M3: `okta_request_ids`.** Each Okta response's `X-Okta-Request-Id`, through `on_sent`, capped (first 10 plus `okta_request_ids_total`)
+- [ ] **M4: result IDs (opt-in).** `MCP_AUDIT_RESULT_IDS=off|on` (default `off`); values follow `MCP_AUDIT_ARGS`. IDs of the top-level items actually delivered, captured in the executor before `select`, the field limit and column output (which can drop `id`), after truncation. Own cap, `MCP_AUDIT_RESULT_IDS_MAX` (default 100, well under the 16 KB lines container log drivers split), with `result_ids_truncated`
+- [ ] **M5: `parent_request_id`** on a resumed page: the first call's `request_id`, carried in the cursor (signed, readable in standalone mode, sealed in embedded mode; `request_id` is already in error envelopes)
+- [ ] **M6: investigator tooling.** `okta-mcp audit-hash` computes a value's hash and `key_id` from the audit key file, exactly as lines do. Runbook "Investigating a lookup": per mode, how to find who viewed X, and what the log can and can't prove
+
+Tests (across milestones): login-, ID- and shortname-form lookups of one user log the same `targets.user` in both modes; lines written before a cursor-key rotation still verify with the audit key, by `key_id`; a search returning N ≤ cap items logs exactly those N IDs, and more than the cap logs the cap and `result_ids_truncated: true`; `select` without `id` and column output still log the IDs; a resumed page logs the first call's `request_id`; no new field holds a raw caller value in `hash` mode or any scrub-listed value; a line at every cap stays under 16 KB.
+
+Verify: `uv run pytest tests/test_audit.py tests/test_config.py tests/test_server.py tests/exec/` plus the standard checks; `/code-review` and `/security-review` (M2, M4 and M5 touch `exec/resolve.py`, the executor and cursors).
 
 ---
 

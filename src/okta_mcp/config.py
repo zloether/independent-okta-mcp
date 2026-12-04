@@ -34,7 +34,7 @@ from pydantic_core import ErrorDetails
 
 log = logging.getLogger(__name__)
 
-_SECRETS = ("MCP_CURSOR_KEY", "OKTA_API_TOKEN")
+_SECRETS = ("MCP_CURSOR_KEY", "MCP_AUDIT_HASH_KEY", "OKTA_API_TOKEN")
 _LOOPBACK = frozenset({"127.0.0.1", "localhost"})  # as in scripts/okta-setup.py
 _DEFAULT_PORT = {"https": 443, "http": 80}
 MCP_PATH = "/mcp"
@@ -173,6 +173,11 @@ class Config(BaseModel):
     audit_log: str = Field("stdout", alias="MCP_AUDIT_LOG")
     """`stdout`, `stderr` or an absolute file path (`audit.open_sink`)."""
     audit_args: Literal["full", "hash"] = Field("full", alias="MCP_AUDIT_ARGS")
+    audit_hash_key: Annotated[SecretBytes | None, BeforeValidator(_cursor_key)] = Field(
+        None, alias="MCP_AUDIT_HASH_KEY"
+    )
+    """Keys `MCP_AUDIT_ARGS=hash` (`audit.hash_key`); unset, the cursor key does, as before
+    plan 10.5, and rotating it changes every hash."""
     log_level: Annotated[
         Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"], BeforeValidator(str.upper)
     ] = Field("INFO", alias="MCP_LOG_LEVEL")
@@ -281,6 +286,12 @@ class Config(BaseModel):
         none holds dev mode or SSWS in production. `model_copy(update=…)` and `model_construct`
         skip validation: don't use them on a `Config`. One "NAME: problem" per line."""
         errors: list[str] = []
+        if (
+            self.audit_hash_key is not None
+            and self.audit_hash_key.get_secret_value() == self.cursor_key.get_secret_value()
+        ):
+            # One key would then key cursors and audit hashes, and rotate with both.
+            errors.append("MCP_AUDIT_HASH_KEY: must not be MCP_CURSOR_KEY")
         if self.env == "production":
             if self.public_url and self.public_url.startswith("http:"):
                 errors.append("MCP_PUBLIC_URL: http refused when MCP_ENV=production")

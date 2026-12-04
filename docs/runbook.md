@@ -15,7 +15,7 @@ Decide these first. Each is hard to change later. Where to host it (one host or 
 | **Scopes and admin role** | Each `okta.*.read` scope you grant exposes its commands and may need a broader admin role than Read-only Administrator ([table](okta-setup.md#service-app-scopes-and-admin-roles)). Leave a scope out to stay narrow | `service_app.scopes` → `OKTA_SCOPES` |
 | **DPoP or sessions** | DPoP on (default), or off so `sessions get` works: Okta rejects that call from a DPoP-bound token ([details](okta-setup.md#service-app-scopes-and-admin-roles)) | Require DPoP on the service app, `OKTA_DPOP` |
 | **Roles** | Which Okta groups get which commands. Sensitive commands need a name or `include_sensitive`. A role's `deny` also takes the command from users who hold another role that allows it, so prefer narrower allows to denies. Two things a role sees that the classes don't flag ([below](#what-redaction-doesnt-cover)): every profile attribute on a user, and whatever the System Log recorded | `policy.yaml` (start from [`docker/policy.example.yaml`](../docker/policy.example.yaml)) |
-| **Audit args** | `full` (args in clear, which are PII) or `hash` (keyed hashes) | `MCP_AUDIT_ARGS` |
+| **Audit args** | `full` (args in clear, which are PII) or `hash` (keyed hashes). With `hash`, give the audit log its own key, so rotating the cursor key doesn't break matching older lines (§4.6) | `MCP_AUDIT_ARGS`, `MCP_AUDIT_HASH_KEY_FILE` |
 
 ### What redaction doesn't cover
 
@@ -342,7 +342,7 @@ sudo install -o 10001 -g 10001 -m 0400 cursor_key.new secrets/cursor_key && rm c
 docker compose -f compose.example.yaml up -d --force-recreate --wait
 ```
 
-Cursors issued in the last 15 minutes stop working, and clients re-run the command. In `MCP_AUDIT_ARGS=hash` mode the audit hashes change too, because they use a key derived from the cursor key. Lines from before and after the rotation won't match on the same value. Rotate when the key may have leaked: a holder can forge cursors that carry query args the policy didn't check (plan 2.9).
+Cursors issued in the last 15 minutes stop working, and clients re-run the command. In `MCP_AUDIT_ARGS=hash` mode without `MCP_AUDIT_HASH_KEY`, the audit hashes change too, because they are then keyed from the cursor key: lines from before and after the rotation won't match on the same value, and their `key_id` differs. Set an audit hash key (§4.6) before you need to rotate. Rotate when the key may have leaked: a holder can forge cursors that carry query args the policy didn't check (plan 2.9).
 
 ### 4.6 Audit log
 
@@ -352,6 +352,7 @@ The server writes one JSON line per tool call and per denial (§12.3), never res
 - **File sink.** A file needs an absolute path on a writable mount, since the root filesystem is read-only. The server creates it mode 0600, warns at startup if an existing file is readable by others, and opens it once. Rotate it with `copytruncate` (logrotate) and never move-and-signal, since the server doesn't reopen the file.
 - **Access.** Restrict who can read it to the people who investigate MCP use. It records which admin looked up which user.
 - **Retention.** 90–365 days, by your policy. If you can't keep PII that long, use `MCP_AUDIT_ARGS=hash`.
+- **Hash key.** In `hash` mode, give the audit log a secret of its own, made and mounted like the cursor key and different from it. With the compose example: create it next to the others (`(umask 077; head -c 32 /dev/urandom | base64 > audit_hash_key.new)`, then `sudo install -o 10001 -g 10001 -m 0400 audit_hash_key.new secrets/audit_hash_key && rm audit_hash_key.new`), and in `compose.example.yaml` add `MCP_AUDIT_HASH_KEY_FILE: /run/secrets/audit_hash_key` under `environment:`, `- audit_hash_key` under the service's `secrets:`, and `audit_hash_key: {file: ./secrets/audit_hash_key}` under the top-level `secrets:`. On another platform, add it to the secret the cursor key comes from ([deployment scenarios](deployment-scenarios.md)). Without one the hashes are keyed from the cursor key, startup warns, and rotating the cursor key breaks matching against earlier lines. Each hash-mode line's `key_id` names the key that verifies it. Keep every audit key for as long as you keep lines it verifies. Whoever holds it can hash every login and user ID in your org and so read who looked up whom: protect it like the log in `full` mode. Setting it for the first time changes hashes from then on, as a rotation does; `key_id` shows where.
 - **Fail closed.** If a line can't be written, the call returns `internal_error` instead of an unaudited result. A full disk under a file sink therefore stops all calls.
 - **Attribution.** Okta's System Log credits every call to the service app. The audit log is the only per-person record, and it joins to operational logs on `request_id`.
 

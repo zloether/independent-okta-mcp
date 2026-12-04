@@ -1,7 +1,9 @@
 """The audit log (plan 6.1, design §12.3)."""
 
+import base64
 import io
 import json
+import logging
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -12,8 +14,10 @@ import httpx2
 import pytest
 from mcp import Client
 
+from okta_mcp.app import check
 from okta_mcp.audit import (
     CUT,
+    DERIVED_KEY,
     NAME_MAX,
     VALUE_MAX,
     AuditError,
@@ -21,6 +25,7 @@ from okta_mcp.audit import (
     CallStats,
     collect,
     hash_key,
+    key_id,
     open_sink,
     record_sent,
 )
@@ -371,6 +376,26 @@ def test_hash_key_is_not_the_cursor_key() -> None:
     assert hash_key(key) != key and len(hash_key(key)) == 32
 
 
+def test_key_id_names_the_key_without_revealing_it() -> None:
+    first, second = hash_key(b"k" * 32), hash_key(b"j" * 32)
+    assert key_id(first) == key_id(hash_key(b"k" * 32))  # stable
+    assert key_id(first) != key_id(second)
+    assert len(key_id(first)) == 12 and int(key_id(first), 16) >= 0
+    assert key_id(first) not in first.hex()  # not a prefix of the key itself
+
+
+def test_hash_mode_lines_carry_the_key_id(registry: Registry, engine: Engine) -> None:
+    sent = {"command": "list", "args": {"q": "Staff"}}
+    log, out = audit(registry, engine, mode="hash")
+    assert line(log, out, "okta_groups", sent, Success(LIST))["key_id"] == key_id(
+        hash_key(b"k" * 32)
+    )
+    log, out = audit(registry, engine, mode="hash")
+    assert line(log, out, "okta_groups", sent, DENIED)["key_id"] == log.key_id
+    log, out = audit(registry, engine, mode="full")  # no hash on the line, so no key named
+    assert "key_id" not in line(log, out, "okta_groups", sent, Success(LIST))
+
+
 # --- sinks -------------------------------------------------------------------------------
 
 
@@ -548,3 +573,59 @@ async def test_unopenable_audit_file_fails_startup(tmp_path: Path) -> None:
 def test_audit_log_must_be_a_stream_or_absolute_path(tmp_path: Path, value: str) -> None:
     with pytest.raises(ConfigError, match="MCP_AUDIT_LOG"):
         load_config(env(tmp_path, MCP_AUDIT_LOG=value))
+
+
+# --- audit hash key (plan 10.5 M1) ----------------------------------------------------------
+
+AUDIT_KEY = base64.b64encode(b"a" * 32).decode()
+ROTATED = base64.b64encode(b"r" * 32).decode()
+
+
+async def _hash_line(tmp_path: Path, **extra: str) -> dict[str, Any]:
+    (tmp_path / "audit.log").unlink(missing_ok=True)
+    config = load_config(env(tmp_path, MCP_AUDIT_ARGS="hash", **extra))
+    async with running(config, caller(READERS)) as client:
+        await client.call_tool("okta_groups", {"command": "list", "args": {"q": "Sta"}})
+    (got,) = lines(tmp_path)
+    return got
+
+
+@pytest.mark.anyio
+async def test_audit_hash_key_survives_cursor_key_rotation(tmp_path: Path) -> None:
+    before = await _hash_line(tmp_path, MCP_AUDIT_HASH_KEY=AUDIT_KEY)
+    after = await _hash_line(tmp_path, MCP_AUDIT_HASH_KEY=AUDIT_KEY, MCP_CURSOR_KEY=ROTATED)
+    assert before["args"] == after["args"] and before["key_id"] == after["key_id"]
+    assert before["key_id"] == key_id(hash_key(b"a" * 32))
+    assert AUDIT_KEY not in (tmp_path / "audit.log").read_text()
+
+
+@pytest.mark.anyio
+async def test_without_an_audit_hash_key_the_cursor_key_is_used(tmp_path: Path) -> None:
+    """Compatible with lines written before 10.5; `key_id` tells the two keys apart."""
+    before = await _hash_line(tmp_path)
+    after = await _hash_line(tmp_path, MCP_CURSOR_KEY=ROTATED)
+    assert before["args"] != after["args"] and before["key_id"] != after["key_id"]
+    cursor = base64.b64decode(CURSOR_KEY)
+    assert before["key_id"] == key_id(hash_key(cursor))
+    with_key = await _hash_line(tmp_path, MCP_AUDIT_HASH_KEY=AUDIT_KEY)
+    assert with_key["key_id"] != before["key_id"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("extra", "warned"),
+    [
+        ({"MCP_AUDIT_ARGS": "hash"}, True),
+        ({"MCP_AUDIT_ARGS": "hash", "MCP_AUDIT_HASH_KEY": AUDIT_KEY}, False),
+        ({"MCP_AUDIT_ARGS": "full"}, False),
+    ],
+)
+async def test_derived_audit_key_is_warned_about(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, extra: dict[str, str], warned: bool
+) -> None:
+    config = load_config(env(tmp_path, **extra))
+    async with new_http_client(httpx2.MockTransport(okta)) as http:
+        with caplog.at_level(logging.WARNING, logger="okta_mcp.audit"):
+            build_runtime(config, http)
+    assert (DERIVED_KEY in caplog.text) is warned
+    assert (DERIVED_KEY in await check(config, stdio=True)) is warned

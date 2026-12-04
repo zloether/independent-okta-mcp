@@ -37,6 +37,7 @@ from okta_mcp.audit import (
     hash_key,
     open_sink,
     record_sent,
+    warn_key,
 )
 from okta_mcp.auth.devmode import dev_principal
 from okta_mcp.auth.principal import Principal
@@ -185,12 +186,14 @@ def build_runtime(
             sink = open_sink(config.audit_log, stdio=stdio)
         except OSError as e:
             raise ConfigError([cannot_open(e)]) from None
+        warn_key(config.audit_args, config.audit_hash_key is not None)
+    secret = config.cursor_key if config.audit_hash_key is None else config.audit_hash_key
     audit = AuditLog(
         sink,
         registry=registry,
         engine=engine,
         args_mode=config.audit_args,
-        key=hash_key(config.cursor_key.get_secret_value()),
+        key=hash_key(secret.get_secret_value()),
     )
     return Runtime(
         tools=tools, resources=resources, tokens=tokens, audit=audit, warnings=policy.warnings

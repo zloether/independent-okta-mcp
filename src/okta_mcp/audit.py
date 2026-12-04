@@ -11,7 +11,8 @@ What a line may hold:
   scrub.yaml rule names is `[redacted]`. A value is cut to `VALUE_MAX` characters of its JSON.
   A cursor is never logged, only that one was sent: it carries the page's query string.
   `MCP_AUDIT_ARGS=hash` replaces each arg value with a keyed hash (`hash_key`), so equal values
-  can be matched across lines without the log holding them.
+  can be matched across lines without the log holding them. Such a line names its key in a
+  `key_id` field (`key_id()`), so lines from before and after a key rotation can be told apart.
 - How it went: the outcome (`ok` or the error code), the last Okta status, the Okta requests
   sent, items, bytes and truncation from the envelope, and the duration.
 
@@ -48,6 +49,12 @@ VALUE_MAX = 512
 """Characters of one arg value's JSON a line carries."""
 CUT = "…[cut]"
 HASH_LABEL = b"okta-mcp audit args v1"
+KEY_ID_LABEL = b"okta-mcp audit key id v1"
+KEY_ID_HEX = 12
+DERIVED_KEY = (
+    "MCP_AUDIT_HASH_KEY: unset, so MCP_AUDIT_ARGS=hash uses a key derived from MCP_CURSOR_KEY,"
+    " and rotating the cursor key changes every hash"
+)
 
 _HELP = "okta_help"
 _STATUS = "okta_status"
@@ -107,11 +114,30 @@ def collect() -> Generator[CallStats]:
         _stats.reset(token)
 
 
-def hash_key(cursor_key: bytes) -> bytes:
-    """The key `MCP_AUDIT_ARGS=hash` uses, derived from `MCP_CURSOR_KEY` under its own label,
-    so the cursor key itself never keys anything else. Rotating the cursor key changes every
-    hash."""
-    return hmac.new(cursor_key, HASH_LABEL, hashlib.sha256).digest()
+def hash_key(secret: bytes) -> bytes:
+    """The key `MCP_AUDIT_ARGS=hash` uses, derived under its own label from
+    `MCP_AUDIT_HASH_KEY`, or from `MCP_CURSOR_KEY` when that is unset (as before plan 10.5),
+    so neither configured key itself keys anything else. Rotating the key it derives from
+    changes every hash."""
+    return hmac.new(secret, HASH_LABEL, hashlib.sha256).digest()
+
+
+def key_id(key: bytes) -> str:
+    """`key_id` on a hash-mode line: a keyed fingerprint of the hash key, naming it without
+    revealing it."""
+    return hmac.new(key, KEY_ID_LABEL, hashlib.sha256).hexdigest()[:KEY_ID_HEX]
+
+
+def key_warning(args_mode: ArgsMode, audit_hash_key_set: bool) -> str | None:
+    """The startup warning for hash mode keyed from the cursor key, if it applies: logged by
+    `warn_key` when the sink is opened, printed by `okta-mcp --check`."""
+    return DERIVED_KEY if args_mode == "hash" and not audit_hash_key_set else None
+
+
+def warn_key(args_mode: ArgsMode, audit_hash_key_set: bool) -> None:
+    """Log `key_warning`'s warning, if it applies, as `open_sink` logs its own."""
+    if warning := key_warning(args_mode, audit_hash_key_set):
+        log.warning(warning)
 
 
 OTHERS_CAN_ACCESS = "MCP_AUDIT_LOG: the file is readable or writable by others than its owner"
@@ -191,6 +217,7 @@ class AuditLog:
         self._engine = engine
         self._mode: ArgsMode = args_mode
         self._key = key
+        self.key_id = key_id(key)
         self._clock = clock
         self._now = now
         self._domains = {tool_name(d): d for d in registry.domains}
@@ -258,6 +285,8 @@ class AuditLog:
             line["bytes"] = len(text.encode())
             if isinstance(outcome, Success):
                 _envelope(line, text)
+        if self._mode == "hash":
+            line["key_id"] = self.key_id
         line["status"] = stats.status
         line["okta_requests"] = stats.okta_requests
         line["duration_ms"] = round((self._clock() - started) * 1000)
