@@ -104,17 +104,17 @@ def _audit_key(args: argparse.Namespace) -> tuple[str, bytes]:
     key derives from the cursor key), else `MCP_AUDIT_HASH_KEY(_FILE)`. Raises `ValueError`."""
     if args.key_file and args.cursor_key_file:
         raise ValueError("give --key-file or --cursor-key-file, not both")
-    if (
-        os.environ.get("MCP_AUDIT_HASH_KEY_FILE", "").strip()
-        and os.environ.get("MCP_AUDIT_HASH_KEY", "").strip()
-    ):
-        # As the server refuses it: which one would be meant is a guess.
-        raise ValueError(
-            "MCP_AUDIT_HASH_KEY: set MCP_AUDIT_HASH_KEY or MCP_AUDIT_HASH_KEY_FILE, not both"
-        )
     if args.key_file or args.cursor_key_file:
         path = args.key_file or args.cursor_key_file
         source = "--key-file" if args.key_file else "--cursor-key-file"
+    elif (
+        os.environ.get("MCP_AUDIT_HASH_KEY_FILE", "").strip()
+        and os.environ.get("MCP_AUDIT_HASH_KEY", "").strip()
+    ):
+        # As the server refuses it: which one would be meant is a guess. A flag above wins.
+        raise ValueError(
+            "MCP_AUDIT_HASH_KEY: set MCP_AUDIT_HASH_KEY or MCP_AUDIT_HASH_KEY_FILE, not both"
+        )
     elif path := os.environ.get("MCP_AUDIT_HASH_KEY_FILE", "").strip():
         source = "MCP_AUDIT_HASH_KEY_FILE"
     elif value := os.environ.get("MCP_AUDIT_HASH_KEY", "").strip():

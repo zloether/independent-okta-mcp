@@ -501,6 +501,8 @@ def test_audit_hash_refuses_both_key_variables(
     clean_env.setenv("MCP_AUDIT_HASH_KEY", AUDIT_KEY)
     (line,) = failed(capsys, main(["audit-hash", "x"]), AUDIT_HASH_FAILED)
     assert "not both" in line and "YWFh" not in line
+    # A key file given on the command line doesn't read them, so it still works.
+    assert main(["audit-hash", "--key-file", key_file(tmp_path, name="explicit"), "x"]) == 0
 
 
 @pytest.mark.parametrize(

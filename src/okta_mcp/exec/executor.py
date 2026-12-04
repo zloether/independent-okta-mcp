@@ -312,6 +312,13 @@ async def _replay(items: list[tuple[Any, str, int]]) -> AsyncGenerator[tuple[Any
         yield item
 
 
+def _item_id(item: Any) -> str | None:
+    """An item's top-level `id`, if it is a string: all `result_ids` keeps of an item."""
+    if isinstance(item, dict) and isinstance(value := cast(dict[str, Any], item).get("id"), str):
+        return value
+    return None
+
+
 def _known_targets(command: Command, options: _Options) -> None:
     """Record the targets known before any Okta request: path values given as IDs (a user
     arg's login waits for its lookup), and on a resumed call the IDs its cursor holds."""
@@ -394,16 +401,13 @@ class Executor:
         scrubbed = any(chain == ("id",) for chain, _ in engine.scrub.chains)
         self._result_ids = 0 if scrubbed else result_ids_max
 
-    def _record_result_ids(self, items: list[Any]) -> None:
-        """Record the IDs of items the call returns; call only once the result is built, so a
-        call that fails part-way names none. An item without a string `id` is skipped; one
-        longer than `RESULT_ID_MAX` (no Okta object ID is) flags the list incomplete instead,
-        which keeps the line's size bounded in `full` mode."""
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            value = cast(dict[str, Any], item).get("id")
-            if not isinstance(value, str):
+    def _record_result_ids(self, ids: list[str | None]) -> None:
+        """Record the IDs (`_item_id`) of the items the call returns; call only once the result
+        is built, so a call that fails part-way names none. An item without a string `id`
+        (None) is skipped; one longer than `RESULT_ID_MAX` (no Okta object ID is) flags the list
+        incomplete instead, which keeps the line's size bounded in `full` mode."""
+        for value in ids:
+            if value is None:
                 continue
             if len(value) > RESULT_ID_MAX:
                 mark_result_ids_truncated()
@@ -728,7 +732,7 @@ class Executor:
             fields=None if options.grant is None else options.grant.fields,
         )
         if self._result_ids:
-            self._record_result_ids([body])
+            self._record_result_ids([_item_id(body)])
         return text
 
     async def _list(self, call: Call, command: Command, options: _Options) -> str:
@@ -796,7 +800,7 @@ class Executor:
             if resumable(command, args)
             else None
         )
-        returned: list[Any] = []
+        returned: list[str | None] = []
         text = await list_result(
             items,
             self._engine.scrub,
@@ -808,7 +812,7 @@ class Executor:
             warnings=warnings,
             cut_by_okta=cut_by_okta,
             fields=None if options.grant is None else options.grant.fields,
-            on_row=returned.append if self._result_ids else None,
+            on_row=(lambda item: returned.append(_item_id(item))) if self._result_ids else None,
         )
         if self._result_ids:
             self._record_result_ids(returned)
