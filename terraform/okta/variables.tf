@@ -138,6 +138,18 @@ variable "service_scopes" {
   }
 }
 
+variable "service_network_zones" {
+  description = "IDs of IP network zones holding the server's egress addresses: Okta then accepts the service app's token requests only from them. Empty accepts them from anywhere; see docs/okta-setup.md."
+  type        = list(string)
+  default     = []
+
+  # Keep in sync with ZONE_ID_PATTERN in scripts/okta-setup.py (tested).
+  validation {
+    condition     = alltrue([for z in var.service_network_zones : can(regex("^nzo[A-Za-z0-9]{17}$", z))]) && length(distinct(var.service_network_zones)) == length(var.service_network_zones)
+    error_message = "Network zone IDs (nzo followed by 17 letters or digits), each once."
+  }
+}
+
 variable "allow_super_admin" {
   description = "Assign SUPER_ADMIN to the service app when service_scopes need it; see docs/okta-setup.md."
   type        = bool

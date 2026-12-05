@@ -150,6 +150,20 @@ resource "okta_auth_server_policy_rule" "groups" {
 
 # --- Service app (the server's own Okta credential) ----------------------------
 
+# The service app's network zones, checked as the setup script checks them: an IP zone (fixed
+# addresses, not a location or ASN), active, used by policies, with at least one address.
+data "okta_network_zone" "service" {
+  for_each = toset(var.service_network_zones)
+  id       = each.value
+
+  lifecycle {
+    postcondition {
+      condition     = self.type == "IP" && self.status == "ACTIVE" && self.usage == "POLICY" && length(coalesce(self.gateways, [])) > 0
+      error_message = "Each service_network_zones entry must be an active IP zone with usage POLICY and at least one gateway address."
+    }
+  }
+}
+
 resource "okta_app_oauth" "service" {
   label                      = var.service_app_name
   type                       = "service"
@@ -164,6 +178,17 @@ resource "okta_app_oauth" "service" {
     kid = local.kid
     e   = local.jwk.e
     n   = local.jwk.n
+  }
+
+  # Where Okta accepts this app's token requests from. Without zones the block is left out and
+  # the app accepts them from anywhere: the next plan shows a restriction set in the admin
+  # console as a change to remove, so put its zones here instead.
+  dynamic "network" {
+    for_each = length(var.service_network_zones) > 0 ? [var.service_network_zones] : []
+    content {
+      connection = "ZONE"
+      include    = [for z in network.value : data.okta_network_zone.service[z].id]
+    }
   }
 }
 

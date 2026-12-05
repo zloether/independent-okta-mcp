@@ -332,6 +332,18 @@ def test_terraform_prefix_matches_the_script() -> None:
     assert "mcp-okta-" not in main
 
 
+def test_terraform_zone_pattern_matches_the_script() -> None:
+    variables = (TERRAFORM / "variables.tf").read_text()
+    block = re.search(r'variable "service_network_zones" \{(.*?)\n\}', variables, re.DOTALL)
+    assert block
+    pattern = re.search(r'regex\("(.*?)", z\)', block[1])
+    assert pattern
+    assert pattern[1] == setup.ZONE_ID_PATTERN
+    main = (TERRAFORM / "main.tf").read_text()
+    assert 'connection = "ZONE"' in main
+    assert "var.service_network_zones" in main
+
+
 # Scopes the registry uses whose narrowest admin role hasn't been checked against an org yet
 # (plans 5.1 to 5.6). The setup script refuses them, so their commands stay unavailable
 # until a live check adds each to SCOPE_ROLES and is removed from here.
@@ -1454,3 +1466,207 @@ def test_an_inactive_all_clients_policy_reports_both(config: Path, capsys) -> No
     assert run(okta, "check", config) == 1
     out = capsys.readouterr().out
     assert "applies to ALL_CLIENTS" in out and "status is INACTIVE" in out
+
+
+ZONE = "nzo" + "a" * 17
+OTHER_ZONE = "nzo" + "b" * 17
+
+
+def add_zone(okta: FakeOkta, zone_id: str = ZONE, **overrides: Any) -> None:
+    okta.items("api", "v1", "zones").append(
+        {
+            "id": zone_id,
+            "type": "IP",
+            "status": "ACTIVE",
+            "usage": "POLICY",
+            "gateways": [{"type": "CIDR", "value": "198.51.100.7/32"}],
+        }
+        | overrides
+    )
+
+
+def use_zones(config: Path, *zones: str) -> None:
+    config.write_text(config.read_text() + f"  network_zones: [{', '.join(zones)}]\n")
+
+
+def service_network(okta: FakeOkta) -> Any:
+    service = okta.find("api", "v1", "apps", label="okta-mcp service")
+    return service["settings"]["oauthClient"].get("network")
+
+
+@pytest.mark.parametrize(
+    "zones",
+    [["nzo123"], ["00g" + "a" * 17], [ZONE, ZONE], ["nzo" + "a" * 16 + "/"]],
+    ids=["short", "not-a-zone-id", "twice", "bad-character"],
+)
+def test_network_zones_config_fails_closed(config: Path, zones: list[str]) -> None:
+    use_zones(config, *zones)
+    with pytest.raises(setup.SetupError, match="invalid config"):
+        setup.load_config(config)
+
+
+def test_apply_restricts_a_new_service_app_then_check_is_clean(config: Path, capsys) -> None:
+    okta = FakeOkta()
+    add_zone(okta)
+    use_zones(config, ZONE)
+    assert run(okta, "check", config) == 1
+    assert "allow token requests only from zones" in capsys.readouterr().out
+    assert run(okta, "apply", config) == 0
+    assert service_network(okta) == {"connection": "ZONE", "include": [ZONE]}
+    writes = len(okta.writes)
+    assert run(okta, "check", config) == 0
+    assert len(okta.writes) == writes
+    out = capsys.readouterr().out
+    endpoint = "[ok    ] service app 'okta-mcp service' token endpoint"
+    assert f"{endpoint}: only from zones ['{ZONE}']" in out
+
+
+def test_apply_restricts_an_existing_unrestricted_service_app(config: Path) -> None:
+    okta = FakeOkta()
+    assert run(okta, "apply", config) == 0
+    assert service_network(okta) is None
+    add_zone(okta)
+    use_zones(config, ZONE)
+    assert run(okta, "check", config) == 1
+    assert run(okta, "apply", config) == 0
+    assert service_network(okta) == {"connection": "ZONE", "include": [ZONE]}
+    oauth = okta.find("api", "v1", "apps", label="okta-mcp service")["settings"]["oauthClient"]
+    assert oauth["dpop_bound_access_tokens"] is True
+
+
+def test_unrestricted_service_app_without_zones_is_a_note_not_work(config: Path, capsys) -> None:
+    okta = FakeOkta()
+    assert run(okta, "apply", config) == 0
+    capsys.readouterr()
+    assert run(okta, "check", config) == 0
+    assert "[note  ] service app 'okta-mcp service' token endpoint: accepts token requests" in (
+        capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize(
+    "zone",
+    [
+        None,
+        {"type": "DYNAMIC"},
+        {"type": "DYNAMIC_V2"},
+        {"status": "INACTIVE"},
+        {"usage": "BLOCKLIST"},
+        {"gateways": []},
+        {"gateways": None},
+    ],
+    ids=["missing", "dynamic", "enhanced-dynamic", "inactive", "blocklist", "empty", "null"],
+)
+def test_unusable_zone_is_reported_and_not_set(config: Path, zone, capsys) -> None:
+    okta = FakeOkta()
+    if zone is not None:
+        add_zone(okta, **zone)
+    use_zones(config, ZONE)
+    assert run(okta, "apply", config) == 1
+    assert service_network(okta) is None
+    assert f"[manual] service app 'okta-mcp service' token endpoint: zone {ZONE}" in (
+        capsys.readouterr().out
+    )
+
+
+def test_one_unusable_zone_sets_none_of_them(config: Path) -> None:
+    okta = FakeOkta()
+    add_zone(okta)
+    add_zone(okta, OTHER_ZONE, status="INACTIVE")
+    use_zones(config, ZONE, OTHER_ZONE)
+    assert run(okta, "apply", config) == 1
+    assert service_network(okta) is None
+
+
+def restrict(okta: FakeOkta, network: dict[str, Any]) -> None:
+    okta.find("api", "v1", "apps", label="okta-mcp service")["settings"]["oauthClient"][
+        "network"
+    ] = network
+
+
+def test_restriction_set_by_hand_is_kept_without_config(config: Path, capsys) -> None:
+    okta = FakeOkta()
+    assert run(okta, "apply", config) == 0
+    restrict(okta, {"connection": "ZONE", "include": [OTHER_ZONE]})
+    okta.writes.clear()
+    capsys.readouterr()
+    assert run(okta, "check", config) == 0
+    assert okta.writes == []
+    assert "(set outside this tool; kept)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "network",
+    [
+        {"connection": "ZONE", "include": [OTHER_ZONE]},
+        {"connection": "ZONE", "include": [ZONE, OTHER_ZONE]},
+        {"connection": "ZONE", "include": [ZONE], "exclude": [OTHER_ZONE]},
+        {"connection": "ZONE", "include": []},
+    ],
+    ids=["other-zone", "wider", "with-exclude", "empty"],
+)
+def test_existing_restriction_is_never_changed(config: Path, network, capsys) -> None:
+    okta = FakeOkta()
+    add_zone(okta)
+    assert run(okta, "apply", config) == 0
+    restrict(okta, network)
+    use_zones(config, ZONE)
+    okta.writes.clear()
+    capsys.readouterr()
+    assert run(okta, "apply", config) == 1
+    assert okta.writes == []
+    assert service_network(okta) == network
+    assert "this tool never changes an existing restriction" in capsys.readouterr().out
+
+
+def test_unknown_connection_is_reported(config: Path, capsys) -> None:
+    okta = FakeOkta()
+    add_zone(okta)
+    assert run(okta, "apply", config) == 0
+    restrict(okta, {"connection": "SOMETHING_NEW"})
+    use_zones(config, ZONE)
+    okta.writes.clear()
+    assert run(okta, "apply", config) == 1
+    assert okta.writes == []
+    assert "network connection is 'SOMETHING_NEW'" in capsys.readouterr().out
+
+
+def test_turning_on_dpop_keeps_a_restriction_set_by_hand(config: Path) -> None:
+    okta = FakeOkta()
+    assert run(okta, "apply", config) == 0
+    network = {"connection": "ZONE", "include": [OTHER_ZONE]}
+    restrict(okta, network)
+    service = okta.find("api", "v1", "apps", label="okta-mcp service")
+    service["settings"]["oauthClient"]["dpop_bound_access_tokens"] = False
+    assert run(okta, "apply", config) == 0
+    assert service_network(okta) == network
+
+
+def test_untrusted_service_app_is_not_restricted_either(config: Path, capsys) -> None:
+    okta = FakeOkta()
+    add_zone(okta)
+    assert run(okta, "apply", config) == 0
+    service = okta.find("api", "v1", "apps", label="okta-mcp service")
+    okta.items("api", "v1", "apps", service["id"], "grants").append({"scopeId": "okta.apps.read"})
+    use_zones(config, ZONE)
+    okta.writes.clear()
+    assert run(okta, "apply", config) == 1
+    assert service_network(okta) is None
+    assert ("PUT", f"/api/v1/apps/{service['id']}") not in okta.writes
+
+
+@pytest.mark.parametrize("zones", [[], [ZONE]], ids=["no-config", "with-config"])
+def test_anywhere_except_is_an_existing_restriction(config: Path, zones, capsys) -> None:
+    okta = FakeOkta()
+    add_zone(okta)
+    assert run(okta, "apply", config) == 0
+    network = {"connection": "ANYWHERE", "exclude": [OTHER_ZONE]}
+    restrict(okta, network)
+    if zones:
+        use_zones(config, *zones)
+    okta.writes.clear()
+    capsys.readouterr()
+    assert run(okta, "apply", config) == (1 if zones else 0)
+    assert okta.writes == []
+    assert service_network(okta) == network
+    assert f"anywhere except zones ['{OTHER_ZONE}']" in capsys.readouterr().out

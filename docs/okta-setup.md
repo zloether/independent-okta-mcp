@@ -27,7 +27,7 @@ Without the add-on there is no supported path today. Pointing the tools at the b
 | `groups` claim | On the access token, always included; emits the **IDs** of Okta groups whose name starts with the prefix |
 | Access policy `okta-mcp clients` | Applies only to the configured clients |
 | Policy rule `okta-mcp groups` | Authorization code only, role groups only, scopes `openid profile email offline_access okta-mcp`, access token ≤30 min; refresh tokens no longer than an access token under option A, or as set in `refresh_tokens` under option B |
-| Service app | API Services app, `private_key_jwt` with your public key, **Require DPoP on**, the configured `okta.*.read` grants, and the admin role those scopes need (see [the next section](#service-app-scopes-and-admin-roles)) |
+| Service app | API Services app, `private_key_jwt` with your public key, **Require DPoP on**, the configured `okta.*.read` grants, and the admin role those scopes need (see [the next section](#service-app-scopes-and-admin-roles)); token requests only from the server's network zone, when you list one ([recommended](#service-app-network-zone-recommended)) |
 
 ### Group names
 
@@ -84,6 +84,20 @@ Some endpoints also need an Okta feature that not every org has, whatever the ro
 - **Sessions:** grant `okta.sessions.read`, turn off Require DPoP on the service app, and set `OKTA_DPOP=false`. The token then works for anyone holding it until it expires. The setup tools always turn Require DPoP on, so turn it off by hand afterwards: `check` then reports it as `todo`. The next script or Terraform `apply` turns it back on, and then every command fails (`service_token_failed`) until you turn it off again.
 
 `check` needs the role the table names for the configured scopes, or a custom role in its place; narrower standard roles held alongside it are allowed. `apply` assigns Read-only Administrator and nothing broader: when the scopes need Org or Super Administrator, `apply` still assigns Read-only Administrator to an app it created, reports the broader role as `manual`, and you assign it in the admin console (Applications > the service app > Admin roles). Until then the commands that need it get 403. A scope not in the table is refused, and so is a role broader than the scopes need.
+
+## Service app network zone (recommended)
+
+By default Okta accepts the service app's token requests from any network, so anyone with a copy of its private key can read your org within the app's scopes from anywhere. DPoP doesn't stop that: the thief binds the token to a key of their own. Restricting the app's token requests to a network zone holding only the server's egress addresses makes a stolen key useless anywhere else.
+
+It needs a fixed egress address. A single host with a static public IP has one; replicas need a NAT gateway with fixed addresses (see [deployment scenarios](deployment-scenarios.md)). Leave it off for anything whose address changes, such as GitHub-hosted runners.
+
+1. **Find the egress address** from the server host (the container goes out through it): `curl -s https://checkip.amazonaws.com`.
+2. **Create an IP zone** in the admin console (Security > Networks > Add zone > IP Zone) with that address as its only gateway (`/32`), usage Policy. Neither tool creates zones: a zone is an org-wide object other policies can use. Note its ID (`nzo…`, in the zone's URL or from `network-zones list`).
+3. **List it**: `service_app.network_zones` in the script's config, or `service_network_zones` in Terraform. Okta then refuses the app's token requests from anywhere else.
+
+The script sets the restriction only on a service app that accepts requests from anywhere, after checking each zone exists, is an active IP zone with usage Policy and has at least one address. It never changes or removes a restriction that is already there (an include list, or "anywhere except" an exclude list): one set in the admin console is kept (and shown as `ok`) when the config lists no zones, and reported as `manual` when the config lists different ones. Without zones in the config, `check` prints a `note` for an unrestricted app and still exits `0`. Terraform owns the setting: with `service_network_zones` empty, the next `plan` shows a restriction set in the console as a change to remove, so list its zones there before applying.
+
+If the server's egress address changes (a new host or static IP), add the new address to the zone **before** moving: otherwise the server can't get a new service token (`service_token_failed`, [runbook §3.2](runbook.md#32-start)), and calls fail once the current one expires.
 
 ## Before you start
 
@@ -152,7 +166,8 @@ When nothing is missing, the tool prints the values to give the server (`MCP_ISS
 
 - **creates** missing objects;
 - **adds** missing links: app group assignments, configured clients in the access policy, and configured groups in the policy rule, plus the grants and the Read-only Administrator role (when the scopes need no more) on a service app it creates in the same run;
-- **turns on** Require DPoP on the service app. Okta leaves it off for apps created through the API.
+- **turns on** Require DPoP on the service app. Okta leaves it off for apps created through the API;
+- **restricts** the service app's token requests to `service_app.network_zones`, on an app that accepts them from anywhere ([above](#service-app-network-zone-recommended)).
 
 It never deletes anything, never removes grants, roles, clients or groups, and never changes audiences, claim expressions, app types, redirect URIs or token lifetimes. Those differences are reported as `manual`. So are settings that widen access: extra grants on the service app or admin roles broader than its scopes need, policies that apply to `ALL_CLIENTS` or `EVERYONE`, individual users in the rule, groups in the rule other than the configured role groups that passed their checks, scopes in the rule other than `openid profile email offline_access` and the configured scope (`*`, any scope, included), imported groups with a role group's name, and an existing role group that already has members (below).
 
@@ -181,7 +196,7 @@ The rule must allow the authorization code grant only, so a rule that also lists
 
 ## Terraform
 
-`terraform/okta/` is a root module for the [okta/okta provider](https://registry.terraform.io/providers/okta/okta/latest) (`~> 7.1`) with the same objects, names and checks as the script: inputs that would widen access (group names without the prefix, scopes other than `okta.*.read`, access-token lifetimes over 30 minutes, refresh-token lifetimes over 24 hours, a private or short key) fail at `plan`. The service app gets the role [the table](#service-app-scopes-and-admin-roles) names for `service_scopes`; when that is Org or Super Administrator, `plan` fails unless you set `allow_org_admin = true` or `allow_super_admin = true`. Set `refresh_tokens` for option B; leave it unset for A. Unlike the script, changing it or `group_prefix` later updates the apps, rule and claim in place.
+`terraform/okta/` is a root module for the [okta/okta provider](https://registry.terraform.io/providers/okta/okta/latest) (`~> 7.1`) with the same objects, names and checks as the script: inputs that would widen access (group names without the prefix, scopes other than `okta.*.read`, access-token lifetimes over 30 minutes, refresh-token lifetimes over 24 hours, a private or short key) fail at `plan`. The service app gets the role [the table](#service-app-scopes-and-admin-roles) names for `service_scopes`; when that is Org or Super Administrator, `plan` fails unless you set `allow_org_admin = true` or `allow_super_admin = true`. Set `refresh_tokens` for option B; leave it unset for A. Set `service_network_zones` to [restrict the service app's token requests](#service-app-network-zone-recommended). Unlike the script, changing it or `group_prefix` later updates the apps, rule and claim in place.
 
 1. Create the key pair as above, then convert the public half to a JWK. Terraform cannot parse PEM, and needs only the public JWK:
 

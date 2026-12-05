@@ -46,3 +46,7 @@ service_app:
   scopes: # okta.*.read only; this is the server's capability ceiling
     - okta.users.read
     - okta.groups.read
+  # Recommended: IDs of IP zones holding the server's egress addresses (nzo...). Okta then
+  # refuses the service app's token requests from anywhere else, so a stolen key is useless
+  # off the server. Leave empty if the egress address isn't fixed. See docs/okta-setup.md.
+  network_zones: []
