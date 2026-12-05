@@ -199,6 +199,24 @@ nc -vz -w 5 $IP 8080
 
 The first prints `{"status":"ok"}`; the other two must fail to connect. In §3.4, add `--cacert "$CA"` to each `curl` and use `https://localhost`.
 
+**Optional: post-quantum TLS only.** Caddy 2.10 and later already use the hybrid post-quantum key exchange X25519MLKEM768 with any client that offers it, and TLS 1.3 stops an attacker downgrading such a client. A client without it gets a classical key exchange, and a recording of that session could be decrypted later by a quantum computer ([design §12.5](design/mcp-server.md#125-key-strength-and-post-quantum-limits)). To refuse those clients instead, add this inside the site block:
+
+```
+	tls {
+		protocols tls1.3
+		curves x25519mlkem768
+	}
+```
+
+Run in front of this server on 2026-12-05 (Caddy 2.11.9). These connected: the claude.ai and ChatGPT connectors, Node 22 and 24 (Claude Code), Python 3.12 and 3.13, curl on Ubuntu 26.04 (OpenSSL 3.5), and `openssl s_client` 3.5 or later (Homebrew's on macOS). These were refused: Node 20, curl on OpenSSL 3.0 (Ubuntu 24.04; also GitHub's `ubuntu-24.04` runners), macOS's built-in curl (LibreSSL), TLS 1.2 clients, and any client offering only classical key exchange. Check your uptime monitor and any script that calls the server before turning it on. The certificate stays classical, and the server's own connection to Okta is unaffected: Okta serves TLS 1.2 only. Keep port 80 open, so Let's Encrypt can still renew if its validators don't offer ML-KEM on 443. To check from a machine with OpenSSL 3.5 or later (run each line as written: zsh doesn't split a `$var` into separate arguments):
+
+```sh
+openssl s_client -connect mcp.example.com:443 -servername mcp.example.com </dev/null 2>&1 | grep 'Negotiated TLS1.3 group'
+openssl s_client -connect mcp.example.com:443 -servername mcp.example.com -groups X25519 </dev/null 2>&1 | grep -E '^New,|alert'
+```
+
+The first prints `X25519MLKEM768`; the second ends in `alert handshake failure` and `New, (NONE)`.
+
 Whatever the proxy, set a request body limit (tool calls are a few KB; the server itself refuses bodies over 4 MiB), connection and header timeouts, and a per-address request rate if the endpoint is internet-facing: the server limits each signed-in user, not unauthenticated senders. Don't cache responses; tool lists differ per user.
 
 From another host on the same network, both of these must fail to connect:
