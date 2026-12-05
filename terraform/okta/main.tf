@@ -184,7 +184,9 @@ resource "okta_app_oauth" "service" {
 
   # Where Okta accepts this app's token requests from. Without zones the block is left out and
   # the app accepts them from anywhere: the next plan shows a restriction set in the admin
-  # console as a change to remove, so put its zones here instead.
+  # console as a change to remove, so put its zones here instead. Okta refused an API update of
+  # an existing app's zones (403 E0000006, even from a Super Administrator); change them in the
+  # console first, then here (docs/okta-setup.md).
   dynamic "network" {
     for_each = length(var.service_network_zones) > 0 ? [var.service_network_zones] : []
     content {
