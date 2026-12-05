@@ -72,6 +72,7 @@ def client(
     on_request: Any = None,
     on_sent: Any = None,
     share: InflightShare | None = None,
+    on_request_id: Any = None,
 ) -> OktaClient:
     return OktaClient(
         new_http_client(httpx2.MockTransport(handler)),
@@ -83,6 +84,7 @@ def client(
         on_request=on_request,
         on_sent=on_sent,
         share=share,
+        on_request_id=on_request_id,
     )
 
 
@@ -837,6 +839,30 @@ async def test_on_sent_sees_every_request_sent() -> None:
     with pytest.raises(UpstreamError):
         await client(Okta(), FailingTokenProvider(), on_sent=sent.append).get(USERS)
     assert sent == []
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("no_jitter")
+async def test_on_request_id_sees_each_response_okta_tagged() -> None:
+    """The audit log's `okta_request_ids` (plan 10.5 M3): every response's header, retries
+    included, an error response's too; none for a response without one or a transport error."""
+    ids: list[str] = []
+
+    def tagged(status: int, rid: str | None, **kw: Any) -> httpx2.Response:
+        return httpx2.Response(status, headers={"X-Okta-Request-Id": rid} if rid else {}, **kw)
+
+    retried = rate_limited()
+    retried.headers["X-Okta-Request-Id"] = "okta-1"
+    await client(Okta(retried, tagged(200, "okta-2", json=[])), on_request_id=ids.append).get(USERS)
+    assert ids == ["okta-1", "okta-2"]
+    ids.clear()
+    okta = Okta(tagged(404, "okta-3", json={"errorSummary": "Not found"}))
+    with pytest.raises(UpstreamError):
+        await client(okta, on_request_id=ids.append).get(USERS)
+    await client(Okta(tagged(200, None, json=[])), on_request_id=ids.append).get(USERS)
+    with pytest.raises(UpstreamError):
+        await client(Okta(httpx2.ConnectError("boom")), on_request_id=ids.append).get(USERS)
+    assert ids == ["okta-3"]
 
 
 @pytest.mark.anyio

@@ -3,7 +3,8 @@
 A cursor is `base64url(payload) + "." + base64url(tag)`, the tag being the first 128 bits of
 HMAC-SHA256 over the encoded payload with `MCP_CURSOR_KEY`. The payload binds the caller, tool,
 command and a hash of the original args, and holds the resolved path params, the **query string**
-of the page the last delivered item came from, and how many of that page's items were delivered.
+of the page the last delivered item came from, how many of that page's items were delivered, and
+the `request_id` of the call the chain of pages started from (for the audit log, plan 10.5).
 
 A cursor never holds a path or a host. On resume the URL is the operation's template expanded
 with the cursor's path params (through the same character rule as a first call) on the Okta org,
@@ -42,13 +43,14 @@ CURSOR_TTL = 900
 RESUMED_WARNING = "resumed list: items may repeat or be missing if it changed since the first call"
 """For `warnings` on every resumed response."""
 
-_VERSION = 1
+_VERSION = 2
+"""2 added `r` (the first call's request ID); a version-1 cursor is refused as not valid."""
 _TAG_BYTES = 16
 _NONCE_BYTES = 12
 _SEAL_LABEL = b"okta-mcp cursor seal v1"
 """Derives the encryption key from the cursor key (HMAC-SHA256 as the KDF), so the HMAC key
 and the AES key are never the same bytes."""
-_KEYS = frozenset("vutcapqse")
+_KEYS = frozenset("vutcapqser")
 _INVALID = "cursor is not valid for this call; run the command again without it"
 NOT_VALID = _INVALID
 """The message for a cursor that can't be used for this call, whatever the reason."""
@@ -71,6 +73,8 @@ class Resume:
     """Query string of the page to fetch again, as it was sent."""
     skip: int
     """Items of that page already delivered."""
+    origin: str = ""
+    """The `request_id` of the call the chain started from; empty if it had none."""
 
 
 def _b64(data: bytes) -> str:
@@ -108,7 +112,7 @@ def _payload(raw: bytes) -> dict[str, Any] | None:
     ok = (
         _is_int(p["v"])
         and p["v"] == _VERSION
-        and all(isinstance(p[k], str) for k in "utcaq")
+        and all(isinstance(p[k], str) for k in "utcaqr")
         and isinstance(path_params, dict)
         and all(
             isinstance(k, str) and isinstance(v, str)
@@ -168,11 +172,13 @@ class Cursors:
         command: str,
         args: Mapping[str, Any],
         path_params: Mapping[str, str],
+        origin: str = "",
     ) -> Callable[[str, int], str]:
         """For one call, the function `list_result` takes as `next_cursor`: given a `page` and
         an item's `index` in it (as `paginate` yields them), the cursor that resumes after that
         item. `args` are the caller's original args; `path_params` (see `path_params`) the
-        resolved values the first request was built from. Only the query of `page` is kept."""
+        resolved values the first request was built from; `origin` the `request_id` of the
+        chain's first call. Only the query of `page` is kept."""
         bound: dict[str, Any] = {
             "v": _VERSION,
             "u": uid,
@@ -180,6 +186,7 @@ class Cursors:
             "c": command,
             "a": _args_hash(args),
             "p": dict(path_params),
+            "r": origin,
         }
 
         def issue(page: str, index: int) -> str:
@@ -203,11 +210,12 @@ class Cursors:
         command: str,
         args: Mapping[str, Any],
         path_params: Mapping[str, str],
+        origin: str = "",
     ) -> str:
         """One cursor; `issuer(...)(page, index)`."""
-        return self.issuer(uid=uid, tool=tool, command=command, args=args, path_params=path_params)(
-            page, index
-        )
+        return self.issuer(
+            uid=uid, tool=tool, command=command, args=args, path_params=path_params, origin=origin
+        )(page, index)
 
     def open(
         self, cursor: str, *, uid: str, tool: str, command: str, args: Mapping[str, Any]
@@ -231,7 +239,7 @@ class Cursors:
             raise CursorError(_EXPIRED)
         if payload["a"] != _args_hash(args):  # authentic and the caller's own: no secret here
             raise CursorError(_OTHER_ARGS)
-        return Resume(payload["p"], payload["q"], payload["s"])
+        return Resume(payload["p"], payload["q"], payload["s"], payload["r"])
 
 
 def path_params(command: Command, args: Mapping[str, Any]) -> dict[str, str]:

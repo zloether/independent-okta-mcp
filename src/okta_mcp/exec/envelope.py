@@ -108,6 +108,7 @@ async def list_result(
     warnings: Sequence[str] = (),
     cut_by_okta: bool = False,
     fields: FieldLimit | None = None,
+    on_row: Callable[[Any], None] | None = None,
 ) -> str:
     """A list from `paginate`'s `items`: `rows` of `cols` cells, or with `cols` `None` whole
     `items`. One item past `limit` is read to tell whether the list is complete, which can cost
@@ -125,7 +126,8 @@ async def list_result(
     that filled its page; the call must not be resumable): the result is reported
     `non_resumable` with `UNPAGED_WARNING` however much of it was delivered.
 
-    `fields` limits every item as for `render`.
+    `fields` limits every item as for `render`. `on_row` gets each item that goes into the
+    result, as Okta returned it, once its row is in (for the audit log's `result_ids`).
 
     Raises `ResultTooLarge` if not even the first item fits, `TimeoutError` if the deadline
     comes before it, and whatever `items` raises."""
@@ -159,6 +161,8 @@ async def list_result(
                     rows.append(row)
                     used += size
                     cursor = here
+                    if on_row is not None:
+                        on_row(item)
             if truncated is None and len(rows) == limit:
                 truncated = "max_items"
                 try:

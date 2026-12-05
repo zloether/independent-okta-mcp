@@ -22,6 +22,11 @@ The order of the steps is a security property:
    login up, Okta's 404 gets the resolver's own `not_found` (`_not_found`), so it can't tell an
    unknown login from an unassigned one.
 
+Along the way the call records, for its audit line (`okta_mcp.attribution`, plan 10.5): the ID
+each path arg names (`targets`, a login once it resolves, before the call is decided again with
+it), the IDs of the items returned (`result_ids`, when on), and on a resumed page the request
+ID of the chain's first call. None of it changes what the call does.
+
 Every failure becomes a `Failure` with a §5.5 code and a message safe to return. Anything
 unexpected is `internal_error`, with the exception's type and frames, never its message, in the
 server log.
@@ -40,6 +45,13 @@ from urllib.parse import quote
 import anyio
 import httpx2
 
+from okta_mcp.attribution import (
+    RESULT_ID_MAX,
+    mark_result_ids_truncated,
+    record_parent,
+    record_result_id,
+    record_target,
+)
 from okta_mcp.auth.principal import Principal
 from okta_mcp.exec.authorize import Authorizer, Granted, Refused, narrower, within_limit
 from okta_mcp.exec.composite import Context, Handler
@@ -66,7 +78,7 @@ from okta_mcp.exec.output import FieldLimit, columns
 from okta_mcp.exec.params import build_request, check_args
 from okta_mcp.exec.resolve import NOT_FOUND, USER_ID, NotFound, UserResolver
 from okta_mcp.handlers import HANDLERS
-from okta_mcp.logs import log_internal
+from okta_mcp.logs import log_internal, request_id
 from okta_mcp.okta import ratelimit
 from okta_mcp.okta.client import OktaClient, UpstreamError, json_body
 from okta_mcp.okta.paginate import Mode, PaginationError, paginate
@@ -300,6 +312,30 @@ async def _replay(items: list[tuple[Any, str, int]]) -> AsyncGenerator[tuple[Any
         yield item
 
 
+def _item_id(item: Any) -> str | None:
+    """An item's top-level `id`, if it is a string: all `result_ids` keeps of an item."""
+    if isinstance(item, dict) and isinstance(value := cast(dict[str, Any], item).get("id"), str):
+        return value
+    return None
+
+
+def _known_targets(command: Command, options: _Options) -> None:
+    """Record the targets known before any Okta request: path values given as IDs (a user
+    arg's login waits for its lookup), and on a resumed call the IDs its cursor holds."""
+    for name, arg in command.entry.args.items():
+        if arg.path_param is None:
+            continue
+        if options.resume is not None and (held := options.resume.path_params.get(arg.path_param)):
+            record_target(name, held)
+            continue
+        value = options.args.get(name)
+        if not isinstance(value, str):
+            continue
+        if (arg.resolve == "user_id" or _gets_user(command)) and not USER_ID.fullmatch(value):
+            continue
+        record_target(name, value)
+
+
 def _resolves(command: Command) -> bool:
     return command.handler is not None or any(
         a.resolve is not None for a in command.entry.args.values()
@@ -312,7 +348,9 @@ class Executor:
     work under: a `call_timeout` a list can't fit in, no `resolver` while a command has a
     `resolve` arg or a handler, or a handler command whose handler isn't in `handlers`
     (default: `okta_mcp.handlers.HANDLERS`). `authorizer` is embedded mode's call-time
-    check (`okta_mcp.exec.authorize`); without one, `Engine.check` alone decides."""
+    check (`okta_mcp.exec.authorize`); without one, `Engine.check` alone decides.
+    `result_ids_max` > 0 records up to that many returned items' IDs per call for the audit
+    log (`MCP_AUDIT_RESULT_IDS`); none if a scrub rule names a top-level `id`."""
 
     def __init__(
         self,
@@ -329,6 +367,7 @@ class Executor:
         call_timeout: float,
         handlers: Mapping[str, Handler] = HANDLERS,
         authorizer: Authorizer | None = None,
+        result_ids_max: int = 0,
     ) -> None:
         if not 0 < default_limit <= max_items:
             raise ValueError("default_limit must be from 1 to max_items")
@@ -358,6 +397,22 @@ class Executor:
         self._max_bytes = max_bytes
         self._call_timeout = call_timeout
         self._authorizer = authorizer
+        # A redacted field never reaches the audit log either.
+        scrubbed = any(chain == ("id",) for chain, _ in engine.scrub.chains)
+        self._result_ids = 0 if scrubbed else result_ids_max
+
+    def _record_result_ids(self, ids: list[str | None]) -> None:
+        """Record the IDs (`_item_id`) of the items the call returns; call only once the result
+        is built, so a call that fails part-way names none. An item without a string `id`
+        (None) is skipped; one longer than `RESULT_ID_MAX` (no Okta object ID is) flags the list
+        incomplete instead, which keeps the line's size bounded in `full` mode."""
+        for value in ids:
+            if value is None:
+                continue
+            if len(value) > RESULT_ID_MAX:
+                mark_result_ids_truncated()
+            else:
+                record_result_id(value, self._result_ids)
 
     async def execute(self, call: Call) -> Outcome:
         """The response for `call`. Never raises, except for cancellation by the caller."""
@@ -412,6 +467,9 @@ class Executor:
         command = self._registry.domains[call.domain].commands[call.command]
         # 2 and 3. Validate everything the caller sent; open the cursor.
         options = self._options(call, command)
+        _known_targets(command, options)
+        if options.resume is not None:
+            record_parent(options.resume.origin)
         # 4. The policy decision on those args; only ALLOWED goes on.
         verdict = self._engine.check(principal, call.domain, call.command, options.args)
         match verdict:
@@ -588,6 +646,9 @@ class Executor:
         # `__init__` refused a missing resolver while any command resolves.
         resolver = cast(UserResolver, self._resolver)
         out = await resolver.resolve(command, options.args, options.lookups)
+        for name, arg in command.entry.args.items():
+            if arg.resolve == "user_id" and isinstance(out.get(name), str):
+                record_target(name, out[name])
         if options.grant is not None:
             looked_up = {
                 name: out[name]
@@ -610,6 +671,7 @@ class Executor:
             return None
         user = await cast(UserResolver, self._resolver).user(name, value)
         options.lookups[value] = cast(str, user["id"])  # `user` checked it is a user ID
+        record_target(name, options.lookups[value])
         await grant.again({name: options.lookups[value]})
         return user
 
@@ -655,7 +717,13 @@ class Executor:
                 raise UpstreamError(response.status_code, "Okta's response is not JSON")
             if _gets_user(command):
                 _same_user(command, options.args, body)
-        return item_result(
+        if _gets_user(command) and isinstance(body, dict):
+            # A login or shortname Okta looked up itself: the user it answered with.
+            found = cast(dict[str, Any], body).get("id")
+            (name,) = [n for n, a in command.entry.args.items() if a.path_param is not None]
+            if isinstance(found, str) and USER_ID.fullmatch(found):
+                record_target(name, found)
+        text = item_result(
             body,
             self._engine.scrub,
             links=options.links,
@@ -663,6 +731,9 @@ class Executor:
             max_bytes=self._max_bytes,
             fields=None if options.grant is None else options.grant.fields,
         )
+        if self._result_ids:
+            self._record_result_ids([_item_id(body)])
+        return text
 
     async def _list(self, call: Call, command: Command, options: _Options) -> str:
         entry = command.entry
@@ -723,11 +794,14 @@ class Executor:
                 command=call.command,
                 args=args,
                 path_params=bound,
+                # The chain's first call: this one, or the one the cursor came from.
+                origin=resume.origin if resume is not None else request_id.get() or "",
             )
             if resumable(command, args)
             else None
         )
-        return await list_result(
+        returned: list[str | None] = []
+        text = await list_result(
             items,
             self._engine.scrub,
             links=options.links,
@@ -738,4 +812,8 @@ class Executor:
             warnings=warnings,
             cut_by_okta=cut_by_okta,
             fields=None if options.grant is None else options.grant.fields,
+            on_row=(lambda item: returned.append(_item_id(item))) if self._result_ids else None,
         )
+        if self._result_ids:
+            self._record_result_ids(returned)
+        return text

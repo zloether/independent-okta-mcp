@@ -28,6 +28,7 @@ from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 
 from okta_mcp import __version__
+from okta_mcp.attribution import record_okta_request_id
 from okta_mcp.audit import (
     AuditError,
     AuditLog,
@@ -37,6 +38,7 @@ from okta_mcp.audit import (
     hash_key,
     open_sink,
     record_sent,
+    warn_key,
 )
 from okta_mcp.auth.devmode import dev_principal
 from okta_mcp.auth.principal import Principal
@@ -157,6 +159,7 @@ def build_runtime(
         rate_limit_max_wait=config.okta_rate_limit_max_wait,
         on_request=limiter.charge,
         on_sent=record_sent,
+        on_request_id=record_okta_request_id,
         share=InflightShare(share_of(config.okta_max_inflight)),
     )
     executor = Executor(
@@ -171,6 +174,7 @@ def build_runtime(
         max_bytes=config.max_bytes,
         call_timeout=config.call_timeout,
         authorizer=authorizer,
+        result_ids_max=config.audit_result_ids_max if config.audit_result_ids else 0,
     )
     resources = Resources(registry, engine)
     tools = Tools(
@@ -185,12 +189,14 @@ def build_runtime(
             sink = open_sink(config.audit_log, stdio=stdio)
         except OSError as e:
             raise ConfigError([cannot_open(e)]) from None
+        warn_key(config.audit_args, config.audit_hash_key is not None)
+    secret = config.cursor_key if config.audit_hash_key is None else config.audit_hash_key
     audit = AuditLog(
         sink,
         registry=registry,
         engine=engine,
         args_mode=config.audit_args,
-        key=hash_key(config.cursor_key.get_secret_value()),
+        key=hash_key(secret.get_secret_value()),
     )
     return Runtime(
         tools=tools, resources=resources, tokens=tokens, audit=audit, warnings=policy.warnings

@@ -61,6 +61,7 @@ def test_defaults(env: dict[str, str]) -> None:
     assert (c.default_limit, c.max_items, c.max_bytes, c.max_batch) == (50, 1000, 65536, 50)
     assert (c.call_timeout, c.okta_max_inflight, c.requests_per_minute) == (60, 10, 600)
     assert (c.audit_log, c.audit_args, c.log_level) == ("stdout", "full", "INFO")
+    assert c.audit_hash_key is None
     assert c.okta_scopes == {"okta.users.read", "okta.groups.read"}
     assert c.okta_dpop is True
     assert c.okta_rate_limit_max_wait == 10
@@ -403,6 +404,41 @@ def test_cursor_key_from_file(env: dict[str, str], tmp_path: Path) -> None:
     del env["MCP_CURSOR_KEY"]
     env["MCP_CURSOR_KEY_FILE"] = str(tmp_path / "cursor.key")
     assert load_config(env).cursor_key.get_secret_value() == b"k" * 32
+
+
+AUDIT_KEY = base64.b64encode(b"a" * 32).decode()
+
+
+def test_audit_hash_key(env: dict[str, str], tmp_path: Path) -> None:
+    env["MCP_AUDIT_HASH_KEY"] = AUDIT_KEY
+    key = load_config(env).audit_hash_key
+    assert key is not None and key.get_secret_value() == b"a" * 32
+    del env["MCP_AUDIT_HASH_KEY"]
+    (tmp_path / "audit.key").write_text(AUDIT_KEY + "\n")
+    env["MCP_AUDIT_HASH_KEY_FILE"] = str(tmp_path / "audit.key")
+    key = load_config(env).audit_hash_key
+    assert key is not None and key.get_secret_value() == b"a" * 32
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (base64.b64encode(b"a" * 31).decode(), "must decode to at least 32 bytes"),
+        ("not base64!", "must be base64"),
+        # The cursor key itself, in another encoding: compared decoded.
+        (base64.urlsafe_b64encode(b"k" * 32).decode().rstrip("="), "must not be MCP_CURSOR_KEY"),
+    ],
+)
+def test_bad_audit_hash_key(env: dict[str, str], value: str, message: str) -> None:
+    env["MCP_AUDIT_HASH_KEY"] = value
+    assert _errors(env) == [f"MCP_AUDIT_HASH_KEY: {message}"]
+
+
+def test_audit_hash_key_is_secret(env: dict[str, str]) -> None:
+    env["MCP_AUDIT_HASH_KEY"] = AUDIT_KEY
+    assert "YWFh" not in repr(load_config(env))
+    env["MCP_AUDIT_HASH_KEY"] = AUDIT_KEY[:-8] + "!!!!!!!!"
+    assert all("YWFh" not in e for e in _errors(env))
 
 
 def test_api_token_from_file(ssws_env: dict[str, str], tmp_path: Path) -> None:

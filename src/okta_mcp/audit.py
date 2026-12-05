@@ -11,15 +11,23 @@ What a line may hold:
   scrub.yaml rule names is `[redacted]`. A value is cut to `VALUE_MAX` characters of its JSON.
   A cursor is never logged, only that one was sent: it carries the page's query string.
   `MCP_AUDIT_ARGS=hash` replaces each arg value with a keyed hash (`hash_key`), so equal values
-  can be matched across lines without the log holding them.
+  can be matched across lines without the log holding them. Such a line names its key in a
+  `key_id` field (`key_id()`), so lines from before and after a key rotation can be told apart.
+- Which records (plan 10.5, from `okta_mcp.attribution`): `targets`, the ID each path arg
+  named (a user given as a login is its user ID), the same canonical form whatever the caller
+  typed; with `MCP_AUDIT_RESULT_IDS` on, `result_ids`, the IDs of the items returned, capped
+  and flagged `result_ids_truncated`; on a resumed page, `parent_request_id`, the chain's first
+  call. Targets and result IDs are hashed in hash mode, as arg values are, so an ID sent as an
+  arg and the same ID as a target hash alike.
 - How it went: the outcome (`ok` or the error code), the last Okta status, the Okta requests
-  sent, items, bytes and truncation from the envelope, and the duration.
+  sent and Okta's request IDs for them (`okta_request_ids`, capped and flagged; Okta's values,
+  not the caller's, so never hashed), items, bytes and truncation from the envelope, and the
+  duration.
 
 Never a result body, a token or a key. Each line is written before the result is returned: if
 it can't be written, the call fails (`AuditError`) rather than go unrecorded.
 """
 
-import contextvars
 import hashlib
 import hmac
 import json
@@ -27,13 +35,15 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Callable, Collection, Generator, Mapping
-from contextlib import contextmanager
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 
+# Re-exported: the server opens a call's stats here, and the client records into them.
+from okta_mcp.attribution import CallStats as CallStats
+from okta_mcp.attribution import collect as collect
+from okta_mcp.attribution import record_sent as record_sent
 from okta_mcp.auth.principal import Principal
 from okta_mcp.exec.executor import Code, Failure, Success, tool_name
 from okta_mcp.exec.output import REDACTED, ScrubRules, scrub
@@ -48,6 +58,12 @@ VALUE_MAX = 512
 """Characters of one arg value's JSON a line carries."""
 CUT = "…[cut]"
 HASH_LABEL = b"okta-mcp audit args v1"
+KEY_ID_LABEL = b"okta-mcp audit key id v1"
+KEY_ID_HEX = 12
+DERIVED_KEY = (
+    "MCP_AUDIT_HASH_KEY: unset, so MCP_AUDIT_ARGS=hash uses a key derived from MCP_CURSOR_KEY,"
+    " and rotating the cursor key changes every hash"
+)
 
 _HELP = "okta_help"
 _STATUS = "okta_status"
@@ -72,46 +88,42 @@ class Sink(Protocol):
     def flush(self) -> object: ...
 
 
-@dataclass
-class CallStats:
-    """Okta traffic of one call, filled in by `OktaClient`'s `on_sent` (`record_sent`)."""
-
-    okta_requests: int = 0
-    status: int | None = None
-    """The last Okta response's status; None if none came back."""
-
-
-_stats: contextvars.ContextVar[CallStats | None] = contextvars.ContextVar(
-    "okta_mcp_audit_stats", default=None
-)
+def hash_key(secret: bytes) -> bytes:
+    """The key `MCP_AUDIT_ARGS=hash` uses, derived under its own label from
+    `MCP_AUDIT_HASH_KEY`, or from `MCP_CURSOR_KEY` when that is unset (as before plan 10.5),
+    so neither configured key itself keys anything else. Rotating the key it derives from
+    changes every hash."""
+    return hmac.new(secret, HASH_LABEL, hashlib.sha256).digest()
 
 
-def record_sent(status: int | None) -> None:
-    """`OktaClient`'s `on_sent`: one request sent, and its response's status (None for a
-    transport error). Outside a tool call (none is being audited) it does nothing."""
-    stats = _stats.get()
-    if stats is not None:
-        stats.okta_requests += 1
-        if status is not None:
-            stats.status = status
+def key_id(key: bytes) -> str:
+    """`key_id` on a hash-mode line: a keyed fingerprint of the hash key, naming it without
+    revealing it."""
+    return hmac.new(key, KEY_ID_LABEL, hashlib.sha256).hexdigest()[:KEY_ID_HEX]
 
 
-@contextmanager
-def collect() -> Generator[CallStats]:
-    """Count the Okta requests made inside the block."""
-    stats = CallStats()
-    token = _stats.set(stats)
-    try:
-        yield stats
-    finally:
-        _stats.reset(token)
+def hash_text(key: bytes, text: str) -> str:
+    """A hash-mode value: `hmac:` + 128 bits of HMAC-SHA256 of `text` (a value's JSON) under
+    `key` (`hash_key`)."""
+    return "hmac:" + hmac.new(key, text.encode(), hashlib.sha256).hexdigest()[:32]
 
 
-def hash_key(cursor_key: bytes) -> bytes:
-    """The key `MCP_AUDIT_ARGS=hash` uses, derived from `MCP_CURSOR_KEY` under its own label,
-    so the cursor key itself never keys anything else. Rotating the cursor key changes every
-    hash."""
-    return hmac.new(cursor_key, HASH_LABEL, hashlib.sha256).digest()
+def hash_value(key: bytes, value: object) -> str:
+    """What a hash-mode line holds for `value` sent as an arg, or logged as a target or result
+    ID: the hash of its compact JSON (`okta-mcp audit-hash` computes it for investigators)."""
+    return hash_text(key, json.dumps(value, sort_keys=True, separators=(",", ":")))
+
+
+def key_warning(args_mode: ArgsMode, audit_hash_key_set: bool) -> str | None:
+    """The startup warning for hash mode keyed from the cursor key, if it applies: logged by
+    `warn_key` when the sink is opened, printed by `okta-mcp --check`."""
+    return DERIVED_KEY if args_mode == "hash" and not audit_hash_key_set else None
+
+
+def warn_key(args_mode: ArgsMode, audit_hash_key_set: bool) -> None:
+    """Log `key_warning`'s warning, if it applies, as `open_sink` logs its own."""
+    if warning := key_warning(args_mode, audit_hash_key_set):
+        log.warning(warning)
 
 
 OTHERS_CAN_ACCESS = "MCP_AUDIT_LOG: the file is readable or writable by others than its owner"
@@ -191,6 +203,7 @@ class AuditLog:
         self._engine = engine
         self._mode: ArgsMode = args_mode
         self._key = key
+        self.key_id = key_id(key)
         self._clock = clock
         self._now = now
         self._domains = {tool_name(d): d for d in registry.domains}
@@ -258,6 +271,9 @@ class AuditLog:
             line["bytes"] = len(text.encode())
             if isinstance(outcome, Success):
                 _envelope(line, text)
+        if self._mode == "hash":
+            line["key_id"] = self.key_id
+        self._attribution(line, stats)
         line["status"] = stats.status
         line["okta_requests"] = stats.okta_requests
         line["duration_ms"] = round((self._clock() - started) * 1000)
@@ -267,6 +283,20 @@ class AuditLog:
         except (OSError, ValueError) as e:
             # The message names the file, never the line.
             raise AuditError(type(e).__name__) from None
+
+    def _attribution(self, line: dict[str, Any], stats: CallStats) -> None:
+        if stats.targets:
+            line["targets"] = {k: self._value(v) for k, v in sorted(stats.targets.items())}
+        if stats.result_ids is not None:
+            line["result_ids"] = [self._value(v) for v in stats.result_ids]
+            if stats.result_ids_truncated:
+                line["result_ids_truncated"] = True
+        if stats.parent_request_id is not None:
+            line["parent_request_id"] = stats.parent_request_id
+        if stats.okta_request_ids:
+            line["okta_request_ids"] = list(stats.okta_request_ids)
+            if stats.okta_request_ids_truncated:
+                line["okta_request_ids_truncated"] = True
 
     # --- args ----------------------------------------------------------------------------
 
@@ -325,7 +355,7 @@ class AuditLog:
         return _name(value)
 
     def _hash(self, text: str) -> str:
-        return "hmac:" + hmac.new(self._key, text.encode(), hashlib.sha256).hexdigest()[:32]
+        return hash_text(self._key, text)
 
     def _value(self, value: object, key: str | None = None) -> object:
         try:

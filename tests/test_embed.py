@@ -648,6 +648,11 @@ async def test_a_login_is_decided_again_by_the_id_it_names(tmp_path: Path) -> No
         f"/api/v1/users/{USER}/groups",
         f"/api/v1/users/{USER}/groups",
     ]
+    # Audit (plan 10.5): one target for both pages; the resumed page names the first call,
+    # carried in the sealed cursor.
+    first, second = [json.loads(x) for x in (tmp_path / "audit.log").read_text().splitlines()]
+    assert first["targets"] == second["targets"] == {"user": USER}
+    assert second["parent_request_id"] == first["request_id"]
 
 
 @pytest.mark.anyio
@@ -682,6 +687,10 @@ async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
     lines = [json.loads(x) for x in (tmp_path / "audit.log").read_text().splitlines()]
     assert (lines[0]["event"], lines[0]["reason"]) == ("tool_denied", "provider_refused")
     assert lines[1]["event"] == "tool_call"
+    # The refusal after the lookup still names whom the caller asked for (plan 10.5 M2); the
+    # login nobody has names no one.
+    assert lines[0]["targets"] == {"user": USER}
+    assert "targets" not in lines[1]
 
 
 @pytest.mark.anyio
@@ -705,6 +714,11 @@ async def test_users_get_decides_a_login_by_its_id(tmp_path: Path) -> None:
     # The login lookup only: the record by ID was never fetched.
     assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}", "/api/v1/users/alice"]
     assert [dict(r.resolved) for r in rules.requests] == [{}, {"user": USER}, {}]
+    refused_line, shortname_line = [
+        json.loads(x) for x in (tmp_path / "audit.log").read_text().splitlines()
+    ]
+    assert refused_line["targets"] == {"user": USER}  # the `_by_login` lookup (plan 10.5)
+    assert "targets" not in shortname_line  # a shortname isn't an exact login here
 
 
 @pytest.mark.anyio

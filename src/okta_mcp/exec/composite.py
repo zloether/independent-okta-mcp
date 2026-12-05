@@ -14,6 +14,7 @@ The paging token (`after`) is the paginator's; a handler can't set it.
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from okta_mcp.attribution import record_target
 from okta_mcp.exec.params import build_url, path_segment
 from okta_mcp.exec.resolve import UserResolver
 from okta_mcp.okta.client import OktaClient, UpstreamError, json_body
@@ -78,6 +79,9 @@ class Context:
         self._operation("getUser")
         user = await self._resolver.user(arg, value)
         user_id = user.get("id")
+        if isinstance(user_id, str):
+            # Before the call is decided again: a refusal's audit line names the user too.
+            record_target(arg, user_id)
         if self._on_user is not None and value != user_id:
             if not isinstance(user_id, str):
                 raise RuntimeError("the resolver returned a user without an ID")
