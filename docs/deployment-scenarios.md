@@ -57,7 +57,7 @@ A, with the endpoint public. `/mcp` answers 401 to a request without a valid tok
 
 ## C. Replicated, behind a load balancer
 
-Two or more replicas in different zones behind a load balancer: a managed container service (for example ECS on Fargate, Cloud Run or Azure Container Apps) or Kubernetes. The server is stateless, so replicas need no coordination. Four things change:
+Two or more replicas in different zones behind a load balancer: a managed container service (for example ECS on Fargate, Cloud Run or Azure Container Apps) or Kubernetes. The server is stateless, so replicas need no coordination. Five things change:
 
 - **The limits are per process.** Each replica keeps its own counts, so with N replicas:
   - `MCP_REQUESTS_PER_MINUTE` is a cap on Okta requests **per signed-in user, per replica**. A user whose calls the load balancer spreads over N replicas gets up to N times it; it never was a total across users. Set it to the per-user budget you want divided by N, or accept the multiple. The org-wide ceiling is the service app's rate-limit share in Okta, not this setting. [Runbook §4.9](runbook.md#49-rate-limit-sizing) derives both settings from your org's limits.
@@ -65,6 +65,7 @@ Two or more replicas in different zones behind a load balancer: a managed contai
 - **Give every replica the same cursor key.** A list's `next_cursor` is signed with `MCP_CURSOR_KEY`, and a resumed call can land on any replica. The audit log's `hash` mode is keyed from it too, unless `MCP_AUDIT_HASH_KEY` is set, so replicas with different keys hash the same argument differently: give them the same audit hash key as well. Rotate it on all of them together ([runbook §4.5](runbook.md#45-cursor-key-rotation)).
 - **Give every replica the same policy file and config.** Roll out a policy change as a new deployment, after `okta-mcp --check` passes on it ([runbook §4.2](runbook.md#42-policy-change)). While a rolling update runs, old and new replicas serve two policies at once: see [Policy rollout](#policy-rollout-across-replicas).
 - **Expect one service token per replica.** Each replica gets its own service token and its own DPoP key. That's fine, but each one draws on the service app's rate-limit share.
+- **Send egress through fixed addresses** (a NAT gateway with static IPs) if you restrict the service app's token requests to a network zone ([recommended](okta-setup.md#service-app-network-zone-recommended)): replicas otherwise go out from addresses that change.
 
 The load balancer does TLS and health checks. **Health-check on `/healthz`, alert on `/readyz`** (a new replica then answers `/mcp` with 503 and `Retry-After` for the seconds until its first JWKS fetch). `/readyz` fails when the service token or the issuer's keys can't be had, and every replica shares the service app and the issuer: an Okta-side failure fails them all at once, and a load balancer checking `/readyz` would then drain every replica and answer clients with its own 502s instead of the server's errors. Put a WAF with per-address rate rules on a public load balancer, or use an internal load balancer if every client is on your network. The [every-scenario](#every-scenario) requirements still apply to the tasks. The secrets come from the platform's secrets manager as files, and the platform's own role reads them, not the containers'.
 

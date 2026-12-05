@@ -13,6 +13,7 @@ Decide these first. Each is hard to change later. Where to host it (one host or 
 | **Exposure** | Internal only (VPN or private network) or internet-facing. Either way TLS ends at a reverse proxy, and nothing but that proxy reaches the container's port (§3.3). Write the choice down with your deployment's notes | Your network, `ports:` in compose |
 | **Refresh tokens** | A: none (sign in again every access-token lifetime, the default) or B: rotating | `refresh_tokens` in the setup config ([A or B](okta-setup.md#refresh-tokens-option-a-or-b)) |
 | **Scopes and admin role** | Each `okta.*.read` scope you grant exposes its commands and may need a broader admin role than Read-only Administrator ([table](okta-setup.md#service-app-scopes-and-admin-roles)). Leave a scope out to stay narrow | `service_app.scopes` → `OKTA_SCOPES` |
+| **Service app network** | Token requests only from the server's egress address (recommended, needs a fixed one), or from anywhere ([details](okta-setup.md#service-app-network-zone-recommended)) | An IP zone, `service_app.network_zones` |
 | **DPoP or sessions** | DPoP on (default), or off so `sessions get` works: Okta rejects that call from a DPoP-bound token ([details](okta-setup.md#service-app-scopes-and-admin-roles)) | Require DPoP on the service app, `OKTA_DPOP` |
 | **Roles** | Which Okta groups get which commands. Sensitive commands need a name or `include_sensitive`. A role's `deny` also takes the command from users who hold another role that allows it, so prefer narrower allows to denies. Two things a role sees that the classes don't flag ([below](#what-redaction-doesnt-cover)): every profile attribute on a user, and whatever the System Log recorded | `policy.yaml` (start from [`docker/policy.example.yaml`](../docker/policy.example.yaml)) |
 | **Audit args** | `full` (args in clear, which are PII) or `hash` (keyed hashes). With `hash`, give the audit log its own key, so rotating the cursor key doesn't break matching older lines (§4.6) | `MCP_AUDIT_ARGS`, `MCP_AUDIT_HASH_KEY_FILE` |
@@ -139,7 +140,7 @@ These use the loopback port. With the shared-network option (§3.3), which publi
 
 A configuration, key or policy error stops the server with exit status `2` and the reasons on stderr (`docker compose logs okta-mcp`). Values are never echoed. `/readyz` answers `503` until the server has loaded the issuer's JWKS and obtained a service token (§11.4). If it stays at 503, check the server logs for `jwks_fetch_failed` or `service_token_failed`. The common causes:
 
-- **`service_token_failed`:** the wrong `OKTA_KEY_ID` or key file, "Require DPoP" off on the service app (the server refuses the `Bearer` downgrade and says so), or scopes not granted.
+- **`service_token_failed`:** the wrong `OKTA_KEY_ID` or key file, "Require DPoP" off on the service app (the server refuses the `Bearer` downgrade and says so), scopes not granted, or the server's egress address missing from the service app's network zone ([details](okta-setup.md#service-app-network-zone-recommended)).
 - **`jwks_fetch_failed`:** an `MCP_ISSUER` typo, or no egress to the Okta org.
 
 ### 3.3 Proxy and exposure

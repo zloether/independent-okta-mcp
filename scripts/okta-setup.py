@@ -8,9 +8,10 @@ Environment: OKTA_ORG_URL and OKTA_SETUP_API_TOKEN (an SSWS token of a Super Adm
 used only by this tool and never given to the server).
 
 `check` only reads. `apply` shows what it will do, asks, then creates missing objects, adds
-missing links (group assignments, scope grants, the admin role, policy clients and groups) and
-turns on DPoP. It never deletes or loosens anything; other differences are reported for an
-admin to fix by hand. Exit status: 0 when everything matches, 1 when work remains, 2 on errors.
+missing links (group assignments, scope grants, the admin role, policy clients and groups),
+turns on DPoP and limits the service app's token requests to the configured network zones.
+It never deletes or loosens anything; other differences are reported for an admin to fix by
+hand. Exit status: 0 when everything matches, 1 when work remains, 2 on errors.
 See docs/okta-setup.md.
 """
 
@@ -51,6 +52,7 @@ GROUP_PREFIX = "mcp-okta-"
 GROUP_PREFIX_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9 _.:-]{3,63}$"
 # pydantic's regex engine (Rust): `$` is the end of the text, never before a final newline.
 GROUP_ID_PATTERN = r"^00g[A-Za-z0-9]{17}$"
+ZONE_ID_PATTERN = r"^nzo[A-Za-z0-9]{17}$"
 
 
 def groups_expression(prefix: str) -> str:
@@ -133,6 +135,20 @@ class ServiceApp(_Model):
     name: str = "okta-mcp service"
     public_key_file: Path
     scopes: list[str] = Field(min_length=1)
+    # `network_zones:` with its entries removed is YAML null: an empty list.
+    network_zones: Annotated[
+        list[Annotated[str, Field(pattern=ZONE_ID_PATTERN)]],
+        BeforeValidator(lambda v: [] if v is None else v),
+    ] = []
+    """IDs of the IP zones holding the server's egress addresses: the only networks Okta then
+    accepts the service app's token requests from. Empty leaves the app's setting as it is."""
+
+    @field_validator("network_zones")
+    @classmethod
+    def _distinct_zones(cls, zones: list[str]) -> list[str]:
+        if len(set(zones)) != len(zones):
+            raise ValueError("network_zones lists a zone twice")
+        return zones
 
     @field_validator("scopes")
     @classmethod
@@ -896,6 +912,11 @@ class Setup:
                 if role != READ_ONLY_ADMIN:
                     role = f"{READ_ONLY_ADMIN} ({role} by hand)"
                 self.pending(f"{what} access", f"grant {' '.join(svc.scopes)}; assign {role}")
+                if svc.network_zones and self._zones_usable(f"{what} token endpoint"):
+                    self.pending(
+                        f"{what} token endpoint",
+                        f"allow token requests only from zones {sorted(svc.network_zones)}",
+                    )
                 return
             existing = None
         elif not self._check_service_app(what, app):
@@ -931,6 +952,7 @@ class Setup:
                 )
             else:
                 self.ok(what, client_id)
+        self._network(what, app)
         self.values |= {
             "OKTA_CLIENT_ID": client_id,
             "OKTA_KEY_ID": self.kid,
@@ -938,6 +960,86 @@ class Setup:
         }
         self._grants(app["id"], granted, existing)
         self._roles(roles_path, roles, existing)
+
+    def _network(self, what: str, app: dict[str, Any]) -> None:
+        """Where Okta accepts the service app's token requests from. Sets the configured zones
+        on an app that accepts them from anywhere; never changes or removes a restriction that
+        is already there, which would loosen it or need an admin's judgement."""
+        zones = self.cfg.service_app.network_zones
+        where = f"{what} token endpoint"
+        settings = app["settings"]["oauthClient"]
+        network = settings.get("network") or {"connection": "ANYWHERE"}
+        connection = network.get("connection")
+        if connection == "ZONE":
+            include = sorted(network.get("include") or [])
+            exclude = sorted(network.get("exclude") or [])
+            shown = f"zones {include}" + (f", except {exclude}" if exclude else "")
+            if not zones:
+                self.ok(where, f"only from {shown} (set outside this tool; kept)")
+            elif set(include) == set(zones) and not exclude:
+                self.ok(where, f"only from {shown}")
+            else:
+                self.problem(
+                    where,
+                    f"allowed from {shown}, the config says {sorted(zones)}: change one of "
+                    "them by hand (this tool never changes an existing restriction)",
+                )
+            return
+        if connection != "ANYWHERE":
+            self.problem(where, f"network connection is {connection!r}; check it by hand")
+            return
+        if network.get("exclude"):
+            # "Anywhere except these zones" is a restriction too: kept, as above.
+            excluded = sorted(network["exclude"])
+            if zones:
+                self.problem(
+                    where,
+                    f"allowed from anywhere except zones {excluded}, the config says "
+                    f"{sorted(zones)}: change one of them by hand (this tool never changes an "
+                    "existing restriction)",
+                )
+            else:
+                self.ok(where, f"from anywhere except zones {excluded} (set outside this tool)")
+            return
+        if not zones:
+            self._line(
+                "note",
+                where,
+                "accepts token requests from any network; set service_app.network_zones to "
+                "the server's egress zone (docs/okta-setup.md)",
+            )
+            return
+        if not self._zones_usable(where):
+            return
+        settings["network"] = {"connection": "ZONE", "include": sorted(zones)}
+        self.fix(
+            where,
+            f"allow token requests only from zones {sorted(zones)}",
+            lambda: self.okta.request("PUT", f"/api/v1/apps/{app['id']}", app),
+        )
+
+    def _zones_usable(self, where: str) -> bool:
+        """Every configured zone exists, is active, is an IP zone (fixed addresses, not a
+        location or ASN) and is used by policies, not the blocklist."""
+        found = {z.get("id"): z for z in self.okta.get_all("/api/v1/zones")}
+        usable = True
+        for zone_id in self.cfg.service_app.network_zones:
+            zone = found.get(zone_id)
+            issue = None
+            if zone is None:
+                issue = "no such network zone"
+            elif zone.get("type") != "IP":
+                issue = f"is a {zone.get('type')} zone; use an IP zone of the server's addresses"
+            elif zone.get("status") != "ACTIVE":
+                issue = f"status is {zone.get('status')}"
+            elif zone.get("usage") != "POLICY":
+                issue = f"usage is {zone.get('usage')}, not POLICY"
+            elif not zone.get("gateways"):
+                issue = "has no gateway addresses"
+            if issue:
+                self.problem(where, f"zone {zone_id} {issue}")
+                usable = False
+        return usable
 
     def _create_service_app(self) -> Any:
         return self.okta.request(
