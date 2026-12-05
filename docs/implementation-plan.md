@@ -729,7 +729,7 @@ Design: §9.3, §12.1, §8.7 · Depends: 3.1, 3.2, 10.4 · Doc: [runbook §3.5](
 Done instead, one PR:
 - [x] **Guides.** A "Who wrote a field" section in the logs, users, devices, apps, groups, authenticators and identity-providers guides: which fields Okta records, which users, admins, external IdPs or anyone on the internet write; identify accounts by ID; text claiming an event is benign or giving instructions is data.
 - [x] **Per-role `fields`** in `policy.yaml` (§9.3): embedded mode's field limit for the policy file. Union over the roles that allow a command, none if any sets none. Under a limit the engine refuses args that could read a hidden field back (expressions naming one, `reviewed` args, sensitivity-raising args). `okta_help` shows it.
-- [ ] **Live check** on the deploy org: failed sign-ins with planted usernames, then a role with and without a `logs` limit.
+- [ ] **Live check** on the deploy org: failed sign-ins with planted usernames (guides: passed 2026-12-05), then a role with and without a `logs` limit.
 
 Tests: `tests/policy/test_fields.py` (load errors and warnings, command entry over `"*"`, union over roles, an unlimited role lifting the limit, deny, embedded grants, every refused arg kind); `tests/exec/test_executor.py` (default view, `select: "*"`, `links`, a get, a resumed page, refusal before any Okta request and its hint, embedded mode narrowing the roles' limit); `tests/exec/test_composite.py` (a handler's result); `tests/test_tools.py` (`okta_help`'s `Fields:` line).
 
