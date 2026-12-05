@@ -4,6 +4,10 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+### Changed
+
+- `docker/compose.example.yaml` and runbook §1 run `0.4.0`, `ghcr.io/zloether/independent-okta-mcp:0.4.0`, pinned by its index digest; runbook §2 checks out the `v0.4.0` tag.
+
 ## 0.4.0 - 2026-12-05
 
 No breaking changes. Audit attribution of record lookups (who viewed which user, group or app, by ID whatever form the caller used) and per-role field limits in `policy.yaml`, with domain guides that say which fields outsiders write. No new commands, so no role's `"*"` widens. Cursors issued by `0.3.0` are refused after the upgrade (below): a client runs the command again, as after a cursor key rotation.

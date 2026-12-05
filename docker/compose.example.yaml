@@ -1,6 +1,6 @@
 # Example deployment (design §11.4, plan 7.2). It runs the published image, pinned by digest, so
 # this directory can live anywhere: copy this file and policy.example.yaml from the release's
-# tag (for 0.3.0, from main: the v0.3.0 tag's copy still pins 0.2.0), fill in the values marked
+# tag (for 0.4.0, from main: the v0.4.0 tag's copy still pins 0.3.0), fill in the values marked
 # CHANGE, copy policy.example.yaml to policy.yaml and edit it, put the secrets in ./secrets/
 # (policy.yaml and secrets/ are git-ignored in the checkout), then:
 #
@@ -28,7 +28,7 @@ services:
     # A released tag pinned by its digest, from the release notes; never :latest. Bump both
     # together after reading the changelog (docs/runbook.md §4.1).
     # One index of linux/amd64 and linux/arm64: Docker pulls the host's own platform.
-    image: ghcr.io/zloether/independent-okta-mcp:0.3.0@sha256:bb8e39e821c2d5cd6bfccf81c96d3eef635c823cc2b43778ea669f36944a92ce
+    image: ghcr.io/zloether/independent-okta-mcp:0.4.0@sha256:31a21d14741e9de806d609bd3352feeef419290aa11f6eda3391ab50abc9ac36
     # To build your own instead (a patched checkout, or your own base with the BASE_IMAGE build
     # arg; design §11.2), work in the checkout's docker/ directory, since the build context is
     # `..`: replace `image:` with `image: okta-mcp:local`, `build: {context: ..}` and
