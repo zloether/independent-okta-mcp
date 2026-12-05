@@ -42,6 +42,7 @@ These are documented and accepted, not vulnerabilities. Improvements are still w
 - **Role-group membership is the authorization boundary**, and it is managed in Okta, outside the server's view (design §8.2, R7).
 - **Redaction is by key name.** A secret inside a string value, or in a custom profile attribute with an ordinary name, is not redacted (design §12.1, §12.4; [runbook §1](docs/runbook.md#1-before-you-start)).
 - **User tokens are checked locally**, so revoking one in Okta doesn't end it before it expires (design §9.6; [runbook §5](docs/runbook.md#5-kill-switch)).
+- **No post-quantum cryptography.** The service key, DPoP proofs and user tokens use RSA or P-256, which a quantum computer would break at any key size; a 4096-bit service key (the docs' default) adds only classical margin. TLS is post-quantum only where both ends negotiate a hybrid key exchange; Okta serves TLS 1.2 with a classical key exchange only, so traffic to Okta can't be (design §12.5).
 - **`MCP_TRUST_PROXY` trusts any peer**, so the port must be reachable only by the proxy (design §11.4).
 
 ## Review status

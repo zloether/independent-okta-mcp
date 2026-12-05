@@ -99,7 +99,7 @@ Some endpoints also need an Okta feature that not every org has, whatever the ro
 2. **The service app key pair.** The tool reads only the public half. The private key goes to the server as a secret (`OKTA_PRIVATE_KEY_FILE`).
 
    ```sh
-   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out okta-mcp-service.pem
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out okta-mcp-service.pem
    openssl pkey -in okta-mcp-service.pem -pubout -out okta-mcp-service.pub.pem
    ```
 

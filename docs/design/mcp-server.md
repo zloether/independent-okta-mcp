@@ -914,6 +914,26 @@ Results include PII. Roles should be scoped accordingly; `select` is a convenien
 
 ---
 
+### 12.5 Key strength and post-quantum limits
+
+No public-key operation the server does is quantum-resistant, and most can't be until Okta supports ML-DSA. What each piece uses, and who chooses it:
+
+| Use | Algorithm | Chosen by | Against a quantum computer |
+|---|---|---|---|
+| Service app assertion (`private_key_jwt`, §6.5) | RS256 with the operator's RSA key: 2048 bits or more accepted, **4096 recommended** (the docs' commands make 4096) | Operator | Broken at any RSA size |
+| DPoP proofs (§6.5) | ES256, P-256, a new key per process | Server | Broken |
+| User access tokens (§8.5) | RS256 (RSA ≥ 2048) or ES256 (P-256), whatever the issuer's JWKS holds | Okta | Broken |
+| TLS, client → proxy | Key exchange: hybrid X25519MLKEM768 where both ends offer it (Caddy 2.10+ and OpenSSL 3.5+ clients do by default), or only it with the `tls` block runbook §3.3 recommends; certificates classical | Proxy, the client | Key exchange safe when hybrid is negotiated (always, with the recommended config); certificates broken |
+| TLS, server → Okta | TLS 1.2 only, ECDHE-RSA-AES128-GCM-SHA256 (checked 2026-12-05) | Okta | Key exchange broken: recorded sessions can be decrypted later |
+| Cursor tags, sealed cursors, audit hashes (§7.3, §8.7, §12.3) | HMAC-SHA256 (128-bit tag), AES-256-GCM | Server | Safe at these sizes |
+
+What follows from that:
+
+- **A 4096-bit key is a classical margin, not post-quantum.** It raises the cost of factoring the service key on classical hardware (about 112 → about 140 bits of security); a cryptographically relevant quantum computer breaks it too (it needs more qubits, not a different attack). The signing cost is irrelevant here (one assertion per token fetch). 2048 stays the minimum because raising it would refuse keys already registered (a breaking change, [versioning](../versioning.md)), and the user tokens the server accepts are signed with keys Okta chooses, so the weakest link isn't the operator's key.
+- **Signatures aren't exposed to "harvest now, decrypt later".** Assertions, DPoP proofs and access tokens live minutes; forging one needs a quantum computer at the time of the attack, and a recorded one is useless later. The service key is the exception: its public half is registered in Okta, so it must be rotated to a post-quantum algorithm before such a computer exists. That needs Okta to accept one.
+- **Confidentiality is the real exposure.** Okta result bodies (PII) cross TLS twice. A recording of those sessions can be decrypted later unless the key exchange was hybrid post-quantum on both hops. The client hop is the deployment's choice, and the runbook recommends closing it: a proxy that accepts only X25519MLKEM768 refuses clients without it ([runbook §3.3](../runbook.md#33-proxy-and-exposure) lists which; the claude.ai and ChatGPT connectors and Claude Code connect). The Okta hop can't be fixed here: on 2026-12-05 two Okta orgs (`*.okta.com`, from a GitHub `ubuntu-26.04` runner with OpenSSL 3.5.5) negotiated TLS 1.2 with classical ECDHE whatever the client offered and failed every TLS 1.3 handshake, so neither TLS 1.3-only nor post-quantum-only is possible toward Okta. Python 3.12 can't limit a connection's key-exchange groups anyway (`SSLContext.set_groups` is newer); a process-wide `OPENSSL_CONF` can, and was checked to work with `httpx2`, if Okta ever offers it.
+- **Fail closed stays.** The verifier accepts only RS256 and ES256; adding a post-quantum algorithm is a design change to §8.5 and a trust-boundary review, not a config switch.
+
 ## 13. Observability
 
 - JSON logs to stderr (`MCP_LOG_LEVEL`), every line tagged with `request_id`; 429s, retries, limiter rejections, truncations and JWKS refresh failures are logged as structured events.

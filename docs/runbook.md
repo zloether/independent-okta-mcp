@@ -66,7 +66,7 @@ In short:
 1. Generate the service app's key pair on that machine, in the checkout (git ignores `*.pem`). `public_key_file` in `okta-setup.yaml` names the public half; the private key goes only to the server's secrets directory (§3.1):
 
    ```sh
-   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out okta-mcp-service.pem
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out okta-mcp-service.pem
    openssl pkey -in okta-mcp-service.pem -pubout -out okta-mcp-service.pub.pem
    ```
 2. Fill `okta-setup.yaml`, including `mcp_public_url` (what clients will connect to, ending in `/mcp`; `https`, since the image runs with `MCP_ENV=production`, which refuses `http` even on `localhost`, though the setup tool accepts it for dev mode), each MCP client's exact redirect URI (from the client's section in [`compatibility-matrix.md`](compatibility-matrix.md); for Claude Code `http://localhost:8765/callback`, not the example's `127.0.0.1`), and `refresh_tokens` if you chose B (§1). On an org set up before, use the existing objects' names and token lifetimes: the tool finds objects by name, creates any it doesn't find, and never changes an existing client's grant types or the rule's lifetimes, so a mismatch shows as `manual`.
@@ -148,10 +148,15 @@ Point the proxy at `127.0.0.1:8080`, or at `okta-mcp:8080` with the shared-netwo
 
 The proxy is yours to install and run; the compose file doesn't include one. Any TLS reverse proxy works. The steps below use [Caddy](https://caddyserver.com/docs/install), which gets and renews the certificate itself.
 
-**On the server host (Linux).** Install Caddy from its Debian/Ubuntu or Fedora package ([install docs](https://caddyserver.com/docs/install)), which runs it as a systemd service reading `/etc/caddy/Caddyfile`. Put this there, with your `MCP_PUBLIC_URL`'s hostname (run in front of this server on 2026-11-16, as part of a fuller one: a body over 1 MB is refused with 413, sign-in and tool calls pass through):
+**On the server host (Linux).** Install Caddy from its Debian/Ubuntu or Fedora package ([install docs](https://caddyserver.com/docs/install)), which runs it as a systemd service reading `/etc/caddy/Caddyfile`. Put this there, with your `MCP_PUBLIC_URL`'s hostname (run in front of this server on 2026-11-16, as part of a fuller one: a body over 1 MB is refused with 413, sign-in and tool calls pass through; the `tls` block since 2026-12-05, below):
 
 ```
 mcp.example.com {
+	# Recommended: TLS 1.3 with the post-quantum key exchange only (below).
+	tls {
+		protocols tls1.3
+		curves x25519mlkem768
+	}
 	request_body {
 		max_size 1MB
 	}
@@ -199,7 +204,20 @@ nc -vz -w 5 $IP 8080
 
 The first prints `{"status":"ok"}`; the other two must fail to connect. In §3.4, add `--cacert "$CA"` to each `curl` and use `https://localhost`.
 
-Whatever the proxy, set a request body limit (tool calls are a few KB; the server itself refuses bodies over 4 MiB), connection and header timeouts, and a per-address request rate if the endpoint is internet-facing: the server limits each signed-in user, not unauthenticated senders. Don't cache responses; tool lists differ per user.
+**Post-quantum TLS only (recommended).** The `tls` block in the server example accepts only TLS 1.3 with the hybrid post-quantum key exchange X25519MLKEM768. Okta result bodies pass through this connection; a session made with a classical key exchange can be recorded now and decrypted once a quantum computer exists ([design §12.5](design/mcp-server.md#125-key-strength-and-post-quantum-limits)). Caddy 2.10 and later already pick X25519MLKEM768 for clients that offer it, and TLS 1.3 stops an attacker downgrading them; the block makes sure no other client gets a session. With another proxy, set the same: TLS 1.3 only and the `X25519MLKEM768` group only.
+
+Run in front of this server on 2026-12-05 (Caddy 2.11.9). These connected: the claude.ai and ChatGPT connectors, Node 22 and 24 (Claude Code), Python 3.12 and 3.13, curl on Ubuntu 26.04 (OpenSSL 3.5), and `openssl s_client` 3.5 or later (Homebrew's on macOS). These were refused: Node 20, curl on OpenSSL 3.0 (Ubuntu 24.04; also GitHub's `ubuntu-24.04` runners), macOS's built-in curl (LibreSSL), TLS 1.2 clients, and any client offering only classical key exchange. Before turning it on, check that your MCP clients, uptime monitor and any script that calls the server are on that first list; if one can't be moved, drop the `tls` block and accept the exposure for that deployment. The checks in this runbook (§3.3, §3.4) need a curl built on OpenSSL 3.5 or later; `curl -V` names it. The certificate stays classical, and the server's own connection to Okta is unaffected: Okta serves TLS 1.2 only. Keep port 80 open, so Let's Encrypt can still renew if its validators don't offer ML-KEM on 443. To check from a machine with OpenSSL 3.5 or later (run each line as written: zsh doesn't split a `$var` into separate arguments):
+
+```sh
+openssl s_client -connect mcp.example.com:443 -servername mcp.example.com </dev/null 2>&1 | grep 'Negotiated TLS1.3 group'
+openssl s_client -connect mcp.example.com:443 -servername mcp.example.com -groups X25519 </dev/null 2>&1 | grep -E '^New,|alert'
+```
+
+The first prints `X25519MLKEM768`; the second ends in `alert handshake failure` and `New, (NONE)`.
+
+The one-machine trial above leaves the block out: it serves only `localhost`, and macOS's built-in curl, used in its checks, can't connect with it.
+
+Whatever the proxy, accept only TLS 1.3 with X25519MLKEM768 (above), set a request body limit (tool calls are a few KB; the server itself refuses bodies over 4 MiB), connection and header timeouts, and a per-address request rate if the endpoint is internet-facing: the server limits each signed-in user, not unauthenticated senders. Don't cache responses; tool lists differ per user.
 
 From another host on the same network, both of these must fail to connect:
 
@@ -323,7 +341,7 @@ Rotate on a schedule (at least yearly), whenever someone who could read the key 
 1. Generate the new pair:
 
    ```sh
-   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out okta-mcp-service-2.pem
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out okta-mcp-service-2.pem
    openssl pkey -in okta-mcp-service-2.pem -pubout -out okta-mcp-service-2.pub.pem
    ```
 
