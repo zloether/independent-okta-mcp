@@ -96,6 +96,7 @@ def build(
     *,
     scopes: frozenset[str] = ALL_SCOPES,
     guides: frozenset[str] = frozenset(),
+    roles: dict[str, Any] | None = None,
 ) -> Tools:
     client = OktaClient(
         new_http_client(httpx2.MockTransport(okta)),
@@ -105,7 +106,7 @@ def build(
         max_inflight=10,
         rate_limit_max_wait=10,
     )
-    policy = build_policy({"version": 1, "roles": copy.deepcopy(ROLES)}, registry)
+    policy = build_policy({"version": 1, "roles": copy.deepcopy(roles or ROLES)}, registry)
     engine = Engine(policy, registry, scopes)
     executor = Executor(
         registry=registry,
@@ -459,3 +460,35 @@ def test_guides_line_only_for_listed_domains(registry: Registry, okta: Okta) -> 
     assert "okta://guide/" not in listed["okta_network_zones"].description
     plain = by_name(build(registry, okta).list_tools(who(READERS)))
     assert "okta://guide/" not in plain["okta_groups"].description
+
+
+def test_help_names_the_roles_field_limit(registry: Registry, okta: Okta) -> None:
+    roles = copy.deepcopy(ROLES)
+    roles["reader"]["fields"] = {"groups": {"list": ["id", "profile.name"]}}
+    t = build(registry, okta, roles=roles)
+    out = t.help(who(READERS), "okta_groups", "list")
+    assert isinstance(out, Text)
+    lines = out.text.splitlines()
+    assert lines[-2] == "Search: expressions may name only: profile.name."
+    assert lines[-1].startswith(
+        "Fields: your roles return only these fields of each result: id, profile.name."
+    )
+    # The view line shows what the limit returns and names the columns that come back null.
+    assert "Default view: id,profile.name (null under your field limit: type)" in lines
+    # No line where there is no limit.
+    out = t.help(who(READERS), "okta_groups", "get")
+    assert isinstance(out, Text) and "Fields:" not in out.text
+
+
+def test_a_view_column_holding_a_returned_field_counts_as_returned(
+    registry: Registry, okta: Okta
+) -> None:
+    roles = copy.deepcopy(ROLES)
+    roles["reader"]["fields"] = {"groups": {"list": ["ID", "profile.name.first"]}}
+    out = build(registry, okta, roles=roles).help(who(READERS), "okta_groups", "list")
+    assert isinstance(out, Text)
+    assert "Default view: id,profile.name (null under your field limit: type)" in out.text
+    roles["reader"]["fields"] = {"groups": {"list": ["description"]}}
+    out = build(registry, okta, roles=roles).help(who(READERS), "okta_groups", "list")
+    assert isinstance(out, Text)
+    assert "Default view: (none) (null under your field limit: id,type,profile.name)" in out.text

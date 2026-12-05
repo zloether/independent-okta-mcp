@@ -66,7 +66,8 @@ def narrower(first: FieldLimit | None, second: FieldLimit | None) -> FieldLimit 
     return tuple(p for p in first if tuple(k.lower() for k in p) in kept)
 
 
-def _covered(name: str, fields: FieldLimit) -> bool:
+def covered(name: str, fields: FieldLimit) -> bool:
+    """Whether attribute `name` is one of `fields` or under one."""
     # Ignoring case, as Okta reads attribute names and as `limit_fields` matches keys.
     keys = tuple(name.lower().split("."))
     return any(keys[: len(f)] == tuple(k.lower() for k in f) for f in fields)
@@ -94,6 +95,6 @@ def within_limit(command: Command, args: Mapping[str, Any], fields: FieldLimit |
             named = (attribute(value),) if arg and arg.query == "sortBy" else attributes(value)
         except ExpressionError:
             return False
-        if not all(_covered(a, fields) for a in named):
+        if not all(covered(a, fields) for a in named):
             return False
     return True

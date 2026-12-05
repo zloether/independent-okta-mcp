@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 
-from okta_mcp.exec.output import ScrubRules
+from okta_mcp.exec.output import FieldLimit, ScrubRules, field_limit
 from okta_mcp.policy.expression import ATTRIBUTE, WORDS
 from okta_mcp.registry.model import NAME, ecma_pattern
 
@@ -26,6 +26,8 @@ Grant = tuple[str, str]
 # scalar into one, and a `b"groups"` key beside `"groups"` gets past the duplicate-key check.
 Patterns = Mapping[StrictStr, tuple[StrictStr, ...]]
 """Domain or `*` → command names or `*`. There are no partial globs (`get-*`)."""
+FieldPatterns = Mapping[StrictStr, Mapping[StrictStr, tuple[StrictStr, ...]]]
+"""Domain → command name or `*` → the dotted paths each result item keeps."""
 
 
 class _Model(BaseModel):
@@ -63,6 +65,10 @@ class RoleEntry(_Model):
     """Attributes (`profile.login`, `status`) this role may name in a search, filter or sort
     expression on the commands it allows, or `["*"]` for any. Names are matched exactly.
     Empty: no such expressions. Attributes that results redact are never searchable."""
+    fields: FieldPatterns = Field(default_factory=lambda: MappingProxyType({}))
+    """Per domain, per command (or `*`: every command of the domain the role allows that isn't
+    named), the dotted paths of each result item this role lets leave the server, as embedded
+    mode's `Allow.fields`. A command without an entry has no limit from this role."""
 
     @field_validator("groups")
     @classmethod
@@ -79,6 +85,25 @@ class RoleEntry(_Model):
     @classmethod
     def _pattern_shape(cls, v: Patterns) -> Patterns:
         return _patterns(v)
+
+    @field_validator("fields")
+    @classmethod
+    def _field_shape(cls, v: FieldPatterns) -> FieldPatterns:
+        out: dict[str, Mapping[str, tuple[str, ...]]] = {}
+        for domain, commands in v.items():
+            if domain == WILDCARD:
+                # Paths name one resource type's members; no list fits every domain.
+                raise ValueError('fields takes a domain name, not "*"')
+            if not commands:
+                raise ValueError(f"{domain!r} lists no commands")
+            for command, paths in commands.items():
+                try:
+                    field_limit(paths)
+                except ValueError as e:
+                    raise ValueError(f"{domain}.{command}: {e}") from None
+                _unique(tuple(p.lower() for p in paths), f"path under {domain}.{command}")
+            out[domain] = MappingProxyType(dict(commands))
+        return MappingProxyType(out)
 
     @field_validator("include_sensitive")
     @classmethod
@@ -141,6 +166,9 @@ class Role:
     search_attributes: frozenset[str]
     """Attributes the role may name in an `attribute_expression` argument of a command in
     its `allow`; `{"*"}` is any. Never includes one that results redact (the loader)."""
+    fields: Mapping[Grant, FieldLimit]
+    """Per command of `allow` that the role's `fields` covers, the field limit it sets. A
+    command not here has no limit from this role."""
 
 
 @dataclass(frozen=True)

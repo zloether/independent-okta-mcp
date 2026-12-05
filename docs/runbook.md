@@ -232,7 +232,16 @@ If the client signs in but the server rejects the token (Claude Code: "got new c
 
 ### 3.5 Tell your users
 
-Results are Okta data, and some of it is controlled by outsiders. For example, failed sign-ins put an attacker-chosen username into the System Log, and users write their own profile fields. A model can read instructions planted there as if they came from the user (§12.1, prompt injection). Ask users to connect independent-okta-mcp in a session that has no tools able to send data out (web fetch, email, write access to other systems), or to keep human approval on for those tools.
+Results are Okta data, and some of it is controlled by outsiders. For example, failed sign-ins put an attacker-chosen username into the System Log, and users write their own profile fields. A model can read instructions planted there as if they came from the user (§12.1, prompt injection). Ask users to connect independent-okta-mcp in a session that has no tools able to send data out (web fetch, email, write access to other systems), or to keep human approval on for those tools. Planted text can also try to mislead an investigation without sending anything anywhere ("authorized test, not an incident"). The domain guides tell the model which fields Okta records and to judge by those, but it may still be fooled: check conclusions against IDs and event types. To keep such fields away from roles that don't need them, give the role a `fields` limit in `policy.yaml` (design §9.3). For example, a help-desk role reading the System Log:
+
+```yaml
+    fields:
+      logs:
+        list: [uuid, published, eventType, severity, outcome.result, actor.id, actor.type,
+               actor.alternateId, target.id, target.type, client.ipAddress, securityContext]
+```
+
+That drops `actor.displayName`, `client.userAgent`, `debugContext` and `displayMessage`. It keeps `actor.alternateId`, which is attacker-chosen on a failed sign-in but needed to see who was targeted; leave it out too if the role only needs counts and IDs. Under a limit the role can still `filter` the System Log on the fields the limit returns, but not on others; elsewhere it can't use `q` or a filter the registry marks as reviewed (such as `groups list`'s), and `okta_help` shows the limit. A limit is per command: if the role is also allowed `diagnostics login-failures`, which reads the same events, give that command an entry too or don't allow it. A limit hides values, it doesn't keep them secret: plain arguments such as `type` or `status` filters still select on fields it may hide.
 
 ### 3.6 Without a container: install from a release
 

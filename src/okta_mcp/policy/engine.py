@@ -10,7 +10,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from okta_mcp.auth.principal import Principal
-from okta_mcp.exec.output import ScrubRules
+from okta_mcp.exec.authorize import covered
+from okta_mcp.exec.output import FieldLimit, ScrubRules
 from okta_mcp.policy.expression import ExpressionError, attribute, attributes, scrubbed
 from okta_mcp.policy.model import WILDCARD, Grant, Policy
 from okta_mcp.registry.loader import Command, Registry
@@ -38,9 +39,12 @@ class _Effective:
     search: Mapping[Grant, frozenset[str]]
     """Per permitted command, the `search_attributes` of the roles that allow that command.
     A role's attributes don't carry over to commands only another role allows."""
+    fields: Mapping[Grant, FieldLimit]
+    """Per permitted command every role allowing it limits, the paths any of them returns.
+    A command not here has no limit: some role allowing it sets none."""
 
 
-_NOTHING = _Effective(frozenset(), frozenset(), {})
+_NOTHING = _Effective(frozenset(), frozenset(), {}, {})
 
 
 class Engine:
@@ -96,6 +100,12 @@ class Engine:
         that results don't redact). Empty if the command isn't permitted. For help text."""
         return self._effective(principal).search.get((domain, command), frozenset())
 
+    def fields(self, principal: Principal, domain: str, command: str) -> FieldLimit | None:
+        """The field limit the principal's roles set on this command's results (`None`: no
+        limit). Roles add access, so a role that allows the command without a limit lifts it,
+        and limits from several roles add up."""
+        return self._effective(principal).fields.get((domain, command))
+
     def check(
         self, principal: Principal, domain: str, command: str, args: Mapping[str, object]
     ) -> Verdict:
@@ -113,6 +123,11 @@ class Engine:
         if entry is None or grant not in effective.permitted:
             return Verdict.FORBIDDEN
         invalid = False
+        # Under a field limit no arg may read back a hidden field (`exec.authorize`'s rule for
+        # embedded mode): an expression names returned fields only, and an arg whose review
+        # assumed every field it matches on is returned (`reviewed`), or that raises the call
+        # to sensitive, is refused.
+        limit = effective.fields.get(grant)
         for name, value in args.items():
             arg = entry.entry.args.get(name)
             if arg is None or arg.allowed_values == ():
@@ -120,9 +135,13 @@ class Engine:
                 # both first; neither is let through if that ever stops being true.
                 return Verdict.FORBIDDEN
             rule = arg.arg_rule
-            # A `reviewed` arg under embedded mode's field limit is the executor's to refuse
-            # (`exec.authorize.within_limit`): only it knows the limit.
-            if rule is None or rule.reviewed is not None:
+            # Under embedded mode's field limit, which only the authorizer's decision gives,
+            # the executor refuses the same args (`exec.authorize.within_limit`).
+            if rule is None:
+                continue
+            if rule.reviewed is not None:
+                if limit is not None:
+                    return Verdict.FORBIDDEN
                 continue
             if rule.attribute_expression:
                 allowed = effective.search.get(grant, frozenset())
@@ -146,7 +165,11 @@ class Engine:
                 # The registry's closed set, if any, holds for every role, `*` included.
                 if rule.attributes is not None and not set(rule.attributes).issuperset(named):
                     return Verdict.FORBIDDEN
+                if limit is not None and not all(covered(a, limit) for a in named):
+                    return Verdict.FORBIDDEN
                 continue
+            if limit is not None:
+                return Verdict.FORBIDDEN
             if rule.raises_sensitivity_to is None or grant not in effective.raised:
                 # `forbidden`, a raise the roles don't cover, or a rule form added later
                 # that this loop doesn't know.
@@ -170,6 +193,7 @@ class Engine:
             permitted=effective.permitted & grants,
             raised=effective.raised & grants,
             search={g: a for g, a in effective.search.items() if g in grants},
+            fields={g: f for g, f in effective.fields.items() if g in grants},
         )
 
     def _by_role_names(self, principal: Principal) -> _Effective:
@@ -178,7 +202,7 @@ class Engine:
             return _NOTHING
         cached = self._by_roles.get(names)
         if cached is None:
-            roles = [self._policy.roles[n] for n in names]
+            roles = [self._policy.roles[n] for n in sorted(names)]
             deny = frozenset[Grant]().union(*(r.deny for r in roles))
             permitted = frozenset[Grant]().union(*(r.allow for r in roles)) - deny
             search: dict[Grant, frozenset[str]] = {}
@@ -186,10 +210,19 @@ class Engine:
                 if role.search_attributes:
                     for grant in role.allow & permitted:
                         search[grant] = search.get(grant, frozenset()) | role.search_attributes
+            fields: dict[Grant, FieldLimit] = {}
+            for grant in permitted:
+                allowing = [r for r in roles if grant in r.allow]
+                if all(grant in r.fields for r in allowing):
+                    # Paths match ignoring case: keep each once, as first spelt.
+                    paths = (p for r in allowing for p in r.fields[grant])
+                    unique = {tuple(k.lower() for k in p): p for p in reversed(list(paths))}
+                    fields[grant] = tuple(reversed(unique.values()))
             cached = _Effective(
                 permitted=permitted,
                 raised=frozenset[Grant]().union(*(r.allow_raised for r in roles)) - deny,
                 search=search,
+                fields=fields,
             )
             # At most one entry per distinct set of roles, and roles come from the policy
             # file, so this can't grow with the number of callers.

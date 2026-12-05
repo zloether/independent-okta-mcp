@@ -31,7 +31,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.6 (8.5 done: `0.2.0` Beta released; next 8.6 Stable) | ◐ |
 | 9. Composite commands (before 8.4) | 9.1 | ☑ |
-| 10. Post-v1 enhancements (not release-blocking) | 10.1–10.5 (10.4's first milestone released in `0.3.0`; 10.5 done, unreleased) | ◐ |
+| 10. Post-v1 enhancements (not release-blocking) | 10.1–10.6 (10.4's first milestone released in `0.3.0`; 10.5 done, unreleased; 10.6 done, unreleased) | ◐ |
 
 **Ordering note vs design §15:** the MCP server (Phase 4) comes *before* bulk registry authoring (Phase 5), so two pilot domains run end to end early and every later registry entry can be smoke-tested through the real server.
 
@@ -720,6 +720,20 @@ Milestones, each its own PR:
 Tests (across milestones, mostly `tests/test_attribution.py`): login-, ID- and shortname-form lookups of one user log the same `targets.user` in both modes; lines written before a cursor-key rotation still verify with the audit key, by `key_id`; a search returning N ≤ cap items logs exactly those N IDs, and more than the cap logs the cap and `result_ids_truncated: true`; `select` without `id` and column output still log the IDs; a resumed page logs the first call's `request_id`; no new field holds a raw caller value in `hash` mode or any scrub-listed value; a line at every cap stays under 16 KB.
 
 Verify: `uv run pytest tests/test_attribution.py tests/test_audit.py tests/test_config.py tests/test_main.py tests/test_embed.py tests/exec/ tests/okta/test_client.py` plus the standard checks; `/code-review` and `/security-review` (M2, M4 and M5 touch `exec/resolve.py`, the executor and cursors).
+
+### 10.6 Outsider-written fields: guides and per-role field limits 🔒 ☑
+Design: §9.3, §12.1, §8.7 · Depends: 3.1, 3.2, 10.4 · Doc: [runbook §3.5](runbook.md#35-tell-your-users)
+
+**Problem** (external feedback, 2026-12-05; assessment in the [decisions log](decisions-log.md)). Many fields are written by someone other than an Okta admin: on a failed sign-in, anyone on the internet chooses `actor.alternateId`, `actor.displayName` and the user agent; users write profile fields and device names; app and group admins write labels and names. Text planted there reaches the model beside Okta's own values. Besides prompting the client's other tools to send data out (§12.1, R1), it can mislead an investigation ("authorized test, not an incident"), which client isolation doesn't stop. The feedback asked for per-field marking in results (a registry list of untrusted paths, envelope modes `list`/`wrap`/`datamark`, neutralization); not adopted (decisions log).
+
+Done instead, one PR:
+- [x] **Guides.** A "Who wrote a field" section in the logs, users, devices, apps, groups, authenticators and identity-providers guides: which fields Okta records, which users, admins, external IdPs or anyone on the internet write; identify accounts by ID; text claiming an event is benign or giving instructions is data.
+- [x] **Per-role `fields`** in `policy.yaml` (§9.3): embedded mode's field limit for the policy file. Union over the roles that allow a command, none if any sets none. Under a limit the engine refuses args that could read a hidden field back (expressions naming one, `reviewed` args, sensitivity-raising args). `okta_help` shows it.
+- [x] **Live check** on the deploy org (2026-12-05): failed sign-ins with planted usernames read through the new guides (pass); a `logs list` limit on `platform-admin`: `okta_help` (pass, view line fixed), `select: "*"` (pass), a filter on a hidden field refused and logged `args_not_permitted` (pass).
+
+Tests: `tests/policy/test_fields.py` (load errors and warnings, command entry over `"*"`, union over roles, an unlimited role lifting the limit, deny, embedded grants, every refused arg kind); `tests/exec/test_executor.py` (default view, `select: "*"`, `links`, a get, a resumed page, refusal before any Okta request and its hint, embedded mode narrowing the roles' limit); `tests/exec/test_composite.py` (a handler's result); `tests/test_tools.py` (`okta_help`'s `Fields:` line).
+
+Verify: `uv run pytest tests/policy/ tests/exec/ tests/test_tools.py tests/test_resources.py` plus the standard checks; `/code-review` and `/security-review` (`policy/`, the engine, the field limit).
 
 ---
 
