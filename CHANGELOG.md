@@ -4,6 +4,10 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-05
+
+No breaking changes. Audit attribution of record lookups (who viewed which user, group or app, by ID whatever form the caller used) and per-role field limits in `policy.yaml`, with domain guides that say which fields outsiders write. No new commands, so no role's `"*"` widens. Cursors issued by `0.3.0` are refused after the upgrade (below): a client runs the command again, as after a cursor key rotation.
+
 ### Added
 
 - `MCP_AUDIT_HASH_KEY` (or `MCP_AUDIT_HASH_KEY_FILE`): a key of its own for the audit log's `hash` mode, so rotating `MCP_CURSOR_KEY` no longer changes audit hashes. Unset, hashes are keyed from the cursor key as before, and startup and `--check` warn in `hash` mode. It must not equal the cursor key. Each `hash`-mode audit line has a new field, `key_id`, naming the key that verifies it ([runbook §4.6](docs/runbook.md#46-audit-log)). Setting the key changes hashes from then on, as a rotation does.
