@@ -152,9 +152,11 @@ resource "okta_auth_server_policy_rule" "groups" {
 
 # The service app's network zones, checked as the setup script checks them: an IP zone (fixed
 # addresses, not a location or ASN), active, used by policies, with at least one address.
+# count, not for_each over the IDs: a zone created in the same apply has no ID until then, and
+# for_each keys must be known at plan. Its check then runs at apply, before the app changes.
 data "okta_network_zone" "service" {
-  for_each = toset(var.service_network_zones)
-  id       = each.value
+  count = length(var.service_network_zones)
+  id    = var.service_network_zones[count.index]
 
   lifecycle {
     postcondition {
@@ -182,12 +184,14 @@ resource "okta_app_oauth" "service" {
 
   # Where Okta accepts this app's token requests from. Without zones the block is left out and
   # the app accepts them from anywhere: the next plan shows a restriction set in the admin
-  # console as a change to remove, so put its zones here instead.
+  # console as a change to remove, so put its zones here instead. Okta refused an API update of
+  # an existing app's zones (403 E0000006, even from a Super Administrator); change them in the
+  # console first, then here (docs/okta-setup.md).
   dynamic "network" {
     for_each = length(var.service_network_zones) > 0 ? [var.service_network_zones] : []
     content {
       connection = "ZONE"
-      include    = [for z in network.value : data.okta_network_zone.service[z].id]
+      include    = data.okta_network_zone.service[*].id
     }
   }
 }
