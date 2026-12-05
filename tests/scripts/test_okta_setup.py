@@ -344,6 +344,16 @@ def test_terraform_zone_pattern_matches_the_script() -> None:
     assert "var.service_network_zones" in main
 
 
+def test_terraform_zones_may_be_created_in_the_same_apply() -> None:
+    # A caller passing a zone it creates alongside the module gives IDs unknown until apply;
+    # for_each over them can't plan, count over the list's length can.
+    main = (TERRAFORM / "main.tf").read_text()
+    block = re.search(r'data "okta_network_zone" "service" \{(.*?)\n\}', main, re.DOTALL)
+    assert block
+    assert "count = length(var.service_network_zones)" in block[1]
+    assert "for_each" not in block[1]
+
+
 # Scopes the registry uses whose narrowest admin role hasn't been checked against an org yet
 # (plans 5.1 to 5.6). The setup script refuses them, so their commands stay unavailable
 # until a live check adds each to SCOPE_ROLES and is removed from here.
