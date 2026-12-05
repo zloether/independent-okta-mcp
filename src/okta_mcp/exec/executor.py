@@ -53,7 +53,7 @@ from okta_mcp.attribution import (
     record_target,
 )
 from okta_mcp.auth.principal import Principal
-from okta_mcp.exec.authorize import Authorizer, Granted, Refused, narrower, within_limit
+from okta_mcp.exec.authorize import Authorizer, Granted, Refused, covered, narrower, within_limit
 from okta_mcp.exec.composite import Context, Handler
 from okta_mcp.exec.cursor import (
     NOT_VALID,
@@ -181,7 +181,11 @@ def searchable(engine: Engine, principal: Principal, command: Command) -> str:
     `okta_help`'s line for a command with expression args. Only those args are role-checked:
     a `reviewed` filter is not, so the message names the args it is about."""
     names = engine.search_attributes(principal, command.domain, command.name)
-    # Embedded mode: the field limit, which only the call's decision gives, narrows further.
+    # The roles' field limit narrows the list; embedded mode's, which only the call's decision
+    # gives, narrows it further, so that one is only noted.
+    fields = engine.fields(principal, command.domain, command.name)
+    if fields is not None and "*" not in names:
+        names = frozenset(a for a in names if covered(a, fields))
     limited = principal.grants is not None
     note = "; under a field limit, only fields the results return" if limited else ""
     # A registry closed set (`arg_rule.attributes`) narrows every role's list, `*` included.
@@ -196,8 +200,18 @@ def searchable(engine: Engine, principal: Principal, command: Command) -> str:
         None,
     )
     if closed is not None:
-        shown, cap = [a for a in closed if "*" in names or a in names], len(closed)
+        shown = [
+            a
+            for a in closed
+            if ("*" in names and (fields is None or covered(a, fields))) or a in names
+        ]
+        cap = len(closed)
+    elif "*" in names and fields == ():
+        shown, cap = [], 0  # an empty limit returns nothing to name
     elif "*" in names:
+        if fields is not None:
+            within = ", ".join(".".join(p) for p in fields)
+            return f"expressions may name only returned fields or attributes under them: {within}"
         if limited:
             return "expressions may name attributes that results don't redact" + note
         return "expressions may name any attribute that results don't redact"
@@ -228,6 +242,14 @@ class _Options:
     """The resolver's per-call cache: non-empty once it looked a login up on this call."""
     grant: "_Grant | None" = None
     """Embedded mode: the call's grant, once the authorizer has given one."""
+    fields: FieldLimit | None = None
+    """The field limit the caller's roles set (`Engine.fields`), once the call is allowed."""
+
+    @property
+    def result_fields(self) -> FieldLimit | None:
+        """The call's field limit: embedded mode's grant, which starts from the roles' limit
+        and only narrows, else the roles'."""
+        return self.fields if self.grant is None else self.grant.fields
 
 
 @dataclass
@@ -483,6 +505,7 @@ class Executor:
                 return Failure(Code.UNAVAILABLE, UNAVAILABLE)
             case _:  # pyright: ignore[reportUnnecessaryComparison]
                 raise RuntimeError("unknown policy verdict")
+        options = replace(options, fields=self._engine.fields(principal, call.domain, call.command))
         if self._authorizer is not None:
             options = replace(options, grant=await self._grant(call, command, options))
         # 5. Okta, under the call's deadline.
@@ -635,7 +658,7 @@ class Executor:
             grant.fields = fields
 
         known = _resumed_ids(command, options)
-        grant = _Grant(await self._ask(call, options, known), again)
+        grant = _Grant(narrower(options.fields, await self._ask(call, options, known)), again)
         if not within_limit(command, options.args, grant.fields):
             raise Refused
         return grant
@@ -694,7 +717,7 @@ class Executor:
             links=False,
             cols=None,
             max_bytes=self._max_bytes,
-            fields=None if options.grant is None else options.grant.fields,
+            fields=options.result_fields,
         )
 
     async def _item(self, command: Command, options: _Options) -> str:
@@ -729,7 +752,7 @@ class Executor:
             links=options.links,
             cols=options.cols,
             max_bytes=self._max_bytes,
-            fields=None if options.grant is None else options.grant.fields,
+            fields=options.result_fields,
         )
         if self._result_ids:
             self._record_result_ids([_item_id(body)])
@@ -811,7 +834,7 @@ class Executor:
             next_cursor=issue,
             warnings=warnings,
             cut_by_okta=cut_by_okta,
-            fields=None if options.grant is None else options.grant.fields,
+            fields=options.result_fields,
             on_row=(lambda item: returned.append(_item_id(item))) if self._result_ids else None,
         )
         if self._result_ids:

@@ -90,6 +90,7 @@ def make(
     org: Org,
     handlers: Mapping[str, Any],
     scopes: frozenset[str] = SCOPES,
+    fields: dict[str, Any] | None = None,
 ) -> Executor:
     client = OktaClient(
         new_http_client(httpx2.MockTransport(org)),
@@ -99,7 +100,9 @@ def make(
         max_inflight=10,
         rate_limit_max_wait=10,
     )
-    roles = {"r": {"groups": [GROUP], "allow": {"users": ["*"]}}}
+    roles: dict[str, Any] = {"r": {"groups": [GROUP], "allow": {"users": ["*"]}}}
+    if fields is not None:
+        roles["r"]["fields"] = fields
     policy = build_policy({"version": 1, "roles": roles}, registry)
     return Executor(
         registry=registry,
@@ -250,3 +253,18 @@ def test_a_context_is_only_for_handler_commands(spec: SpecIndex) -> None:
     client: Any = None
     with pytest.raises(RuntimeError):
         Context(command=command, client=client, engine=client, resolver=client, org_url=ORG)
+
+
+@pytest.mark.anyio
+async def test_the_roles_field_limit_holds_for_a_handler_s_result(
+    registry: Registry, spec: SpecIndex
+) -> None:
+    async def probe(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
+        return {"id": UID, "name": "planted text", "nested": {"keep": 1, "drop": 2}}
+
+    ex = make(
+        registry, spec, Org(), {"probe": probe}, fields={"users": {"probe": ["id", "nested.keep"]}}
+    )
+    out = await call(ex)
+    assert isinstance(out, Success)
+    assert json.loads(out.text) == {"untrusted": True, "item": {"id": UID, "nested": {"keep": 1}}}

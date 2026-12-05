@@ -1380,3 +1380,114 @@ async def test_overlong_cursor_refused(ex: Executor, okta: Okta) -> None:
     out = await run(ex, who(READERS), "groups", "list", cursor="A" * (CURSOR_MAX + 1))
     failed(out, Code.INVALID_ARGUMENTS)
     assert okta.requests == []
+
+
+# --- per-role field limits (policy `fields`) ---
+
+LIMITED: dict[str, Any] = {
+    "limited": {
+        "groups": [READERS],
+        "allow": {"groups": ["*"]},
+        "search_attributes": ["profile.name", "type"],
+        "fields": {"groups": {"*": ["id", "type"]}},
+    }
+}
+
+
+@pytest.mark.anyio
+async def test_a_role_field_limit_holds_whatever_select_and_links_ask(
+    registry: Registry, okta: Okta, spec: SpecIndex
+) -> None:
+    ex = make(registry, okta, roles=LIMITED, spec=spec)
+    out = await run(ex, who(READERS), "groups", "list", limit=2)
+    # Columns keep their place: a hidden one is null.
+    assert out["rows"] == [[g["id"], "OKTA_GROUP", None] for g in okta.groups[:2]]
+    out = await run(ex, who(READERS), "groups", "list", limit=2, select="*", links=True)
+    assert out["items"] == [{"id": g["id"], "type": "OKTA_GROUP"} for g in okta.groups[:2]]
+    out = await run(ex, who(READERS), "groups", "get", args={"group": okta.groups[3]["id"]})
+    assert out == {"untrusted": True, "item": {"id": okta.groups[3]["id"], "type": "OKTA_GROUP"}}
+    out = await run(
+        ex, who(READERS), "groups", "get", args={"group": okta.groups[3]["id"]}, select="profile"
+    )
+    assert out == {"untrusted": True, "item": {"profile": None}}
+
+
+@pytest.mark.anyio
+async def test_a_role_field_limit_holds_on_a_resumed_page(
+    registry: Registry, okta: Okta, spec: SpecIndex
+) -> None:
+    ex = make(registry, okta, roles=LIMITED, spec=spec)
+    first = await run(ex, who(READERS), "groups", "list", limit=2, select="*")
+    out = await run(ex, who(READERS), "groups", "list", cursor=first["next_cursor"], select="*")
+    assert out["items"][0] == {"id": okta.groups[2]["id"], "type": "OKTA_GROUP"}
+
+
+@pytest.mark.anyio
+async def test_a_search_on_a_hidden_field_is_refused_before_okta(
+    registry: Registry, okta: Okta, spec: SpecIndex
+) -> None:
+    ex = make(registry, okta, roles=LIMITED, spec=spec)
+    args = {"search": 'profile.name sw "a"'}
+    out = failed(await run(ex, who(READERS), "groups", "list", args=args), Code.FORBIDDEN_BY_POLICY)
+    # Only what the role may name and the limit returns.
+    assert out.message == f"{FORBIDDEN}; expressions may name only: type"
+    out = await run(ex, who(READERS), "groups", "list", args={"q": "a"})
+    assert failed(out, Code.FORBIDDEN_BY_POLICY).message == FORBIDDEN
+    assert okta.requests == []
+    out = await run(ex, who(READERS), "groups", "list", args={"search": 'type eq "OKTA_GROUP"'})
+    assert out["count"] == 10
+
+
+@pytest.mark.anyio
+async def test_a_star_role_under_a_limit_is_told_the_returned_fields(
+    registry: Registry, okta: Okta, spec: SpecIndex
+) -> None:
+    roles = copy.deepcopy(LIMITED)
+    roles["limited"]["search_attributes"] = ["*"]
+    ex = make(registry, okta, roles=roles, spec=spec)
+    args = {"search": 'profile.name sw "a"'}
+    out = failed(await run(ex, who(READERS), "groups", "list", args=args), Code.FORBIDDEN_BY_POLICY)
+    assert out.message == (
+        f"{FORBIDDEN}; expressions may name only returned fields or attributes under them: id, type"
+    )
+
+
+@pytest.mark.anyio
+async def test_embedded_mode_narrows_the_roles_field_limit(
+    registry: Registry, okta: Okta, spec: SpecIndex
+) -> None:
+    async def allow(*args: Any, **kwargs: Any) -> Granted:
+        return Granted(fields=(("id",), ("profile",)))
+
+    base = make(registry, okta, roles=LIMITED, spec=spec)
+    ex = Executor(
+        registry=registry,
+        engine=base._engine,  # pyright: ignore[reportPrivateUsage]
+        client=base._client,  # pyright: ignore[reportPrivateUsage]
+        cursors=Cursors(KEY),
+        resolver=base._resolver,  # pyright: ignore[reportPrivateUsage]
+        org_url=ORG,
+        default_limit=50,
+        max_items=1000,
+        max_bytes=65536,
+        call_timeout=30,
+        authorizer=allow,
+    )
+    out = await run(ex, who(READERS), "groups", "get", args={"group": okta.groups[3]["id"]})
+    # Both limits hold: only `id` is in both.
+    assert out == {"untrusted": True, "item": {"id": okta.groups[3]["id"]}}
+
+
+@pytest.mark.anyio
+async def test_an_empty_limit_allows_no_expression(
+    registry: Registry, okta: Okta, spec: SpecIndex
+) -> None:
+    roles = copy.deepcopy(LIMITED)
+    roles["limited"]["search_attributes"] = ["*"]
+    roles["limited"]["fields"] = {"groups": {"list": []}}
+    ex = make(registry, okta, roles=roles, spec=spec)
+    args = {"search": 'type eq "OKTA_GROUP"'}
+    out = failed(await run(ex, who(READERS), "groups", "list", args=args), Code.FORBIDDEN_BY_POLICY)
+    assert out.message == f"{FORBIDDEN}; your roles allow no search or sort_by on this command"
+    out = await run(ex, who(READERS), "groups", "list", limit=1)
+    assert out["rows"] == [[None, None, None]]

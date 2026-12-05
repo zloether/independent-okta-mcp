@@ -14,9 +14,18 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
-from okta_mcp.exec.output import ScrubRules, load_scrub
+from okta_mcp.exec.output import FieldLimit, ScrubRules, field_limit, load_scrub
 from okta_mcp.policy.expression import scrubbed
-from okta_mcp.policy.model import WILDCARD, Grant, Patterns, Policy, PolicyFile, Role, RoleEntry
+from okta_mcp.policy.model import (
+    WILDCARD,
+    FieldPatterns,
+    Grant,
+    Patterns,
+    Policy,
+    PolicyFile,
+    Role,
+    RoleEntry,
+)
 from okta_mcp.registry.loader import Registry, UniqueKeyLoader
 
 _EVERYWHERE = frozenset({WILDCARD})
@@ -63,6 +72,9 @@ def build_policy(doc: Any, registry: Registry, scrub: ScrubRules | None = None) 
         errors.extend(_unknown(f"{where}.allow", entry.allow, registry))
         errors.extend(_unknown(f"{where}.deny", entry.deny, registry))
         errors.extend(
+            _unknown(f"{where}.fields", {d: tuple(c) for d, c in entry.fields.items()}, registry)
+        )
+        errors.extend(
             f"{where}.include_sensitive: unknown domain {d!r}"
             for d in entry.include_sensitive
             if d != WILDCARD and d not in registry.domains
@@ -85,6 +97,7 @@ def build_policy(doc: Any, registry: Registry, scrub: ScrubRules | None = None) 
             allow_raised=allow_raised,
             deny=_expand(entry.deny, registry, _EVERYWHERE),
             search_attributes=frozenset(entry.search_attributes),
+            fields=_limits(entry.fields, allow),
         )
     return Policy(MappingProxyType(roles), tuple(_warnings(parsed, roles, registry)), scrub)
 
@@ -112,6 +125,7 @@ def embedded_policy(registry: Registry, scrub: ScrubRules) -> Policy:
         allow_raised=frozenset(),
         deny=frozenset(),
         search_attributes=frozenset({WILDCARD}),
+        fields=MappingProxyType({}),
     )
     return Policy(roles=MappingProxyType({EMBEDDED_ROLE: role}), warnings=(), scrub=scrub)
 
@@ -131,6 +145,17 @@ def _unknown(where: str, patterns: Patterns, registry: Registry) -> list[str]:
             if c != WILDCARD and c not in known
         )
     return errors
+
+
+def _limits(fields: FieldPatterns, allow: frozenset[Grant]) -> MappingProxyType[Grant, FieldLimit]:
+    """`Role.fields`: each allowed command's limit, from its own entry or its domain's `*`."""
+    out: dict[Grant, FieldLimit] = {}
+    for domain, command in allow:
+        commands = fields.get(domain, {})
+        paths = commands.get(command, commands.get(WILDCARD))
+        if paths is not None:
+            out[(domain, command)] = field_limit(paths)
+    return MappingProxyType(out)
 
 
 def _expand(
@@ -202,6 +227,12 @@ def _warnings(parsed: PolicyFile, roles: dict[str, Role], registry: Registry) ->
             )
         if not role.allow - role.deny:
             warnings.append(f"{where}: grants nothing (its deny covers all of its allow)")
+        for domain, commands in entry.fields.items():
+            warnings.extend(
+                f"{where}.fields.{domain}: {c!r} has no effect (this role doesn't allow it)"
+                for c in commands
+                if not _expand({domain: (c,)}, registry, _EVERYWHERE) & (role.allow - role.deny)
+            )
         if role.search_attributes and not any(
             arg.arg_rule is not None and arg.arg_rule.attribute_expression
             for domain, command in role.allow - role.deny

@@ -231,9 +231,10 @@ class Tools:
         return self.help(principal, given["tool"], given["command"])
 
     def help(self, principal: Principal, tool: object, command: object) -> ToolOutcome:
-        """`okta_help` (§5.3): `help_text`, plus what the principal may name in expression args
-        and, for a command the service app can't run, that it won't. Forbidden for any tool or
-        command outside `Engine.permitted`, existing or not."""
+        """`okta_help` (§5.3): `help_text`, plus what the principal may name in expression args,
+        the fields their roles' limit returns, and, for a command the service app can't run,
+        that it won't. Forbidden for any tool or command outside `Engine.permitted`, existing
+        or not."""
         domain = self._domains.get(tool) if isinstance(tool, str) else None
         if domain is None or not isinstance(command, str):
             return Failure(Code.FORBIDDEN_BY_POLICY, FORBIDDEN)
@@ -244,6 +245,14 @@ class Tools:
         lines = [help_text(cmd)]
         if expression_args(cmd):
             lines.append(f"Search: {searchable(self._engine, principal, cmd)}.")
+        fields = self._engine.fields(principal, domain, command)
+        if fields is not None:
+            shown = ", ".join(".".join(p) for p in fields) or "none"
+            lines.append(
+                f"Fields: your roles return only these fields of each result: {shown}. Other "
+                "fields come back absent or null, not empty in Okta; args that match on "
+                "fields (q, some filters) are refused."
+            )
         if grant in self._engine.unavailable:
             lines.append(f"Unavailable: {UNAVAILABLE}.")
         return Text("\n".join(lines))

@@ -14,6 +14,9 @@
 #     domain listed in the role's include_sensitive.
 #   - search_attributes: what the role may name in a search, filter or sort expression, on the
 #     commands that role allows. Absent means none; ["*"] means any attribute results don't redact.
+#   - fields (optional): per domain, per command or "*", the only fields of each result item
+#     the role sees. Keeps outsider-written fields (failed sign-in usernames, user agents,
+#     profile text) away from roles that don't need them. Runbook §3.5 has an example.
 version: 1
 
 roles:
