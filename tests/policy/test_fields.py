@@ -88,6 +88,17 @@ def test_a_role_that_denies_the_command_doesn_t_lift_the_limit(pilot: Registry) 
     assert e.fields(_who(G1, G2), "groups", "list") == (("id",), ("type",))
 
 
+def test_the_union_keeps_a_path_once_ignoring_case(pilot: Registry) -> None:
+    other = {
+        "groups": [G2],
+        "allow": {"groups": ["list"]},
+        "fields": {"groups": {"list": ["ID", "Profile.Name"]}},
+    }
+    first = {**LIMITED, "fields": {"groups": {"list": ["id", "profile.name"]}}}
+    e = _engine(pilot, a=first, b=other)
+    assert e.fields(_who(G1, G2), "groups", "list") == (("id",), ("profile", "name"))
+
+
 def test_an_empty_list_returns_empty_items(pilot: Registry) -> None:
     role = {**LIMITED, "fields": {"groups": {"list": []}}}
     assert _engine(pilot, limited=role).fields(_who(G1), "groups", "list") == ()

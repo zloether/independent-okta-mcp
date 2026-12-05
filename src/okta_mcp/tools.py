@@ -13,13 +13,14 @@ principal can't use gets the same answer whether or not it exists.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
 import mcp_types as types
 
 from okta_mcp.auth.principal import Principal
+from okta_mcp.exec.authorize import covered
 from okta_mcp.exec.executor import (
     CURSOR_MAX,
     FORBIDDEN,
@@ -33,6 +34,7 @@ from okta_mcp.exec.executor import (
     searchable,
     tool_name,
 )
+from okta_mcp.exec.output import FieldLimit
 from okta_mcp.policy.engine import Engine
 from okta_mcp.policy.model import Grant
 from okta_mcp.registry.loader import Command, Registry
@@ -242,16 +244,16 @@ class Tools:
         if grant not in self._engine.permitted(principal):
             return Failure(Code.FORBIDDEN_BY_POLICY, FORBIDDEN)
         cmd = self._registry.domains[domain].commands[command]
-        lines = [help_text(cmd)]
+        fields = self._engine.fields(principal, domain, command)
+        lines = [help_text(cmd, None if fields is None else _returned(fields))]
         if expression_args(cmd):
             lines.append(f"Search: {searchable(self._engine, principal, cmd)}.")
-        fields = self._engine.fields(principal, domain, command)
         if fields is not None:
             shown = ", ".join(".".join(p) for p in fields) or "none"
             lines.append(
                 f"Fields: your roles return only these fields of each result: {shown}. Other "
-                "fields come back absent or null, not empty in Okta; args that match on "
-                "fields (q, some filters) are refused."
+                "fields come back absent or null, not empty in Okta. Args that match on "
+                "fields (q, reviewed filters) or raise sensitivity are refused."
             )
         if grant in self._engine.unavailable:
             lines.append(f"Unavailable: {UNAVAILABLE}.")
@@ -326,3 +328,17 @@ def _shape(arguments: object, keys: tuple[str, ...], *, required: tuple[str, ...
     if missing:
         return f"missing required argument {', '.join(missing)}"
     return None
+
+
+def _returned(fields: FieldLimit) -> Callable[[str], bool]:
+    """Whether a view column comes back with something under `fields`: it is a returned field,
+    under one, or holds one (a column `profile` under a limit `profile.name`). Ignoring case,
+    as `limit_fields` matches."""
+
+    def returned(column: str) -> bool:
+        keys = tuple(column.lower().split("."))
+        return covered(column, fields) or any(
+            tuple(k.lower() for k in f[: len(keys)]) == keys for f in fields
+        )
+
+    return returned

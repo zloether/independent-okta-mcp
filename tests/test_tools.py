@@ -473,6 +473,22 @@ def test_help_names_the_roles_field_limit(registry: Registry, okta: Okta) -> Non
     assert lines[-1].startswith(
         "Fields: your roles return only these fields of each result: id, profile.name."
     )
+    # The view line shows what the limit returns and names the columns that come back null.
+    assert "Default view: id,profile.name (null under your field limit: type)" in lines
     # No line where there is no limit.
     out = t.help(who(READERS), "okta_groups", "get")
     assert isinstance(out, Text) and "Fields:" not in out.text
+
+
+def test_a_view_column_holding_a_returned_field_counts_as_returned(
+    registry: Registry, okta: Okta
+) -> None:
+    roles = copy.deepcopy(ROLES)
+    roles["reader"]["fields"] = {"groups": {"list": ["ID", "profile.name.first"]}}
+    out = build(registry, okta, roles=roles).help(who(READERS), "okta_groups", "list")
+    assert isinstance(out, Text)
+    assert "Default view: id,profile.name (null under your field limit: type)" in out.text
+    roles["reader"]["fields"] = {"groups": {"list": ["description"]}}
+    out = build(registry, okta, roles=roles).help(who(READERS), "okta_groups", "list")
+    assert isinstance(out, Text)
+    assert "Default view: (none) (null under your field limit: id,type,profile.name)" in out.text

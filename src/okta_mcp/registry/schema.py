@@ -6,7 +6,7 @@ and is the one source for the synopsis, `okta_help` text (T1 D11) and validation
 
 import copy
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
 from jsonschema import Draft202012Validator, SchemaError, ValidationError, validators
@@ -173,8 +173,10 @@ def synopsis(name: str, summary: str, schema: Mapping[str, Any], errors: list[st
     return line
 
 
-def help_text(command: "Command") -> str:
-    """Compact text help for `okta_help` (T1 D11): every constraint, none of the JSON."""
+def help_text(command: "Command", returned: Callable[[str], bool] | None = None) -> str:
+    """Compact text help for `okta_help` (T1 D11): every constraint, none of the JSON.
+    `returned` says whether a view column is one the caller's field limit returns; the view
+    line then shows only those and names the rest, which always come back `null`."""
     entry, schema = command.entry, command.schema
     props = cast(Mapping[str, Mapping[str, Any]], schema["properties"])
     kind = ""
@@ -211,7 +213,12 @@ def help_text(command: "Command") -> str:
     if either := _either(schema):
         lines.append(f"Exactly one of: {', '.join(either)}")
     if entry.view is not None:
-        lines.append(f"Default view: {','.join(entry.view)}")
+        shown = [c for c in entry.view if returned is None or returned(c)]
+        hidden = [c for c in entry.view if c not in shown]
+        line = f"Default view: {','.join(shown) or '(none)'}"
+        if hidden:
+            line += f" (null under your field limit: {','.join(hidden)})"
+        lines.append(line)
     return "\n".join(lines)
 
 

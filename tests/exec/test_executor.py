@@ -1448,7 +1448,8 @@ async def test_a_star_role_under_a_limit_is_told_the_returned_fields(
     args = {"search": 'profile.name sw "a"'}
     out = failed(await run(ex, who(READERS), "groups", "list", args=args), Code.FORBIDDEN_BY_POLICY)
     assert out.message == (
-        f"{FORBIDDEN}; expressions may name only returned fields or attributes under them: id, type"
+        f"{FORBIDDEN}; expressions may name only returned fields, or attributes under them that "
+        "results don't redact: id, type"
     )
 
 

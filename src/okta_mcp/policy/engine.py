@@ -214,8 +214,10 @@ class Engine:
             for grant in permitted:
                 allowing = [r for r in roles if grant in r.allow]
                 if all(grant in r.fields for r in allowing):
+                    # Paths match ignoring case: keep each once, as first spelt.
                     paths = (p for r in allowing for p in r.fields[grant])
-                    fields[grant] = tuple(dict.fromkeys(paths))
+                    unique = {tuple(k.lower() for k in p): p for p in reversed(list(paths))}
+                    fields[grant] = tuple(reversed(unique.values()))
             cached = _Effective(
                 permitted=permitted,
                 raised=frozenset[Grant]().union(*(r.allow_raised for r in roles)) - deny,

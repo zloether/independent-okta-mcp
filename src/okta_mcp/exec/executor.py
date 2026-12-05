@@ -211,7 +211,10 @@ def searchable(engine: Engine, principal: Principal, command: Command) -> str:
     elif "*" in names:
         if fields is not None:
             within = ", ".join(".".join(p) for p in fields)
-            return f"expressions may name only returned fields or attributes under them: {within}"
+            return (
+                "expressions may name only returned fields, or attributes under them that "
+                f"results don't redact: {within}"
+            )
         if limited:
             return "expressions may name attributes that results don't redact" + note
         return "expressions may name any attribute that results don't redact"
