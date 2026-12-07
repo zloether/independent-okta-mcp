@@ -195,11 +195,14 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     shortname: dict[str, Any] = {}
     short_skip: list[dict[str, str]] = []
     if (short := _shortname(user)) is not None:
-        typed, cut, why = await _shortname_events(ctx, user, short, since, until)
+        typed, cut, start, why = await _shortname_events(ctx, user, short, since, until, now)
         if why is not None:
             short_skip.append({"check": "ambiguous_shortname", "reason": why})
+        if start is not None and start > since:
+            # Searched over less than the window: say so, so none isn't read as none at all.
+            shortname["shortname_since"] = _iso(start)
         if typed:
-            shortname = {"shortname_events": len(typed), "shortname_truncated": cut}
+            shortname |= {"shortname_events": len(typed), "shortname_truncated": cut}
             groups["ambiguous_shortname"] = _Group("ambiguous_shortname", typed)
     result: dict[str, Any] = {
         "user": _user(user),
@@ -906,18 +909,24 @@ def _short_since(user: Mapping[str, Any], since: datetime) -> datetime | None:
 
 
 async def _shortname_events(
-    ctx: Context, user: Mapping[str, Any], short: str, since: datetime, until: datetime | None
-) -> tuple[list[_Event], bool, str | None]:
-    """(events, cut, why not read): its own small read, so another user's (or a spray's)
-    events can't crowd out the user's; a failure leaves the rest of the result standing."""
+    ctx: Context,
+    user: Mapping[str, Any],
+    short: str,
+    since: datetime,
+    until: datetime | None,
+    now: datetime,
+) -> tuple[list[_Event], bool, datetime | None, str | None]:
+    """(events, cut, where the search started, why not read): its own small read, so another
+    user's (or a spray's) events can't crowd out the user's; a failed read leaves the rest of
+    the result standing, but a contract bug (`RuntimeError`, design §5.6) still fails it."""
     if ctx.users_rechecked:
         # Embedded mode's per-user grant: the events may be a user outside it.
-        return [], False, "not read under a per-user grant"
+        return [], False, None, "not read under a per-user grant"
     start = _short_since(user, since)
     if start is None:
-        return [], False, "the user has no created or lastUpdated time"
-    if until is not None and start >= until:
-        return [], False, "the user changed after the window"
+        return [], False, None, "the user has no created or lastUpdated time"
+    if start >= (until or now):
+        return [], False, start, "the user changed after the window"
     try:
         raw, cut = await ctx.items(
             "listLogEvents",
@@ -926,14 +935,16 @@ async def _shortname_events(
             max_items=_SHORT_MAX,
         )
     except Unavailable as e:
-        return [], False, f"the service app needs {e.needs}"
+        return [], False, start, f"the service app needs {e.needs}"
     except (UpstreamError, PaginationError, RateLimited) as e:
-        return [], False, str(e)
+        return [], False, start, str(e)
+    except RuntimeError:
+        raise
     except Exception as e:
         log_internal(_log, "diagnostics login-failures ambiguous_shortname", e)
-        return [], False, INTERNAL
+        return [], False, start, INTERNAL
     events = [e for e in (_event(x) for x in raw) if e is not None]
-    return _typed(events, short, start), cut, None
+    return _typed(events, short, start), cut, start, None
 
 
 def _typed(events: list[_Event], short: str, start: datetime) -> list[_Event]:

@@ -370,6 +370,8 @@ async def test_a_shared_shortname_s_failures_are_their_own_cause(ex: Executor, o
     assert found["reasons"] == {"VERIFICATION_ERROR": 2}
     assert out["window"]["events_about_user"] == 0
     assert out["window"]["shortname_events"] == 2
+    # Searched over less than the window, and said.
+    assert out["window"]["shortname_since"] == "2026-11-14T00:00:00.000Z"
     # Not the most likely cause: a note after the user's own headline.
     assert out["headline"].startswith("No failed sign-ins for this user in the window.")
     assert "Also 2 failed sign-ins typed this user's shortname" in out["headline"]
@@ -423,7 +425,20 @@ async def test_a_failed_shortname_read_keeps_the_user_s_causes(ex: Executor, org
     out = await diagnose(ex)
     assert cause(out, "invalid_credentials")["count"] == 1
     (row,) = [x for x in out["skipped"] if x["check"] == "ambiguous_shortname"]
-    assert row["reason"]
+    assert row["reason"] != lf.INTERNAL and "rate limit" in row["reason"].lower()
+    # The cut-free start wasn't later than the window's: no shortname_since.
+    assert "shortname_since" not in out["window"]
+
+
+@pytest.mark.anyio
+async def test_a_user_changed_just_now_isn_t_searched(ex: Executor, org: Org) -> None:
+    # No `until`, and Okta's clock a little ahead of the server's: no query from the future.
+    org.user["lastUpdated"] = "2099-01-01T00:00:00.000Z"
+    out = await diagnose(ex)
+    assert org.paths.count("/api/v1/logs") == 1
+    assert {"check": "ambiguous_shortname", "reason": "the user changed after the window"} in out[
+        "skipped"
+    ]
 
 
 @pytest.mark.anyio
