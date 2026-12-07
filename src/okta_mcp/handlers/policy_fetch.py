@@ -93,6 +93,17 @@ class DenialGroup:
         return out
 
 
+def app_ref(target: Mapping[str, Any]) -> dict[str, Any]:
+    """An `AppInstance` event target as `id`, `name` and `type`. Okta records the app's label
+    in `alternateId` and its type ("Bookmark App", "OpenID Connect Client") in `displayName`."""
+    out: dict[str, Any] = {}
+    for key, source in (("id", "id"), ("name", "alternateId"), ("type", "displayName")):
+        # Okta sometimes records "unknown" for a label it couldn't resolve: no name, not that.
+        if (value := _s(target.get(source))) and not (key == "name" and value == "unknown"):
+            out[key] = pe.clip(value)
+    return out
+
+
 def denial_groups(events: Sequence[Mapping[str, Any]]) -> list[DenialGroup]:
     """DENYs grouped by the rules they name and their app, newest group first."""
     groups: dict[tuple[tuple[str, ...], str | None], DenialGroup] = {}
@@ -103,6 +114,14 @@ def denial_groups(events: Sequence[Mapping[str, Any]]) -> list[DenialGroup]:
         key = (rules, _s(app.get("id")) if app else None)
         if key not in groups:
             groups[key] = DenialGroup([], rules, app)
+        elif (
+            app is not None
+            and "name" not in app_ref(groups[key].app or {})
+            and "name" in app_ref(app)
+        ):
+            # The newest event may not have recorded the app's label; an older one may have.
+            # Only the label is taken: the rest stays the evaluated event's.
+            groups[key].app = {**(groups[key].app or {}), "alternateId": app["alternateId"]}
         groups[key].events.append(e)
     return list(groups.values())
 
@@ -505,9 +524,7 @@ def _evaluate_group(
         "last_seen": event.get("published"),
     }
     if group.app is not None:
-        out["app"] = {
-            k: pe.clip(group.app.get(k)) for k in ("id", "displayName") if group.app.get(k)
-        }
+        out["app"] = app_ref(group.app)
     out["rules"] = [pe.diagnose_rule(p, rs, r, denial, facts) for p, rs, r in resolved]
     if unresolved:
         out["unresolved"] = unresolved

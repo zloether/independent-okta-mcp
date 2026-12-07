@@ -33,7 +33,7 @@ from typing import Any, cast
 import anyio
 
 from okta_mcp.exec.composite import Context, Unavailable
-from okta_mcp.exec.resolve import USER_ID
+from okta_mcp.exec.resolve import NOT_FOUND, USER_ID, NotFound
 from okta_mcp.handlers import device_eval, policy_fetch
 from okta_mcp.handlers import policy_eval as pe
 from okta_mcp.logs import log_internal
@@ -100,6 +100,18 @@ CAUSES: Mapping[str, tuple[int, str]] = {
     "invalid_credentials": (10, "wrong password or credential"),
     "oauth_token_error": (11, "an app's token request for the user failed"),
     "other": (12, "another failure; see reasons"),
+    "ambiguous_shortname": (
+        15,
+        "sign-ins typed this user's shortname (the login before '@'), and Okta couldn't match "
+        "it to one account, usually because another user shares it: they may be this user's "
+        "or another's (only those since the user last changed, exact case); signing in with "
+        "the full login works",
+    ),
+    "unknown_user": (
+        13,
+        "no Okta user has this login: sign-ins named an account that doesn't exist (a typo, "
+        "an old or renamed login, or someone guessing)",
+    ),
 }
 
 # The attributes each cause's group carries ("only the relevant ones").
@@ -118,6 +130,10 @@ _ATTRS: Mapping[str, frozenset[str]] = {
     "invalid_credentials": frozenset({"credential_types", "ips"}),
     "oauth_token_error": frozenset({"clients", "apps"}),
     "other": frozenset({"apps", "ips"}),
+    "unknown_user": frozenset({"ips", "user_agents", "apps"}),
+    # Counts, times and reasons only: the events may be another user's (design §5.6: never
+    # other users' data).
+    "ambiguous_shortname": frozenset(),
 }
 
 _STATUS_NOTES: Mapping[str, str] = {
@@ -156,18 +172,63 @@ def _now() -> datetime:
 async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     now = _now()
     since, until = _window(args, now)
-    user = await ctx.user("user", args["user"])
+    try:
+        user = await ctx.user("user", args["user"])
+    except NotFound:
+        login = _searchable_login(args["user"])
+        if login is None or ctx.users_rechecked:
+            raise
+        return _fit(await _unknown_user(ctx, login, since, until), ctx.max_bytes)
     uid = user.get("id")
     if not isinstance(uid, str) or not USER_ID.fullmatch(uid):
         raise RuntimeError("the resolver returned a user without a valid ID")
-    events, more = await ctx.items(
-        "listLogEvents",
-        params=_log_params(uid, since, until),
-        mode="link",
-        max_items=MAX_EVENTS,
-    )
+    # The shortname's own small read runs alongside the user's, so another user's (or a
+    # spray's) events can't crowd out the user's, and it costs no extra round trip.
+    read: dict[str, Any] = {}
+    short = _shortname(user)
+
+    # Each task keeps its own exception, raised as is below: a task group would wrap it in an
+    # ExceptionGroup, which the executor's error mapping (rate limits, Okta errors) can't see.
+    failed: list[Exception] = []
+
+    async def users_own() -> None:
+        try:
+            read["own"] = await ctx.items(
+                "listLogEvents",
+                params=_log_params(uid, since, until),
+                mode="link",
+                max_items=MAX_EVENTS,
+            )
+        except Exception as e:
+            failed.append(e)
+
+    async def typed_short(short: str) -> None:
+        try:
+            read["short"] = await _shortname_events(ctx, user, short, since, until, now)
+        except Exception as e:
+            failed.append(e)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(users_own)
+        if short is not None:
+            tg.start_soon(typed_short, short)
+    if failed:
+        raise failed[0]
+    events, more = read["own"]
     about = [e for e in (_event(x) for x in events) if e is not None and _about(e, uid)]
     groups = _group(about)
+    shortname: dict[str, Any] = {}
+    short_skip: list[dict[str, str]] = []
+    if "short" in read:
+        typed, cut, start, why = read["short"]
+        if why is not None:
+            short_skip.append({"check": "ambiguous_shortname", "reason": why})
+        if start is not None and start > since:
+            # Searched over less than the window: say so, so none isn't read as none at all.
+            shortname["shortname_since"] = _iso(start)
+        if typed:
+            shortname |= {"shortname_events": len(typed), "shortname_truncated": cut}
+            groups["ambiguous_shortname"] = _Group("ambiguous_shortname", typed)
     result: dict[str, Any] = {
         "user": _user(user),
         "window": {
@@ -176,10 +237,11 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
             "events_read": len(events),
             "events_about_user": len(about),
             "truncated": more,
-        },
+        }
+        | shortname,
     }
     checks: list[dict[str, Any]] = [_status_check(user)]
-    skipped: list[dict[str, str]] = []
+    skipped: list[dict[str, str]] = short_skip
     shared: dict[str, Any] = {"app_labels": {}}
     # Slice 2: the policies behind the denials, and the password policy behind password causes.
     # Its first wave runs alongside the follow-ups; only its second waits for their enrollments.
@@ -217,16 +279,16 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     async with anyio.create_task_group() as tg:
         tg.start_soon(follow)
         tg.start_soon(policies)
-        tg.start_soon(_deny_labels, ctx, groups, shared["app_labels"])
     evaluations, password, missing = cast(
         tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, str]], found["value"]
     )
     result["causes"] = [g.render() for g in sorted(groups.values(), key=_order)]
-    # The label read from the app, over the type name an event gives it.
-    for c in result["causes"]:
-        for app in c.get("apps", ()):
-            if label := shared["app_labels"].get(app["id"]):
-                app["name"] = label
+    # The label an assignment check read now, over the one the event recorded.
+    apps = [a for c in result["causes"] for a in c.get("apps", ())]
+    apps += [e["app"] for e in evaluations if "app" in e]
+    for app in apps:
+        if label := shared["app_labels"].get(app.get("id")):
+            app["name"] = label
     result["checks"] = checks
     if evaluations:
         result["policy_evaluation"] = evaluations
@@ -237,7 +299,16 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     ]
     if skipped:
         result["skipped"] = skipped
-    result["headline"] = _headline(user, groups, evaluations)
+    own = {c: g for c, g in groups.items() if c != "ambiguous_shortname"}
+    result["headline"] = _headline(user, own, evaluations)
+    if typed_group := groups.get("ambiguous_shortname"):
+        n = len(typed_group.events)
+        at_least = "at least " if shortname.get("shortname_truncated") else ""
+        result["headline"] += (
+            f" Also {at_least}{n} failed sign-in{'s' if n != 1 else ''} typed this user's"
+            " shortname, which Okta couldn't match to one account (another user may share"
+            " it): they may not be this user's."
+        )
     result["notes"] = [
         "Attributes come from the events, as recorded when they happened; checks, policies and "
         "rules are read as they are now (see changed_after_event).",
@@ -502,7 +573,14 @@ def _ips(events: list[_Event]) -> list[dict[str, Any]]:
 
 
 def _apps(events: list[_Event]) -> list[dict[str, Any]]:
-    return _target_rows(events, lambda t: t == "AppInstance", ("signOnModeEvaluationResult",))
+    # Okta records an app's label in `alternateId` and its type in `displayName`.
+    return _target_rows(
+        events,
+        lambda t: t == "AppInstance",
+        ("signOnModeEvaluationResult",),
+        name="alternateId",
+        kind="displayName",
+    )
 
 
 def _idps(events: list[_Event]) -> list[dict[str, Any]]:
@@ -554,37 +632,99 @@ def _policies(events: list[_Event]) -> list[dict[str, Any]]:
     return [rows[k] | {"count": n} for k, n in counts.most_common(_POLICIES_SHOWN)]
 
 
+_UNKNOWN_PROVIDER = "unknown"
+"""An integrator error whose provider isn't named (text that isn't a JSON object)."""
+_DEVICE_TRACKED = ("name", *_DEVICE_FIELDS)
+"""What a device row reports when it differed between the device's events."""
+
+
 def _devices(events: list[_Event]) -> list[dict[str, Any]]:
+    """One row per device: by its ID, or, when no event names one, by its attributes and
+    integrator errors. Each field comes from the newest event that recorded it; `changed`
+    names the fields recorded with different values; `integrator_errors` merges the events',
+    with `integrator_error_events` when only some of them carried one."""
+    newest_first = sorted(
+        events,
+        key=lambda e: e.published.timestamp() if e.published else float("-inf"),
+        reverse=True,
+    )
     counts: Counter[str] = Counter()
     rows: dict[str, dict[str, Any]] = {}
-    for e in events:
-        row: dict[str, Any] = {}
-        for t in _targets(e.raw):
-            if t.get("type") == "UDDevice":
-                row["id"] = _cap(_str(t.get("id"))) or None
-                row["name"] = _cap(_str(t.get("displayName"))) or None
-                break
-        device = e.raw.get("device")
-        if isinstance(device, dict):
-            d = cast(dict[str, Any], device)
-            row.setdefault("id", _cap(_str(d.get("id"))) or None)
-            row.setdefault("name", _cap(_str(d.get("name"))) or None)
-            for name in _DEVICE_FIELDS:
-                value = _scalar(d.get(name))
-                if value is not None:
-                    row[name] = value
-            # Integrators (osquery, EDR) that returned an error instead of a signal: it fails
-            # the assurance checks that read that provider, so the provider is named.
-            errors = device_eval.provider_errors(d.get("device_integrator"))
-            if providers := sorted(errors.keys() - {device_eval.ATTESTATION}):
-                row["integrator_errors"] = [_cap(p) or "unknown" for p in providers][:_TOP]
-        row = {k: v for k, v in row.items() if v is not None}
-        if not row:
+    seen: dict[str, dict[str, set[str]]] = {}
+    errored: Counter[str] = Counter()
+    for e in newest_first:
+        row, errors, name_from = _device_row(e)
+        if not row and not errors:
             continue
-        key = str(sorted(row.items()))
+        key = f"id:{row['id']}" if "id" in row else repr((sorted(row.items()), errors))
         counts[key] += 1
-        rows.setdefault(key, row)
-    return [rows[k] | {"count": n} for k, n in counts.most_common(_TOP)]
+        errored[key] += bool(errors)
+        out = rows.setdefault(key, {})
+        for name, value in row.items():
+            out.setdefault(name, value)
+        if errors:
+            merged = set(out.get("integrator_errors", ())) | set(errors)
+            out["integrator_errors"] = _provider_order(merged)[:_TOP]
+        values = seen.setdefault(key, {})
+        for name in _DEVICE_TRACKED:
+            if name in row:
+                # A name is compared only with names from the same field: the target's
+                # displayName and the device block's name may format one device differently.
+                # So a rename seen only across the two fields isn't reported (accepted).
+                field = f"name@{name_from}" if name == "name" else name
+                values.setdefault(field, set()).add(repr(row[name]))
+    result: list[dict[str, Any]] = []
+    for key, n in counts.most_common(_TOP):
+        row = rows[key] | {"count": n}
+        tracked = seen[key]
+        changed = [
+            f
+            for f in _DEVICE_TRACKED
+            if any(len(v) > 1 for k, v in tracked.items() if k == f or k.startswith(f"{f}@"))
+        ]
+        if changed:
+            row["changed"] = changed
+        if 0 < errored[key] < n:
+            row["integrator_error_events"] = errored[key]
+        result.append(row)
+    return result
+
+
+def _provider_order(providers: Iterable[str]) -> list[str]:
+    """Unnamed first, then by name, so a cap never drops the error with no provider."""
+    return sorted(providers, key=lambda p: (p != _UNKNOWN_PROVIDER, p))
+
+
+def _device_row(e: _Event) -> tuple[dict[str, Any], list[str], str]:
+    """The device an event names: its attributes, and the integrators (osquery, EDR) that
+    returned an error instead of a signal, which fails the assurance checks that read them; and
+    which field the name came from (`target` or `device`)."""
+    row: dict[str, Any] = {}
+    name_from = "target"
+    for t in _targets(e.raw):
+        if t.get("type") == "UDDevice":
+            for key, source in (("id", "id"), ("name", "displayName")):
+                if value := _cap(_str(t.get(source))):
+                    row[key] = value
+            break
+    errors: list[str] = []
+    device = e.raw.get("device")
+    if isinstance(device, dict):
+        d = cast(dict[str, Any], device)
+        for key in ("id", "name"):
+            if key not in row and (value := _cap(_str(d.get(key)))):
+                row[key] = value
+                if key == "name":
+                    name_from = "device"
+        for name in _DEVICE_FIELDS:
+            value = _scalar(d.get(name))
+            if value is not None:
+                row[name] = value
+        found = device_eval.provider_errors(d.get("device_integrator"))
+        errors = _provider_order(
+            {_cap(p) or _UNKNOWN_PROVIDER for p in found.keys() - {device_eval.ATTESTATION}}
+        )
+    return row, errors, name_from
 
 
 def _user_agents(events: list[_Event]) -> list[dict[str, Any]]:
@@ -692,29 +832,238 @@ _EXTRACT: Mapping[str, Callable[[list[_Event]], Any]] = {
 
 
 def _target_rows(
-    events: list[_Event], kind: Callable[[str], bool], details: tuple[str, ...]
+    events: list[_Event],
+    of_type: Callable[[str], bool],
+    details: tuple[str, ...],
+    *,
+    name: str = "displayName",
+    kind: str | None = None,
 ) -> list[dict[str, Any]]:
+    """Counted targets of the types `of_type` accepts: `name` (and `kind`, as `type`) are the
+    target keys their name (and type name) are read from."""
     counts: Counter[str] = Counter()
     rows: dict[str, dict[str, Any]] = {}
     for e in events:
         for t in _targets(e.raw):
-            if not kind(_str(t.get("type"))):
+            if not of_type(_str(t.get("type"))):
                 continue
             target_id = _cap(_str(t.get("id")))
             if not target_id:
                 continue
             counts[target_id] += 1
-            if target_id not in rows:
-                row: dict[str, Any] = {"id": target_id}
-                if name := _cap(_str(t.get("displayName"))):
-                    row["name"] = name
-                detail = t.get("detailEntry")
-                if isinstance(detail, dict):
-                    for key in details:
-                        if value := _cap(_str(cast(dict[str, Any], detail).get(key))):
-                            row[key] = value
-                rows[target_id] = row
+            label = _cap(_str(t.get(name)))
+            if name == "alternateId" and label == "unknown":
+                label = ""  # Okta's placeholder for an app label it didn't record
+            if target_id in rows:
+                # The first event may not have recorded the name; another may have.
+                found = rows[target_id]
+                if label and "name" not in found:
+                    found["name"] = label
+                type_name = _cap(_str(t.get(kind))) if kind is not None else ""
+                if type_name and "type" not in found:
+                    found["type"] = type_name
+                continue
+            row: dict[str, Any] = {"id": target_id}
+            if label:
+                row["name"] = label
+            if kind is not None and (type_name := _cap(_str(t.get(kind)))):
+                row["type"] = type_name
+            detail = t.get("detailEntry")
+            if isinstance(detail, dict):
+                for key in details:
+                    if value := _cap(_str(cast(dict[str, Any], detail).get(key))):
+                        row[key] = value
+            rows[target_id] = row
     return [rows[k] | {"count": n} for k, n in counts.most_common(_TOP)]
+
+
+# --- a login no user has -----------------------------------------------------------------
+
+_UNKNOWN_ACTOR = "unknown"
+"""`actor.id` of a sign-in that named a login no user has."""
+_LOCAL_PART = r'[^@\s"\\\x00-\x1f\x7f]+'
+_DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+_EMAIL_LOGIN = re.compile(
+    rf"{_LOCAL_PART}@(?:{_DOMAIN_LABEL}\.)+(?:[A-Za-z]{{2,}}|[Xx][Nn]--{_DOMAIN_LABEL})"
+)
+"""An email address: a local part without a quote, backslash, space or control character,
+and an ASCII domain of letter, digit and hyphen labels ending in a top-level domain of 2+
+letters or a punycode one (`xn--…`); a Unicode domain must be given in punycode.
+Passwords that happen to have that shape (`Welcome@123.abc`) still pass: accepted residual."""
+
+
+def _searchable_login(value: object) -> str | None:
+    """`value` if the System Log may be searched for it as a typed login: email-shaped, so a
+    password typed into the username box (which Okta logs as the actor's alternateId) can't be
+    tested against the log, and a login shortname (`alice`, which Okta attributes to the real
+    user) isn't reported as having no failures; and safe inside the filter's quotes (the arg's
+    `maxLength` bounds it). Otherwise None, and the call stays `not_found`."""
+    if not isinstance(value, str):
+        return None
+    return value if _EMAIL_LOGIN.fullmatch(value) else None
+
+
+_SHORTNAME = re.compile(_LOCAL_PART)
+"""A login's part before '@' that may go inside the filter's quotes."""
+
+
+def _shortname(user: Mapping[str, Any]) -> str | None:
+    """The user's shortname, the login before '@', which Okta also accepts at sign-in when no
+    other user has it; None for a login without '@' or one that can't be quoted safely. It
+    comes from the user's own login, never from the caller."""
+    login = _at(user, "profile.login")
+    if not isinstance(login, str) or "@" not in login:
+        return None
+    short = login.split("@", 1)[0]
+    return short if _SHORTNAME.fullmatch(short) else None
+
+
+_SHORT_MAX = 50
+"""Newest shortname events read: counts and times only, so a few suffice."""
+_SHORT_PAGE = str(_SHORT_MAX + 1)
+
+
+def _short_since(user: Mapping[str, Any], since: datetime) -> datetime | None:
+    """Where the shortname search starts: not before the user last changed (`created` or
+    `lastUpdated`, the later), or None if either is missing. The login may have been set then:
+    a caller who can create or rename a user picks the string, and earlier sign-ins that typed
+    it matched no user, so they may be a password typed as a username (security review)."""
+    created, updated = _time(user.get("created")), _time(user.get("lastUpdated"))
+    if created is None or updated is None:
+        return None
+    return max(since, created, updated)
+
+
+async def _shortname_events(
+    ctx: Context,
+    user: Mapping[str, Any],
+    short: str,
+    since: datetime,
+    until: datetime | None,
+    now: datetime,
+) -> tuple[list[_Event], bool, datetime | None, str | None]:
+    """(events, cut, where the search started, why not read): its own small read, so another
+    user's (or a spray's) events can't crowd out the user's; a failed read leaves the rest of
+    the result standing, but a contract bug (`RuntimeError`, design §5.6) still fails it."""
+    if ctx.users_rechecked:
+        # Embedded mode's per-user grant: the events may be a user outside it.
+        return [], False, None, "not read under a per-user grant"
+    start = _short_since(user, since)
+    if start is None:
+        return [], False, None, "the user has no created or lastUpdated time"
+    if start >= (until or now):
+        return [], False, start, "the user changed after the window"
+    try:
+        raw, cut = await ctx.items(
+            "listLogEvents",
+            params=_unknown_params(short, start, until, page=_SHORT_PAGE),
+            mode="link",
+            max_items=_SHORT_MAX,
+        )
+    except Unavailable as e:
+        return [], False, start, f"the service app needs {e.needs}"
+    except (UpstreamError, PaginationError, RateLimited) as e:
+        return [], False, start, str(e)
+    except RuntimeError:
+        raise
+    except Exception as e:
+        log_internal(_log, "diagnostics login-failures ambiguous_shortname", e)
+        return [], False, start, INTERNAL
+    events = [e for e in (_event(x) for x in raw) if e is not None]
+    return _typed(events, short, start), cut, start, None
+
+
+def _typed(events: list[_Event], short: str, start: datetime) -> list[_Event]:
+    """Failed sign-ins Okta couldn't match to a user that typed `short`: Okta logs a shortname
+    it resolves under the user (with the full login), so these are the ones it couldn't,
+    usually because another user shares the shortname (checked live 2026-12-07). Only those
+    published from `start` (the query's own bound, checked again; no time, not counted)."""
+    typed = [
+        e
+        for e in events
+        if _unknown_about(e, short) and e.published is not None and e.published >= start
+    ]
+    twice = _counted_twice(typed)
+    return [e for i, e in enumerate(typed) if i not in twice]
+
+
+def _unknown_params(
+    login: str, since: datetime, until: datetime | None, *, page: str = _PAGE
+) -> dict[str, str]:
+    # `login` passed `_searchable_login` or `_SHORTNAME`; checked again here (both refuse a
+    # quote and a backslash, which would break out of the quoted value).
+    if not (_EMAIL_LOGIN.fullmatch(login) or _SHORTNAME.fullmatch(login)):
+        raise RuntimeError("an unquotable login reached the log filter")
+    params = {
+        "filter": (
+            f'actor.id eq "{_UNKNOWN_ACTOR}" and actor.alternateId eq "{login}" '
+            'and (outcome.result eq "FAILURE" or outcome.result eq "DENY") '
+            f"and ({' or '.join(f'eventType sw "{t}"' for t in _SIGN_IN)})"
+        ),
+        "since": _iso(since),
+        "sortOrder": "DESCENDING",
+        "limit": page,
+    }
+    if until is not None:
+        params["until"] = _iso(until)
+    return params
+
+
+def _unknown_about(e: _Event, login: str) -> bool:
+    """A failed sign-in step by no user that named `login`, exactly as the filter matched it
+    (Okta's `eq` is case-sensitive here), so nothing else Okta returns is counted."""
+    return (
+        _at(e.raw, "actor.id") == _UNKNOWN_ACTOR
+        and _at(e.raw, "actor.alternateId") == login
+        and e.result in ("FAILURE", "DENY")
+        and e.event_type.startswith(_SIGN_IN)
+    )
+
+
+async def _unknown_user(
+    ctx: Context, login: str, since: datetime, until: datetime | None
+) -> dict[str, Any]:
+    """The answer for a login no user has: the failed sign-ins that named it, if any. Only
+    events Okta attributes to no user (`actor.id` "unknown") are read, so a deleted user's own
+    history isn't."""
+    events, more = await ctx.items(
+        "listLogEvents",
+        params=_unknown_params(login, since, until),
+        mode="link",
+        max_items=MAX_EVENTS,
+    )
+    about = [e for e in (_event(x) for x in events) if e is not None and _unknown_about(e, login)]
+    twice = _counted_twice(about)
+    about = [e for i, e in enumerate(about) if i not in twice]
+    group = _Group("unknown_user", about)
+    n = len(about)
+    if n:
+        headline = (
+            f"No user has this exact login: {'at least ' if more else ''}{n} failed "
+            f"sign-in{'s' if n != 1 else ''} named it in "
+            "the window (a typo, an old or renamed login, or someone guessing)."
+        )
+    else:
+        headline = "No user has this exact login, and no failed sign-in named it in the window."
+    return {
+        "user": {"found": False},
+        "window": {
+            "since": _iso(since),
+            "until": _iso(until) if until else None,
+            "events_read": len(events),
+            "events_about_user": n,
+            "truncated": more,
+        },
+        "causes": [group.render()] if about else [],
+        "checks": [{"check": "user_exists", "actual": NOT_FOUND, "pass": False}],
+        "headline": headline,
+        "notes": [
+            'Only failed sign-ins Okta attributes to no user are read (actor.id "unknown"); '
+            "a deleted user's own history isn't.",
+            "Okta matches the login exactly, case included: a sign-in that typed it in another "
+            "case isn't counted.",
+        ],
+    }
 
 
 # --- user state and follow-ups -----------------------------------------------------------
@@ -804,35 +1153,6 @@ def _assignment_apps(groups: Mapping[str, _Group]) -> list[dict[str, Any]]:
     return apps[:_APPS_CHECKED]
 
 
-async def _deny_labels(ctx: Context, groups: Mapping[str, _Group], labels: dict[str, str]) -> None:
-    """Labels of the apps behind denials, whose events name only the app's type. Best effort:
-    an app that can't be read keeps the event's name. Not-assigned apps are read by their check."""
-    events = [
-        e
-        for c in ("sign_on_policy_deny", "other_policy_deny")
-        if c in groups
-        for e in groups[c].events
-    ]
-    checked = {a["id"] for a in _assignment_apps(groups)}
-    ids = [a["id"] for a in _apps(events) if APP_ID.fullmatch(a["id"]) and a["id"] not in checked]
-
-    async def one(app_id: str) -> None:
-        try:
-            found = await ctx.get("getApplication", {"appId": app_id})
-        except (Unavailable, UpstreamError, RateLimited):
-            return
-        except Exception as e:
-            log_internal(_log, "diagnostics login-failures app label", e)
-            return
-        label = _at(found, "label")
-        if isinstance(label, str) and label:
-            labels[app_id] = _cap(label)
-
-    async with anyio.create_task_group() as tg:
-        for app_id in ids[:_APPS_CHECKED]:
-            tg.start_soon(one, app_id)
-
-
 def _assignment(
     ctx: Context, uid: str, app: Mapping[str, Any], labels: dict[str, str]
 ) -> Callable[[], Awaitable[dict[str, Any]]]:
@@ -840,9 +1160,9 @@ def _assignment(
         row: dict[str, Any] = {"check": "app_assignment", "app_id": app["id"]}
         if "name" in app:
             row["app_name"] = app["name"]
-        # The app first: its label (the event names only its type, e.g. "OpenID Connect
-        # Client"), its status, and whether it still exists, which the assignment's 404
-        # doesn't tell. Best effort: another error leaves the assignment check to run.
+        # The app first: its label now (the event's may predate a rename), its status, and
+        # whether it still exists, which the assignment's 404 doesn't tell. Best effort:
+        # another error leaves the assignment check to run.
         found: Any = None
         try:
             found = await ctx.get("getApplication", {"appId": app["id"]})
@@ -1016,7 +1336,7 @@ def _fit(result: dict[str, Any], max_bytes: int) -> dict[str, Any]:
             "user": {
                 k: v
                 for k, v in cast(dict[str, Any], result.get("user", {})).items()
-                if k in ("id", "status")
+                if k in ("id", "status", "found")
             },
             "causes": [
                 {k: c[k] for k in ("cause", "count") if k in c}

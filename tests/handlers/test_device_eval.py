@@ -114,6 +114,14 @@ def test_the_platform_falls_back_to_the_user_agent() -> None:
     assert row["check"] == "assurance 'Mac baseline': osVersion.minimum"  # applied, not skipped
 
 
+def test_an_iphone_s_user_agent_isn_t_a_mac() -> None:
+    # Found live: "Mac OS X (iPhone)" read as macOS applied a Mac policy, leaving its
+    # requirements undecided, when no listed policy covers the phone at all.
+    d = denial({"registered": None}, client={"userAgent": {"os": "Mac OS X (iPhone)"}})
+    (row,) = de.assurance([AID], d, facts(mac(osVersion={"minimum": "1"})))
+    assert row["pass"] is False and "covers this platform" in row["note"]
+
+
 @pytest.mark.parametrize(
     ("wanted", "actual", "expected"),
     [

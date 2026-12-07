@@ -1,6 +1,7 @@
 """What the evaluators of `diagnostics login-failures` share (plan 9.1): the facts a handler
 fetched, one denial, tri-state rows and the helpers that read untrusted Okta data. Pure."""
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -171,15 +172,21 @@ def either(groups: list[tuple[str, list[Row]]], check: str, required: str) -> li
     )
 
 
-_UA_OS = (
-    ("mac", "OSX"),
-    ("windows", "WINDOWS"),
-    ("ios", "IOS"),
-    ("iphone", "IOS"),
-    ("ipad", "IOS"),
-    ("android", "ANDROID"),
-    ("chrome", "CHROMEOS"),
-    ("linux", "LINUX"),
+_UA_OS = tuple(
+    (re.compile(rf"\b{word}"), name)
+    for word, name in (
+        # Mobile before "mac": Okta names an iPhone's user-agent OS "Mac OS X (iPhone)".
+        # At a word start, so "KaiOS" isn't iOS and "macOS" is still a Mac.
+        ("iphone", "IOS"),
+        ("ipad", "IOS"),
+        ("ipod", "IOS"),
+        ("ios", "IOS"),
+        ("android", "ANDROID"),
+        ("mac", "OSX"),
+        ("windows", "WINDOWS"),
+        ("chrome", "CHROMEOS"),
+        ("linux", "LINUX"),
+    )
 )
 _COND_OS = {"MACOS": "OSX", "MAC": "OSX", "CHROME_OS": "CHROMEOS"}
 
@@ -196,5 +203,5 @@ def device_os(d: "Denial") -> str:
     found = _COND_OS.get(name.upper(), name.upper()) if isinstance(name, str) else ""
     if not found:
         agent = str_of(at(d.event, "client.userAgent.os")).lower()
-        found = next((v for k, v in _UA_OS if k in agent), "")
+        found = next((v for k, v in _UA_OS if k.search(agent)), "")
     return found
