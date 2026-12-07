@@ -13,9 +13,9 @@ unlocks it):
 
 1. A wrong password typed with the user's shortname, which a second seeded user shares →
    `ambiguous_shortname`, diagnosed straight away (its search starts at the user's
-   `lastUpdated`, which the lockout case moves). Skipped, nothing sent, unless exactly the two
-   seeds share it and the sharer is PROVISIONED: otherwise the shortname may resolve to the
-   user and count toward its lockout
+   `lastUpdated`, which the lockout case moves). Nothing is sent unless exactly the two seeds
+   share it and the sharer is PROVISIONED (otherwise the shortname may resolve to the user and
+   count toward its lockout): skipped without the sharer, failed while it isn't activated
 2. A wrong password for a login no user has → `unknown_user` on that login
 3. Sign-in to an app the user isn't assigned to → `not_assigned`, named by the app's label
 4. Sign-in to an app whose authentication policy denies the user's group →
@@ -24,7 +24,8 @@ unlocks it):
 6. Wrong passwords up to the policy's lockout threshold → `invalid_credentials` and `locked_out`
 
 Only random wrong passwords are sent for cases 1 and 2, never the user's (their `Signin` holds
-a throwaway one). A `SigninError` fails its own case only.
+a throwaway one). A sign-in error (`SigninError`, an HTTP error) or the shortname case's
+failed diagnosis fails its own case only.
 
 Each case gets its own `since`/`until` window, in whole seconds that don't overlap, so one
 case's events can't satisfy another. The System Log lags, so each check polls until its cause
@@ -115,11 +116,11 @@ async def _client_id(call: Call, label: str) -> str:
     return client
 
 
-async def _shortname_shared(call: Call) -> bool:
+async def _shortname_shared(call: Call) -> str | None:
     """Exactly the test user and its seeded sharer have logins starting with the shortname
     and '@', and the sharer is PROVISIONED (the status Okta was seen to count; a STAGED one
     isn't checked): only then does Okta log a shortname sign-in under no user, so the wrong
-    password can't count toward the test user's lockout."""
+    password can't count toward the test user's lockout. None when so, else why not."""
     found = await call(
         "users",
         "list",
@@ -129,7 +130,12 @@ async def _shortname_shared(call: Call) -> bool:
     if not found.ok:
         pytest.exit(f"shortname sharer lookup failed ({found.code})", returncode=2)
     users = {r[0]: r[1] for r in found.body.get("rows", []) if len(r) == 2}
-    return users.keys() == {LOGIN, SHARER} and users[SHARER] == "PROVISIONED"
+    if users.keys() != {LOGIN, SHARER}:
+        return f"not exactly the test user and {SHARER} have the shortname ({len(users)} users)"
+    if users[SHARER] != "PROVISIONED":
+        # Seeded but not activated (infra README): a setup gap, so it fails, not skips.
+        return f"FAIL: the sharer is {users[SHARER]}, not PROVISIONED (activate it by hand)"
+    return None
 
 
 async def _lockout_attempts(call: Call) -> int:
@@ -164,7 +170,7 @@ async def cases(call: Call) -> dict[str, Case]:
     unassigned = await _client_id(call, f"{PREFIX}-signin-unassigned")
     deny = await _client_id(call, f"{PREFIX}-signin-deny")
     attempts = await _lockout_attempts(call)
-    shared = await _shortname_shared(call)
+    unshared = await _shortname_shared(call)
 
     out: dict[str, Case] = {}
     async with httpx2.AsyncClient(timeout=30) as http:
@@ -180,6 +186,9 @@ async def cases(call: Call) -> dict[str, Case]:
             except SigninError as e:
                 # Its message names IDX forms and keys only (`_signin`), never a value.
                 result, error = [], str(e)
+            except httpx2.HTTPError as e:
+                # The class only: an httpx message can hold a URL.
+                result, error = [], type(e).__name__
             outcomes = result if isinstance(result, list) else [result]
             # Then `until`, truncated down: past every request above, and not in the future.
             await anyio.sleep(2)
@@ -187,14 +196,19 @@ async def cases(call: Call) -> dict[str, Case]:
 
         # Never the user's password for another login: these only send random wrong ones.
         throwaway = secrets.token_urlsafe(18)
-        if shared:
+        if unshared is None:
             typed = Signin(http, os.environ["OKTA_ORG_URL"], SHORTNAME, throwaway)
             await case("ambiguous_shortname", 1, lambda: typed.wrong_passwords(mfa, 1))
             # Diagnosed now: its search starts at the user's `lastUpdated`, which the lockout
             # case below moves, so a later diagnosis would miss it.
             short = out["ambiguous_shortname"]
             if short.error is None:
-                short.found = await _causes(call, short, {"ambiguous_shortname"})
+                try:
+                    short.found = await _causes(call, short, {"ambiguous_shortname"})
+                except AssertionError as e:  # a failed diagnosis call fails this case only
+                    short.error = str(e)
+        else:
+            out["ambiguous_shortname"] = Case("", "", [], 0, error=unshared)
         nobody = Signin(http, os.environ["OKTA_ORG_URL"], NOBODY, throwaway)
         await case("unknown_user", 1, lambda: nobody.wrong_passwords(mfa, 1))
         out["unknown_user"].user = NOBODY
@@ -240,10 +254,13 @@ async def _causes(call: Call, case: Case, want: set[str]) -> dict[str, dict[str,
     ],
 )
 async def test_cause_named(call: Call, cases: dict[str, Case], name: str, want: set[str]) -> None:
-    if name not in cases:
-        pytest.skip(f"{name}: the shortname isn't shared by exactly the two seeded users")
     case = cases[name]
-    assert case.error is None, f"{name}: sign-in failed: {case.error}"
+    if case.error is not None and not case.since:
+        # The shortname case wasn't sent: a missing seed skips, an unactivated one fails.
+        if case.error.startswith("FAIL: "):
+            pytest.fail(f"{name}: {case.error.removeprefix('FAIL: ')}")
+        pytest.skip(f"{name}: {case.error}")
+    assert case.error is None, f"{name}: {case.error}"
     found = case.found if case.found is not None else await _causes(call, case, want)
     counts = {cause: c.get("count") for cause, c in found.items()}
     # Cause names, counts and Okta's message keys: fixed strings, never event values.
@@ -253,7 +270,8 @@ async def test_cause_named(call: Call, cases: dict[str, Case], name: str, want: 
     # One wrong password is one count, however many events Okta logs for it (9.1's pairing).
     if name == "locked_out":
         n = counts["invalid_credentials"]
-        assert isinstance(n, int) and n <= case.sent, (
+        assert isinstance(n, int), "invalid_credentials has no count"
+        assert n <= case.sent, (
             f"invalid_credentials {counts['invalid_credentials']} > {case.sent} sent"
         )
     # Apps named by their label, not Okta's type ("OpenID Connect Client"): for
