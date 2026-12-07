@@ -120,7 +120,8 @@ def denial_groups(events: Sequence[Mapping[str, Any]]) -> list[DenialGroup]:
             and "name" in app_ref(app)
         ):
             # The newest event may not have recorded the app's label; an older one may have.
-            groups[key].app = app
+            # Only the label is taken: the rest stays the evaluated event's.
+            groups[key].app = {**(groups[key].app or {}), "alternateId": app["alternateId"]}
         groups[key].events.append(e)
     return list(groups.values())
 

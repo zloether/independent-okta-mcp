@@ -427,11 +427,11 @@ async def test_unknown_user_stays_not_found_when_unsearchable(
         ("P@ssw0rd.1", False),  # no letter TLD: likely a password
         ("pass@word.x", False),
         ("a@-bad.com", False),
+        # Accepted residual: a password shaped like an address.
         ("Welcome@123.abc", True),
-        (
-            "ivan@example.xn--p1ai",
-            True,
-        ),  # punycode TLD  # accepted residual: a password shaped like an address
+        ("ivan@example.xn--p1ai", True),  # punycode TLD
+        ("ivan@EXAMPLE.XN--P1AI", True),
+        ("a@b.xn---", False),  # a label doesn't end in a hyphen
         ("bob", False),
         ("Summer2026!", False),
         ("p@ssword", False),
@@ -2219,6 +2219,9 @@ def test_a_denial_group_takes_the_app_label_from_an_older_event() -> None:
     app = {"id": APP, "type": "AppInstance", "displayName": "SAML"}
     newest = {"target": [rule, {**app, "alternateId": "unknown"}]}
     older = {"target": [rule, {**app, "alternateId": "Salesforce"}]}
+    newest["target"][1]["displayName"] = "OpenID Connect Client"
     (group,) = denial_groups([newest, older])
-    assert group.app is not None and app_ref(group.app)["name"] == "Salesforce"
+    assert group.app is not None
+    # The label from the older event; the type stays the evaluated (newest) event's.
+    assert app_ref(group.app) == {"id": APP, "name": "Salesforce", "type": "OpenID Connect Client"}
     assert group.event is newest

@@ -796,8 +796,12 @@ def _target_rows(
             label = "" if label == "unknown" else label
             if target_id in rows:
                 # The first event may not have recorded the name; another may have.
-                if label and "name" not in rows[target_id]:
-                    rows[target_id]["name"] = label
+                found = rows[target_id]
+                if label and "name" not in found:
+                    found["name"] = label
+                type_name = _cap(_str(t.get(kind))) if kind is not None else ""
+                if type_name and "type" not in found:
+                    found["type"] = type_name
                 continue
             row: dict[str, Any] = {"id": target_id}
             if label:
@@ -820,7 +824,7 @@ _UNKNOWN_ACTOR = "unknown"
 _LOCAL_PART = r'[^@\s"\\\x00-\x1f\x7f]+'
 _DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
 _EMAIL_LOGIN = re.compile(
-    rf"{_LOCAL_PART}@(?:{_DOMAIN_LABEL}\.)+(?:[A-Za-z]{{2,}}|xn--[A-Za-z0-9-]+)"
+    rf"{_LOCAL_PART}@(?:{_DOMAIN_LABEL}\.)+(?:[A-Za-z]{{2,}}|[Xx][Nn]--{_DOMAIN_LABEL})"
 )
 """An email address: a local part without a quote, backslash, space or control character,
 and an ASCII domain of letter, digit and hyphen labels ending in a top-level domain of 2+
