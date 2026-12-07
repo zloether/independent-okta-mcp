@@ -350,10 +350,12 @@ async def test_unknown_user_with_no_failures(ex: Executor, org: Org) -> None:
     assert out["headline"].startswith("No user has this exact login, and no failed sign-in")
     assert org.paths == ["/api/v1/users/bob@example.com", "/api/v1/logs"]
     filt = org.log_query()["filter"][0]
-    assert filt == (
+    assert filt.startswith(
         'actor.id eq "unknown" and actor.alternateId eq "bob@example.com" '
-        'and (outcome.result eq "FAILURE" or outcome.result eq "DENY")'
+        'and (outcome.result eq "FAILURE" or outcome.result eq "DENY") and (eventType sw '
     )
+    # Only sign-in steps, so other events can't take the 500-event read.
+    assert all(f'eventType sw "{t}"' in filt for t in lf._SIGN_IN)  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.mark.anyio
@@ -386,6 +388,20 @@ async def test_unknown_user_failed_sign_ins_are_the_cause(ex: Executor, org: Org
 
 
 @pytest.mark.anyio
+async def test_unknown_user_headline_says_at_least_when_cut(
+    ex: Executor, org: Org, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lf, "MAX_EVENTS", 2)
+    monkeypatch.setattr(lf, "_PAGE", "3")
+    org.events = [
+        unknown_sign_in("bob@example.com", at=f"2026-11-14T10:00:0{i}.000Z") for i in range(4)
+    ]
+    out = await diagnose(ex, args={"user": "bob@example.com"})
+    assert out["window"]["truncated"] is True
+    assert out["headline"].startswith("No user has this exact login: at least 2 failed sign-ins")
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "login",
     [
@@ -407,6 +423,11 @@ async def test_unknown_user_stays_not_found_when_unsearchable(
     [
         ("bob@example.com", True),
         ("bob.smith+x@mail.example.com", True),
+        ("bob@my-org.example.co", True),
+        ("P@ssw0rd.1", False),  # no letter TLD: likely a password
+        ("pass@word.x", False),
+        ("a@-bad.com", False),
+        ("Welcome@123.abc", True),  # accepted residual: a password shaped like an address
         ("bob", False),
         ("Summer2026!", False),
         ("p@ssword", False),
@@ -822,6 +843,14 @@ async def test_a_denied_app_is_named_by_the_label_the_event_recorded(
 
 
 @pytest.mark.anyio
+async def test_an_unknown_app_label_isn_t_a_name(ex: Executor, org: Org) -> None:
+    target = {"id": APP, "type": "AppInstance", "alternateId": "unknown", "displayName": "X"}
+    org.events = [event("policy.evaluate_sign_on", "DENY", "x", targets=[target])]
+    (app,) = cause(await diagnose(ex), "sign_on_policy_deny")["apps"]
+    assert app == {"id": APP, "type": "X", "count": 1}
+
+
+@pytest.mark.anyio
 async def test_an_app_denied_and_not_assigned_is_read_once(ex: Executor, org: Org) -> None:
     org.apps[APP] = {"id": APP, "label": "Salesforce", "status": "ACTIVE"}
     target = {"id": APP, "type": "AppInstance", "displayName": "OpenID Connect Client"}
@@ -1135,6 +1164,29 @@ async def test_a_device_row_keeps_what_older_events_recorded(ex: Executor, org: 
         "count": 3,
         "changed": ["name"],
     }
+
+
+@pytest.mark.anyio
+async def test_names_from_different_fields_aren_t_a_rename(ex: Executor, org: Org) -> None:
+    did = "guo1emaKYZTWRYYRRTSK"
+    org.events = [
+        event(
+            "policy.evaluate_sign_on",
+            "DENY",
+            "x",
+            at="2026-11-14T10:00:02.000Z",
+            targets=[{"id": did, "type": "UDDevice", "displayName": "Alice's MacBook Pro"}],
+        ),
+        event(
+            "policy.evaluate_sign_on",
+            "DENY",
+            "x",
+            at="2026-11-14T10:00:01.000Z",
+            device={"id": did, "name": "Alices-MacBook-Pro", "os_platform": "OSX"},
+        ),
+    ]
+    (device,) = cause(await diagnose(ex), "sign_on_policy_deny")["devices"]
+    assert device["name"] == "Alice's MacBook Pro" and "changed" not in device
 
 
 @pytest.mark.anyio
@@ -2096,3 +2148,17 @@ async def test_assurance_of_a_rule_found_by_scanning_is_read(
     (rule,) = out["policy_evaluation"][0]["rules"]
     assert any("osVersion.minimum" in r["check"] for r in rule["failing"])
     assert f"/api/v1/device-assurances/{ASSURANCE}" in org.paths
+
+
+def test_policy_evaluation_app_ref_drops_an_unknown_label() -> None:
+    from okta_mcp.handlers.policy_fetch import app_ref
+
+    assert app_ref({"id": APP, "alternateId": "unknown", "displayName": "Bookmark App"}) == {
+        "id": APP,
+        "type": "Bookmark App",
+    }
+    assert app_ref({"id": APP, "alternateId": "Salesforce", "displayName": "SAML"}) == {
+        "id": APP,
+        "name": "Salesforce",
+        "type": "SAML",
+    }

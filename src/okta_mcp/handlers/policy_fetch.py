@@ -98,7 +98,8 @@ def app_ref(target: Mapping[str, Any]) -> dict[str, Any]:
     in `alternateId` and its type ("Bookmark App", "OpenID Connect Client") in `displayName`."""
     out: dict[str, Any] = {}
     for key, source in (("id", "id"), ("name", "alternateId"), ("type", "displayName")):
-        if value := _s(target.get(source)):
+        # Okta sometimes records "unknown" for a label it couldn't resolve: no name, not that.
+        if (value := _s(target.get(source))) and not (key == "name" and value == "unknown"):
             out[key] = pe.clip(value)
     return out
 

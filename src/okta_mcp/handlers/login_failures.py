@@ -594,7 +594,7 @@ def _devices(events: list[_Event]) -> list[dict[str, Any]]:
     seen: dict[str, dict[str, set[str]]] = {}
     errored: Counter[str] = Counter()
     for e in newest_first:
-        row, errors = _device_row(e)
+        row, errors, name_from = _device_row(e)
         if not row and not errors:
             continue
         key = f"id:{row['id']}" if "id" in row else repr((sorted(row.items()), errors))
@@ -609,11 +609,20 @@ def _devices(events: list[_Event]) -> list[dict[str, Any]]:
         values = seen.setdefault(key, {})
         for name in _DEVICE_TRACKED:
             if name in row:
-                values.setdefault(name, set()).add(repr(row[name]))
+                # A name is compared only with names from the same field: the target's
+                # displayName and the device block's name may format one device differently.
+                field = f"name@{name_from}" if name == "name" else name
+                values.setdefault(field, set()).add(repr(row[name]))
     result: list[dict[str, Any]] = []
     for key, n in counts.most_common(_TOP):
         row = rows[key] | {"count": n}
-        if changed := [f for f in _DEVICE_TRACKED if len(seen[key].get(f, ())) > 1]:
+        tracked = seen[key]
+        changed = [
+            f
+            for f in _DEVICE_TRACKED
+            if any(len(v) > 1 for k, v in tracked.items() if k == f or k.startswith(f"{f}@"))
+        ]
+        if changed:
             row["changed"] = changed
         if 0 < errored[key] < n:
             row["integrator_error_events"] = errored[key]
@@ -626,9 +635,10 @@ def _provider_order(providers: Iterable[str]) -> list[str]:
     return sorted(providers, key=lambda p: (p != _UNKNOWN_PROVIDER, p))
 
 
-def _device_row(e: _Event) -> tuple[dict[str, Any], list[str]]:
+def _device_row(e: _Event) -> tuple[dict[str, Any], list[str], str]:
     """The device an event names: its attributes, and the integrators (osquery, EDR) that
-    returned an error instead of a signal, which fails the assurance checks that read them."""
+    returned an error instead of a signal, which fails the assurance checks that read them; and
+    which field the name came from (`target` or `device`)."""
     row: dict[str, Any] = {}
     for t in _targets(e.raw):
         if t.get("type") == "UDDevice":
@@ -651,7 +661,12 @@ def _device_row(e: _Event) -> tuple[dict[str, Any], list[str]]:
         errors = _provider_order(
             {_cap(p) or _UNKNOWN_PROVIDER for p in found.keys() - {device_eval.ATTESTATION}}
         )
-    return row, errors
+    name_from = (
+        "target"
+        if any(t.get("type") == "UDDevice" and _str(t.get("displayName")) for t in _targets(e.raw))
+        else "device"
+    )
+    return row, errors, name_from
 
 
 def _user_agents(events: list[_Event]) -> list[dict[str, Any]]:
@@ -780,7 +795,7 @@ def _target_rows(
             counts[target_id] += 1
             if target_id not in rows:
                 row: dict[str, Any] = {"id": target_id}
-                if label := _cap(_str(t.get(name))):
+                if (label := _cap(_str(t.get(name)))) and label != "unknown":
                     row["name"] = label
                 if kind is not None and (type_name := _cap(_str(t.get(kind)))):
                     row["type"] = type_name
@@ -797,9 +812,12 @@ def _target_rows(
 
 _UNKNOWN_ACTOR = "unknown"
 """`actor.id` of a sign-in that named a login no user has."""
-_LOGIN_PART = r'[^@\s"\\\x00-\x1f\x7f]+'
-_EMAIL_LOGIN = re.compile(rf"{_LOGIN_PART}@{_LOGIN_PART}\.{_LOGIN_PART}")
-"""An email-shaped login without a quote, backslash, space or control character."""
+_LOCAL_PART = r'[^@\s"\\\x00-\x1f\x7f]+'
+_DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+_EMAIL_LOGIN = re.compile(rf"{_LOCAL_PART}@(?:{_DOMAIN_LABEL}\.)+[A-Za-z]{{2,}}")
+"""An email address: a local part without a quote, backslash, space or control character,
+and a domain of letter, digit and hyphen labels ending in a top-level domain of 2+ letters.
+Passwords that happen to have that shape (`Welcome@123.abc`) still pass: accepted residual."""
 
 
 def _searchable_login(value: object) -> str | None:
@@ -818,7 +836,8 @@ def _unknown_params(login: str, since: datetime, until: datetime | None) -> dict
     params = {
         "filter": (
             f'actor.id eq "{_UNKNOWN_ACTOR}" and actor.alternateId eq "{login}" '
-            'and (outcome.result eq "FAILURE" or outcome.result eq "DENY")'
+            'and (outcome.result eq "FAILURE" or outcome.result eq "DENY") '
+            f"and ({' or '.join(f'eventType sw "{t}"' for t in _SIGN_IN)})"
         ),
         "since": _iso(since),
         "sortOrder": "DESCENDING",
@@ -859,7 +878,8 @@ async def _unknown_user(
     n = len(about)
     if n:
         headline = (
-            f"No user has this exact login: {n} failed sign-in{'s' if n != 1 else ''} named it in "
+            f"No user has this exact login: {'at least ' if more else ''}{n} failed "
+            f"sign-in{'s' if n != 1 else ''} named it in "
             "the window (a typo, an old or renamed login, or someone guessing)."
         )
     else:
