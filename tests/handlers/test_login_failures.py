@@ -94,6 +94,8 @@ class Org:
             "credentials": {"provider": {"type": "OKTA", "name": "OKTA"}},
         }
         self.events: list[dict[str, Any]] = []
+        # Sign-ins Okta logged under no user (the shortname query).
+        self.unknown_events: list[dict[str, Any]] = []
         self.assigned: set[str] = set()
         self.apps: dict[str, dict[str, Any]] = {}
         self.enrollments: list[dict[str, Any]] = [
@@ -139,7 +141,9 @@ class Org:
                 query = parse_qs(request.url.query.decode())
                 filt = query["filter"][0]
                 events = (
-                    self.verify_events
+                    self.unknown_events
+                    if 'actor.id eq "unknown"' in filt
+                    else self.verify_events
                     if "user.authentication.verify" in filt
                     else self.membership_events
                     if "group.user_membership" in filt
@@ -344,38 +348,64 @@ def unknown_sign_in(login: str, at: str = "2026-11-14T10:00:00.000Z", **kw: Any)
 @pytest.mark.anyio
 async def test_a_shared_shortname_s_failures_are_their_own_cause(ex: Executor, org: Org) -> None:
     # As logged live: a wrong password typed with a shortname another user shares.
-    org.events = [
+    org.user["created"] = "2026-11-01T00:00:00.000Z"
+    org.unknown_events = [
         unknown_sign_in("alice", at="2026-11-14T10:00:02.000Z"),
         unknown_sign_in("alice", at="2026-11-14T10:00:01.000Z"),
-        # Not counted: another shortname, a full login no user has, a different case.
+        # Not counted: another shortname, a full login no user has, a different case, and
+        # one from before the user existed (then no user had the shortname).
         unknown_sign_in("alicia"),
         unknown_sign_in("alice@example.org"),
         unknown_sign_in("Alice"),
+        unknown_sign_in("alice", at="2026-10-31T23:59:59.000Z"),
     ]
     out = await diagnose(ex)
     (found,) = out["causes"]
     assert found["cause"] == "ambiguous_shortname" and found["count"] == 2
     assert "another user shares it" in found["meaning"]
-    assert found["ips"][0]["ip"] == "203.0.113.7"
-    # Not the user's own events.
+    # Counts, times and reasons only: the events may be another user's (design §5.6).
+    assert not {"ips", "user_agents", "apps"} & found.keys()
+    assert found["reasons"] == {"VERIFICATION_ERROR": 2}
     assert out["window"]["events_about_user"] == 0
-    assert "shortname" in out["headline"]
-    # Nothing a shortname cause would need: no follow-up or policy reads.
-    assert org.paths == [f"/api/v1/users/{UID}", "/api/v1/logs"]
+    assert out["window"]["shortname_events"] == 2
+    # Not the most likely cause: a note after the user's own headline.
+    assert out["headline"].startswith("No failed sign-ins for this user in the window.")
+    assert "Also 2 failed sign-ins typed this user's shortname" in out["headline"]
+    # Its own query, so it can't take the user's 500 events; no follow-up or policy reads.
+    assert org.paths == [f"/api/v1/users/{UID}", "/api/v1/logs", "/api/v1/logs"]
+    short = parse_qs(org.requests[2].url.query.decode())
+    assert short["filter"][0].startswith(
+        'actor.id eq "unknown" and actor.alternateId eq "alice" '
+        'and (outcome.result eq "FAILURE" or outcome.result eq "DENY") and (eventType sw '
+    )
+    assert short["limit"] == [str(lf._SHORT_MAX + 1)]  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.mark.anyio
-async def test_a_login_without_a_shortname_adds_no_clause(ex: Executor, org: Org) -> None:
+async def test_a_shortname_cause_ranks_after_the_user_s_own(ex: Executor, org: Org) -> None:
+    org.events = [event("user.session.start", reason="INVALID_CREDENTIALS")]
+    many = lf._SHORT_MAX + 5  # pyright: ignore[reportPrivateUsage]
+    org.unknown_events = [unknown_sign_in("alice") for _ in range(many)]
+    out = await diagnose(ex)
+    assert [c["cause"] for c in out["causes"]] == ["invalid_credentials", "ambiguous_shortname"]
+    assert "invalid_credentials" in out["headline"] or "password" in out["headline"]
+    assert "Also at least 50 failed sign-ins typed" in out["headline"]
+    assert out["window"]["shortname_truncated"] is True
+    assert out["window"]["events_about_user"] == 1
+
+
+@pytest.mark.anyio
+async def test_a_login_without_a_shortname_isn_t_searched(ex: Executor, org: Org) -> None:
     org.user["profile"]["login"] = "alice"  # an org whose logins aren't addresses
     await diagnose(ex)
-    assert "alternateId" not in org.log_query()["filter"][0]
+    assert org.paths.count("/api/v1/logs") == 1
 
 
 @pytest.mark.anyio
 async def test_a_shortname_that_can_t_be_quoted_isn_t_searched(ex: Executor, org: Org) -> None:
     org.user["profile"]["login"] = 'al"ice@example.com'
     await diagnose(ex)
-    assert "alternateId" not in org.log_query()["filter"][0]
+    assert org.paths.count("/api/v1/logs") == 1
 
 
 @pytest.mark.anyio
@@ -397,7 +427,7 @@ async def test_unknown_user_with_no_failures(ex: Executor, org: Org) -> None:
 
 @pytest.mark.anyio
 async def test_unknown_user_failed_sign_ins_are_the_cause(ex: Executor, org: Org) -> None:
-    org.events = [
+    org.unknown_events = [
         unknown_sign_in("bob@example.com", at="2026-11-14T10:00:02.000Z"),
         unknown_sign_in("bob@example.com", at="2026-11-14T10:00:01.000Z"),
         # Not counted, whatever Okta returns: another login or case (Okta's `eq` is
@@ -430,7 +460,7 @@ async def test_unknown_user_headline_says_at_least_when_cut(
 ) -> None:
     monkeypatch.setattr(lf, "MAX_EVENTS", 2)
     monkeypatch.setattr(lf, "_PAGE", "3")
-    org.events = [
+    org.unknown_events = [
         unknown_sign_in("bob@example.com", at=f"2026-11-14T10:00:0{i}.000Z") for i in range(4)
     ]
     out = await diagnose(ex, args={"user": "bob@example.com"})
@@ -509,11 +539,8 @@ async def test_me_is_refused_before_any_request(ex: Executor, org: Org) -> None:
 async def test_the_log_query(ex: Executor, org: Org) -> None:
     out = await diagnose(ex, args={"user": "alice@example.com"})
     query = org.log_query()
-    # The user's shortname (`alice`, from their own login) in the same query: a shortname
-    # Okta couldn't match to one user is logged under no user.
     assert query["filter"] == [
-        f'(actor.id eq "{UID}" or target.id eq "{UID}" '
-        'or (actor.id eq "unknown" and actor.alternateId eq "alice")) '
+        f'(actor.id eq "{UID}" or target.id eq "{UID}") '
         'and (outcome.result eq "FAILURE" '
         'or outcome.result eq "DENY" or eventType sw "user.account.lock" '
         'or eventType sw "user.account.unlock")'
@@ -531,8 +558,8 @@ async def test_the_log_query(ex: Executor, org: Org) -> None:
     }
     assert "causes" not in out
     assert out["headline"] == "No failed sign-ins for this user in the window."
-    # Nothing failed, so no follow-up: the user and the log only.
-    assert org.paths == ["/api/v1/users/alice@example.com", "/api/v1/logs"]
+    # Nothing failed, so no follow-up: the user, the log and the shortname's query only.
+    assert org.paths == ["/api/v1/users/alice@example.com", "/api/v1/logs", "/api/v1/logs"]
 
 
 @pytest.mark.anyio
@@ -553,8 +580,9 @@ async def test_at_most_max_events_are_read(ex: Executor, org: Org) -> None:
     out = await diagnose(ex)
     assert out["window"]["events_read"] == lf.MAX_EVENTS
     assert out["window"]["truncated"] is True
-    # The cut is seen on the first page: no second log request (code review, 9.1).
-    assert org.paths.count("/api/v1/logs") == 1
+    # The cut is seen on the first page: no second log request (code review, 9.1); the
+    # other is the shortname's own query.
+    assert org.paths.count("/api/v1/logs") == 2
     assert cause(out, "invalid_credentials")["count"] == lf.MAX_EVENTS
 
 

@@ -98,16 +98,17 @@ CAUSES: Mapping[str, tuple[int, str]] = {
     "mfa_failed": (8, "an authenticator (MFA) verification failed"),
     "mfa_abandoned": (9, "an authenticator challenge was abandoned or not answered"),
     "invalid_credentials": (10, "wrong password or credential"),
-    "oauth_token_error": (12, "an app's token request for the user failed"),
-    "other": (13, "another failure; see reasons"),
+    "oauth_token_error": (11, "an app's token request for the user failed"),
+    "other": (12, "another failure; see reasons"),
     "ambiguous_shortname": (
-        11,
+        15,
         "sign-ins typed this user's shortname (the login before '@'), and Okta couldn't match "
         "it to one account, usually because another user shares it: they may be this user's "
-        "or another's; signing in with the full login works",
+        "or another's (only those since the user was created, exact case); signing in with "
+        "the full login works",
     ),
     "unknown_user": (
-        14,
+        13,
         "no Okta user has this login: sign-ins named an account that doesn't exist (a typo, "
         "an old or renamed login, or someone guessing)",
     ),
@@ -130,7 +131,9 @@ _ATTRS: Mapping[str, frozenset[str]] = {
     "oauth_token_error": frozenset({"clients", "apps"}),
     "other": frozenset({"apps", "ips"}),
     "unknown_user": frozenset({"ips", "user_agents", "apps"}),
-    "ambiguous_shortname": frozenset({"ips", "user_agents", "apps"}),
+    # Counts, times and reasons only: the events may be another user's (design §5.6: never
+    # other users' data).
+    "ambiguous_shortname": frozenset(),
 }
 
 _STATUS_NOTES: Mapping[str, str] = {
@@ -179,18 +182,28 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     uid = user.get("id")
     if not isinstance(uid, str) or not USER_ID.fullmatch(uid):
         raise RuntimeError("the resolver returned a user without a valid ID")
-    short = _shortname(user)
     events, more = await ctx.items(
         "listLogEvents",
-        params=_log_params(uid, since, until, short),
+        params=_log_params(uid, since, until),
         mode="link",
         max_items=MAX_EVENTS,
     )
-    parsed = [e for e in (_event(x) for x in events) if e is not None]
-    about = [e for e in parsed if _about(e, uid)]
+    about = [e for e in (_event(x) for x in events) if e is not None and _about(e, uid)]
     groups = _group(about)
-    if short is not None and (typed := _typed(parsed, short)):
-        groups["ambiguous_shortname"] = _Group("ambiguous_shortname", typed)
+    # Its own small read, so another user's (or a spray's) events can't crowd out the user's.
+    # Not under a per-user grant (embedded mode): the events may be a user outside it.
+    shortname: dict[str, Any] = {}
+    if not ctx.users_rechecked and (short := _shortname(user)) is not None:
+        short_raw, cut = await ctx.items(
+            "listLogEvents",
+            params=_unknown_params(short, since, until, page=_SHORT_PAGE),
+            mode="link",
+            max_items=_SHORT_MAX,
+        )
+        typed = _typed([e for e in (_event(x) for x in short_raw) if e is not None], short, user)
+        if typed:
+            shortname = {"shortname_events": len(typed), "shortname_truncated": cut}
+            groups["ambiguous_shortname"] = _Group("ambiguous_shortname", typed)
     result: dict[str, Any] = {
         "user": _user(user),
         "window": {
@@ -199,7 +212,8 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
             "events_read": len(events),
             "events_about_user": len(about),
             "truncated": more,
-        },
+        }
+        | shortname,
     }
     checks: list[dict[str, Any]] = [_status_check(user)]
     skipped: list[dict[str, str]] = []
@@ -260,7 +274,16 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     ]
     if skipped:
         result["skipped"] = skipped
-    result["headline"] = _headline(user, groups, evaluations)
+    own = {c: g for c, g in groups.items() if c != "ambiguous_shortname"}
+    result["headline"] = _headline(user, own, evaluations)
+    if typed_group := groups.get("ambiguous_shortname"):
+        n = len(typed_group.events)
+        cut = "at least " if shortname.get("shortname_truncated") else ""
+        result["headline"] += (
+            f" Also {cut}{n} failed sign-in{'s' if n != 1 else ''} typed this user's shortname,"
+            " which Okta couldn't match to one account (another user may share it): they may"
+            " not be this user's."
+        )
     result["notes"] = [
         "Attributes come from the events, as recorded when they happened; checks, policies and "
         "rules are read as they are now (see changed_after_event).",
@@ -304,16 +327,9 @@ def _iso(t: datetime) -> str:
     return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
-def _log_params(
-    uid: str, since: datetime, until: datetime | None, short: str | None = None
-) -> dict[str, str]:
-    # `uid` matched USER_ID, and `short` `_SHORTNAME`, so neither can leave its quotes.
-    shortname = (
-        f' or (actor.id eq "{_UNKNOWN_ACTOR}" and actor.alternateId eq "{short}")'
-        if short is not None
-        else ""
-    )
-    who = f'(actor.id eq "{uid}" or target.id eq "{uid}"{shortname})'
+def _log_params(uid: str, since: datetime, until: datetime | None) -> dict[str, str]:
+    # `uid` matched USER_ID, so it can't break out of the quoted value.
+    who = f'(actor.id eq "{uid}" or target.id eq "{uid}")'
     what = (
         '(outcome.result eq "FAILURE" or outcome.result eq "DENY" '
         f'or eventType sw "{_LOCK}" or eventType sw "{_UNLOCK}")'
@@ -876,16 +892,29 @@ def _shortname(user: Mapping[str, Any]) -> str | None:
     return short if _SHORTNAME.fullmatch(short) else None
 
 
-def _typed(events: list[_Event], short: str) -> list[_Event]:
+_SHORT_MAX = 50
+"""Newest shortname events read: counts and times only, so a few suffice."""
+_SHORT_PAGE = str(_SHORT_MAX + 1)
+
+
+def _typed(events: list[_Event], short: str, user: Mapping[str, Any]) -> list[_Event]:
     """Failed sign-ins Okta couldn't match to a user that typed `short`: Okta logs a shortname
     it resolves under the user (with the full login), so these are the ones it couldn't,
-    usually because another user shares the shortname (checked live 2026-12-07)."""
-    typed = [e for e in events if _unknown_about(e, short)]
+    usually because another user shares the shortname (checked live 2026-12-07). Events
+    from before the user existed are left out: then no user had the shortname."""
+    created = _time(user.get("created"))
+    typed = [
+        e
+        for e in events
+        if _unknown_about(e, short) and not (created and e.published and e.published < created)
+    ]
     twice = _counted_twice(typed)
     return [e for i, e in enumerate(typed) if i not in twice]
 
 
-def _unknown_params(login: str, since: datetime, until: datetime | None) -> dict[str, str]:
+def _unknown_params(
+    login: str, since: datetime, until: datetime | None, *, page: str = _PAGE
+) -> dict[str, str]:
     # `login` passed `_searchable_login`, so it can't break out of the quoted value.
     params = {
         "filter": (
@@ -895,7 +924,7 @@ def _unknown_params(login: str, since: datetime, until: datetime | None) -> dict
         ),
         "since": _iso(since),
         "sortOrder": "DESCENDING",
-        "limit": _PAGE,
+        "limit": page,
     }
     if until is not None:
         params["until"] = _iso(until)

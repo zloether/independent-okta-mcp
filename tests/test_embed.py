@@ -694,6 +694,22 @@ async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
 
 
 @pytest.mark.anyio
+async def test_login_failures_skips_the_shortname_under_a_per_user_grant(tmp_path: Path) -> None:
+    """Sign-ins Okta logged under a shared shortname may be a user outside the grant
+    (security review, ambiguous_shortname): under a by-ID decision they aren't read."""
+    okta = Okta()
+    rules = Rules({"alice": [("diagnostics", "login-failures")]}, Allow())
+    app = app_for(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        await client.call_tool(
+            "okta_diagnostics", {"command": "login-failures", "args": {"user": LOGIN}}
+        )
+    logs = [r for r in okta.gets if r.url.path == "/api/v1/logs"]
+    assert len(logs) == 1
+    assert "unknown" not in logs[0].url.params["filter"]
+
+
+@pytest.mark.anyio
 async def test_users_get_decides_a_login_by_its_id(tmp_path: Path) -> None:
     async def by_id(request: AuthorizationRequest) -> Allow | None:
         return None if request.resolved.get("user") == USER else Allow(fields=("id",))
