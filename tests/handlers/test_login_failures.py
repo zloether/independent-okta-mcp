@@ -88,6 +88,8 @@ class Org:
         self.user: dict[str, Any] = {
             "id": UID,
             "status": "ACTIVE",
+            "created": "2026-01-01T00:00:00.000Z",
+            "lastUpdated": "2026-10-01T00:00:00.000Z",
             "lastLogin": "2026-11-13T09:00:00.000Z",
             "passwordChanged": "2026-10-01T00:00:00.000Z",
             "profile": {"login": "alice@example.com", "email": "alice@example.com"},
@@ -348,7 +350,7 @@ def unknown_sign_in(login: str, at: str = "2026-11-14T10:00:00.000Z", **kw: Any)
 @pytest.mark.anyio
 async def test_a_shared_shortname_s_failures_are_their_own_cause(ex: Executor, org: Org) -> None:
     # As logged live: a wrong password typed with a shortname another user shares.
-    org.user["created"] = "2026-11-01T00:00:00.000Z"
+    org.user["lastUpdated"] = "2026-11-14T00:00:00.000Z"  # a rename may have set the login
     org.unknown_events = [
         unknown_sign_in("alice", at="2026-11-14T10:00:02.000Z"),
         unknown_sign_in("alice", at="2026-11-14T10:00:01.000Z"),
@@ -379,6 +381,49 @@ async def test_a_shared_shortname_s_failures_are_their_own_cause(ex: Executor, o
         'and (outcome.result eq "FAILURE" or outcome.result eq "DENY") and (eventType sw '
     )
     assert short["limit"] == [str(lf._SHORT_MAX + 1)]  # pyright: ignore[reportPrivateUsage]
+    # Searched only from the user's last change, not the caller's `since` (security review).
+    assert short["since"] == ["2026-11-14T00:00:00.000Z"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("missing", ["created", "lastUpdated"])
+async def test_no_change_time_means_no_shortname_search(
+    ex: Executor, org: Org, missing: str
+) -> None:
+    del org.user[missing]
+    org.unknown_events = [unknown_sign_in("alice")]
+    out = await diagnose(ex)
+    assert org.paths.count("/api/v1/logs") == 1  # fail closed: no unbounded search
+    assert "causes" not in out
+    assert {
+        "check": "ambiguous_shortname",
+        "reason": "the user has no created or lastUpdated time",
+    } in out["skipped"]
+
+
+@pytest.mark.anyio
+async def test_a_user_changed_after_the_window_isn_t_searched(ex: Executor, org: Org) -> None:
+    org.user["lastUpdated"] = "2026-11-03T00:00:00.000Z"
+    args = {"user": UID, "since": "2026-11-01T00:00:00Z", "until": "2026-11-02T00:00:00Z"}
+    out = await diagnose(ex, args=args)
+    assert org.paths.count("/api/v1/logs") == 1
+    assert out["skipped"] == [
+        {"check": "ambiguous_shortname", "reason": "the user changed after the window"}
+    ]
+
+
+@pytest.mark.anyio
+async def test_a_failed_shortname_read_keeps_the_user_s_causes(ex: Executor, org: Org) -> None:
+    org.events = [event("user.session.start", reason="INVALID_CREDENTIALS")]
+    org.override = lambda r: (
+        httpx2.Response(429, json={})
+        if r.url.path == "/api/v1/logs" and "unknown" in r.url.params["filter"]
+        else None
+    )
+    out = await diagnose(ex)
+    assert cause(out, "invalid_credentials")["count"] == 1
+    (row,) = [x for x in out["skipped"] if x["check"] == "ambiguous_shortname"]
+    assert row["reason"]
 
 
 @pytest.mark.anyio

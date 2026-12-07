@@ -104,7 +104,7 @@ CAUSES: Mapping[str, tuple[int, str]] = {
         15,
         "sign-ins typed this user's shortname (the login before '@'), and Okta couldn't match "
         "it to one account, usually because another user shares it: they may be this user's "
-        "or another's (only those since the user was created, exact case); signing in with "
+        "or another's (only those since the user last changed, exact case); signing in with "
         "the full login works",
     ),
     "unknown_user": (
@@ -193,14 +193,11 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     # Its own small read, so another user's (or a spray's) events can't crowd out the user's.
     # Not under a per-user grant (embedded mode): the events may be a user outside it.
     shortname: dict[str, Any] = {}
-    if not ctx.users_rechecked and (short := _shortname(user)) is not None:
-        short_raw, cut = await ctx.items(
-            "listLogEvents",
-            params=_unknown_params(short, since, until, page=_SHORT_PAGE),
-            mode="link",
-            max_items=_SHORT_MAX,
-        )
-        typed = _typed([e for e in (_event(x) for x in short_raw) if e is not None], short, user)
+    short_skip: list[dict[str, str]] = []
+    if (short := _shortname(user)) is not None:
+        typed, cut, why = await _shortname_events(ctx, user, short, since, until)
+        if why is not None:
+            short_skip.append({"check": "ambiguous_shortname", "reason": why})
         if typed:
             shortname = {"shortname_events": len(typed), "shortname_truncated": cut}
             groups["ambiguous_shortname"] = _Group("ambiguous_shortname", typed)
@@ -216,7 +213,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         | shortname,
     }
     checks: list[dict[str, Any]] = [_status_check(user)]
-    skipped: list[dict[str, str]] = []
+    skipped: list[dict[str, str]] = short_skip
     shared: dict[str, Any] = {"app_labels": {}}
     # Slice 2: the policies behind the denials, and the password policy behind password causes.
     # Its first wave runs alongside the follow-ups; only its second waits for their enrollments.
@@ -278,11 +275,11 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     result["headline"] = _headline(user, own, evaluations)
     if typed_group := groups.get("ambiguous_shortname"):
         n = len(typed_group.events)
-        cut = "at least " if shortname.get("shortname_truncated") else ""
+        at_least = "at least " if shortname.get("shortname_truncated") else ""
         result["headline"] += (
-            f" Also {cut}{n} failed sign-in{'s' if n != 1 else ''} typed this user's shortname,"
-            " which Okta couldn't match to one account (another user may share it): they may"
-            " not be this user's."
+            f" Also {at_least}{n} failed sign-in{'s' if n != 1 else ''} typed this user's"
+            " shortname, which Okta couldn't match to one account (another user may share"
+            " it): they may not be this user's."
         )
     result["notes"] = [
         "Attributes come from the events, as recorded when they happened; checks, policies and "
@@ -897,16 +894,57 @@ _SHORT_MAX = 50
 _SHORT_PAGE = str(_SHORT_MAX + 1)
 
 
-def _typed(events: list[_Event], short: str, user: Mapping[str, Any]) -> list[_Event]:
+def _short_since(user: Mapping[str, Any], since: datetime) -> datetime | None:
+    """Where the shortname search starts: not before the user last changed (`created` or
+    `lastUpdated`, the later), or None if either is missing. The login may have been set then:
+    a caller who can create or rename a user picks the string, and earlier sign-ins that typed
+    it matched no user, so they may be a password typed as a username (security review)."""
+    created, updated = _time(user.get("created")), _time(user.get("lastUpdated"))
+    if created is None or updated is None:
+        return None
+    return max(since, created, updated)
+
+
+async def _shortname_events(
+    ctx: Context, user: Mapping[str, Any], short: str, since: datetime, until: datetime | None
+) -> tuple[list[_Event], bool, str | None]:
+    """(events, cut, why not read): its own small read, so another user's (or a spray's)
+    events can't crowd out the user's; a failure leaves the rest of the result standing."""
+    if ctx.users_rechecked:
+        # Embedded mode's per-user grant: the events may be a user outside it.
+        return [], False, "not read under a per-user grant"
+    start = _short_since(user, since)
+    if start is None:
+        return [], False, "the user has no created or lastUpdated time"
+    if until is not None and start >= until:
+        return [], False, "the user changed after the window"
+    try:
+        raw, cut = await ctx.items(
+            "listLogEvents",
+            params=_unknown_params(short, start, until, page=_SHORT_PAGE),
+            mode="link",
+            max_items=_SHORT_MAX,
+        )
+    except Unavailable as e:
+        return [], False, f"the service app needs {e.needs}"
+    except (UpstreamError, PaginationError, RateLimited) as e:
+        return [], False, str(e)
+    except Exception as e:
+        log_internal(_log, "diagnostics login-failures ambiguous_shortname", e)
+        return [], False, INTERNAL
+    events = [e for e in (_event(x) for x in raw) if e is not None]
+    return _typed(events, short, start), cut, None
+
+
+def _typed(events: list[_Event], short: str, start: datetime) -> list[_Event]:
     """Failed sign-ins Okta couldn't match to a user that typed `short`: Okta logs a shortname
     it resolves under the user (with the full login), so these are the ones it couldn't,
-    usually because another user shares the shortname (checked live 2026-12-07). Events
-    from before the user existed are left out: then no user had the shortname."""
-    created = _time(user.get("created"))
+    usually because another user shares the shortname (checked live 2026-12-07). Only those
+    published from `start` (the query's own bound, checked again; no time, not counted)."""
     typed = [
         e
         for e in events
-        if _unknown_about(e, short) and not (created and e.published and e.published < created)
+        if _unknown_about(e, short) and e.published is not None and e.published >= start
     ]
     twice = _counted_twice(typed)
     return [e for i, e in enumerate(typed) if i not in twice]

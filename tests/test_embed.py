@@ -701,12 +701,16 @@ async def test_login_failures_skips_the_shortname_under_a_per_user_grant(tmp_pat
     rules = Rules({"alice": [("diagnostics", "login-failures")]}, Allow())
     app = app_for(tmp_path, okta, rules)
     async with serving(app), client_for(app, x_test_user="alice") as client:
-        await client.call_tool(
+        result = await client.call_tool(
             "okta_diagnostics", {"command": "login-failures", "args": {"user": LOGIN}}
         )
     logs = [r for r in okta.gets if r.url.path == "/api/v1/logs"]
     assert len(logs) == 1
     assert "unknown" not in logs[0].url.params["filter"]
+    # Said, so "none found" isn't read into it.
+    assert envelope(result)["item"]["skipped"] == [
+        {"check": "ambiguous_shortname", "reason": "not read under a per-user grant"}
+    ]
 
 
 @pytest.mark.anyio
