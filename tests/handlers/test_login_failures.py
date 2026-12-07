@@ -357,7 +357,7 @@ async def test_a_shared_shortname_s_failures_are_their_own_cause(ex: Executor, o
         # Not counted: another shortname, a full login no user has, a different case, and
         # one from before the user existed (then no user had the shortname).
         unknown_sign_in("alicia"),
-        unknown_sign_in("alice@example.org"),
+        unknown_sign_in("alice@other.example.com"),
         unknown_sign_in("Alice"),
         unknown_sign_in("alice", at="2026-10-31T23:59:59.000Z"),
     ]
@@ -550,15 +550,15 @@ async def test_unknown_user_stays_not_found_when_unsearchable(
     [
         ("bob@example.com", True),
         ("bob.smith+x@mail.example.com", True),
-        ("bob@my-org.example.co", True),
+        ("bob@my-org.example.com.co", True),  # a 2-letter TLD
         ("P@ssw0rd.1", False),  # no letter TLD: likely a password
         ("pass@word.x", False),
-        ("a@-bad.com", False),
+        ("a@-bad.example.com", False),
         # Accepted residual: a password shaped like an address.
         ("Welcome@123.abc", True),
-        ("ivan@example.xn--p1ai", True),  # punycode TLD
-        ("ivan@EXAMPLE.XN--P1AI", True),
-        ("a@b.xn---", False),  # a label doesn't end in a hyphen
+        ("ivan@example.com.xn--p1ai", True),  # punycode TLD
+        ("ivan@EXAMPLE.COM.XN--P1AI", True),
+        ("a@example.com.xn---", False),  # a label doesn't end in a hyphen
         ("bob", False),
         ("Summer2026!", False),
         ("p@ssword", False),
@@ -2354,3 +2354,65 @@ def test_a_denial_group_takes_the_app_label_from_an_older_event() -> None:
     # The label from the older event; the type stays the evaluated (newest) event's.
     assert app_ref(group.app) == {"id": APP, "name": "Salesforce", "type": "OpenID Connect Client"}
     assert group.event is newest
+
+
+@pytest.mark.anyio
+async def test_an_idp_named_unknown_keeps_its_name(ex: Executor, org: Org) -> None:
+    # "unknown" is dropped only as an app label Okta didn't record (code review).
+    idp = {"id": "0oa1idp0000000000000", "type": "IdentityProvider", "displayName": "unknown"}
+    org.events = [event("user.authentication.auth_via_IDP", reason="x", targets=[idp])]
+    out = await diagnose(ex)
+    rows = [r for c in out.get("causes", []) for r in c.get("idps", [])]
+    assert rows and rows[0]["name"] == "unknown"
+
+
+@pytest.mark.parametrize("login", ['al"ice', "al\\ice@example.com", "al ice"])
+def test_an_unquotable_value_never_reaches_the_filter(login: str) -> None:
+    since = datetime(2026, 11, 13, tzinfo=UTC)
+    with pytest.raises(RuntimeError):
+        lf._unknown_params(login, since, None)  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.anyio
+async def test_both_log_reads_run_together(ex: Executor, org: Org) -> None:
+    # The shortname read costs no extra round trip: each log read waits for the other.
+    import anyio
+
+    started: list[str] = []
+    gate = anyio.Event()
+
+    async def slow(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/v1/logs":
+            started.append(request.url.path)
+            if len(started) == 2:
+                gate.set()
+            with anyio.fail_after(5):
+                await gate.wait()
+        return await Org.__call__(org, request)
+
+    ex._client = OktaClient(  # pyright: ignore[reportPrivateUsage]
+        new_http_client(httpx2.MockTransport(slow)),
+        org_url=ORG,
+        tokens=Tokens(),
+        dpop=None,
+        max_inflight=10,
+        rate_limit_max_wait=10,
+    )
+    out = await diagnose(ex)
+    assert "user" in out and len(started) == 2
+
+
+@pytest.mark.anyio
+async def test_a_bare_app_target_names_no_app(
+    registry: Registry, spec: SpecIndex, org: Org
+) -> None:
+    ex = make(registry, spec, org, scopes=POLICY_SCOPES)
+    access_policy(org)
+    org.enrollments = [{"id": "e1", "key": "okta_email", "type": "email", "status": "ACTIVE"}]
+    deny = catch_all_deny()
+    deny["target"] = [t for t in deny["target"] if t["type"] != "AppInstance"]
+    deny["target"].append({"type": "AppInstance"})
+    org.events = [deny]
+    out = await diagnose(ex)
+    # Nothing to name the app by: no empty `app` object (output pruning drops it).
+    assert all("app" not in e for e in out.get("policy_evaluation", []))

@@ -182,20 +182,33 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     uid = user.get("id")
     if not isinstance(uid, str) or not USER_ID.fullmatch(uid):
         raise RuntimeError("the resolver returned a user without a valid ID")
-    events, more = await ctx.items(
-        "listLogEvents",
-        params=_log_params(uid, since, until),
-        mode="link",
-        max_items=MAX_EVENTS,
-    )
+    # The shortname's own small read runs alongside the user's, so another user's (or a
+    # spray's) events can't crowd out the user's, and it costs no extra round trip.
+    read: dict[str, Any] = {}
+    short = _shortname(user)
+
+    async def users_own() -> None:
+        read["own"] = await ctx.items(
+            "listLogEvents",
+            params=_log_params(uid, since, until),
+            mode="link",
+            max_items=MAX_EVENTS,
+        )
+
+    async def typed_short(short: str) -> None:
+        read["short"] = await _shortname_events(ctx, user, short, since, until, now)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(users_own)
+        if short is not None:
+            tg.start_soon(typed_short, short)
+    events, more = read["own"]
     about = [e for e in (_event(x) for x in events) if e is not None and _about(e, uid)]
     groups = _group(about)
-    # Its own small read, so another user's (or a spray's) events can't crowd out the user's.
-    # Not under a per-user grant (embedded mode): the events may be a user outside it.
     shortname: dict[str, Any] = {}
     short_skip: list[dict[str, str]] = []
-    if (short := _shortname(user)) is not None:
-        typed, cut, start, why = await _shortname_events(ctx, user, short, since, until, now)
+    if "short" in read:
+        typed, cut, start, why = read["short"]
         if why is not None:
             short_skip.append({"check": "ambiguous_shortname", "reason": why})
         if start is not None and start > since:
@@ -827,7 +840,8 @@ def _target_rows(
                 continue
             counts[target_id] += 1
             label = _cap(_str(t.get(name)))
-            label = "" if label == "unknown" else label
+            if name == "alternateId" and label == "unknown":
+                label = ""  # Okta's placeholder for an app label it didn't record
             if target_id in rows:
                 # The first event may not have recorded the name; another may have.
                 found = rows[target_id]
@@ -964,7 +978,10 @@ def _typed(events: list[_Event], short: str, start: datetime) -> list[_Event]:
 def _unknown_params(
     login: str, since: datetime, until: datetime | None, *, page: str = _PAGE
 ) -> dict[str, str]:
-    # `login` passed `_searchable_login`, so it can't break out of the quoted value.
+    # `login` passed `_searchable_login` or `_SHORTNAME`; checked again here, since a quote
+    # or backslash would break out of the quoted value.
+    if not _SHORTNAME.fullmatch(login.split("@", 1)[0]) or '"' in login or "\\" in login:
+        raise RuntimeError("an unquotable login reached the log filter")
     params = {
         "filter": (
             f'actor.id eq "{_UNKNOWN_ACTOR}" and actor.alternateId eq "{login}" '
