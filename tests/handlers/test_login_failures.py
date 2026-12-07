@@ -1096,6 +1096,67 @@ async def test_one_device_is_one_row_whatever_changed_between_events(
 
 
 @pytest.mark.anyio
+async def test_a_device_row_keeps_what_older_events_recorded(ex: Executor, org: Org) -> None:
+    target = {"id": "guo1emaKYZTWRYYRRTSK", "type": "UDDevice", "displayName": "mac"}
+    org.events = [
+        # Out of order on purpose: the newest is decided by `published`.
+        event(
+            "policy.evaluate_sign_on",
+            "DENY",
+            "x",
+            at="2026-11-14T10:00:01.000Z",
+            targets=[target],
+            device={"os_platform": "OSX", "managed": True},
+        ),
+        # The newest records no device block: nothing it lacks is "changed".
+        event(
+            "policy.evaluate_sign_on",
+            "DENY",
+            "x",
+            at="2026-11-14T10:00:03.000Z",
+            targets=[{**target, "displayName": "Alice's Mac"}],
+        ),
+        # A target without an ID doesn't hide the device block's ID.
+        event(
+            "policy.evaluate_sign_on",
+            "DENY",
+            "x",
+            at="2026-11-14T10:00:02.000Z",
+            targets=[{"type": "UDDevice", "displayName": "mac"}],
+            device={"id": "guo1emaKYZTWRYYRRTSK", "os_platform": "OSX"},
+        ),
+    ]
+    (device,) = cause(await diagnose(ex), "sign_on_policy_deny")["devices"]
+    assert device == {
+        "id": "guo1emaKYZTWRYYRRTSK",
+        "name": "Alice's Mac",
+        "os_platform": "OSX",
+        "managed": True,
+        "count": 3,
+        "changed": ["name"],
+    }
+
+
+@pytest.mark.anyio
+async def test_devices_without_an_id_keep_their_errors_apart(ex: Executor, org: Org) -> None:
+    def errored(provider: str) -> dict[str, Any]:
+        integrator = json.dumps({provider: {"result": "x", "errorCode": 1}})
+        return event(
+            "policy.evaluate_sign_on", "DENY", "x", device={"device_integrator": integrator}
+        )
+
+    org.events = [errored("OSQUERY"), errored("CHROME_DTC")]
+    devices = cause(await diagnose(ex), "sign_on_policy_deny")["devices"]
+    assert sorted(d["integrator_errors"][0] for d in devices) == ["CHROME_DTC", "OSQUERY"]
+    assert all(d["count"] == 1 for d in devices)
+
+
+def test_an_unnamed_integrator_error_sorts_first() -> None:
+    order = lf._provider_order(["OSQUERY", "unknown", "CHROME_DTC"])  # pyright: ignore[reportPrivateUsage]
+    assert order == ["unknown", "CHROME_DTC", "OSQUERY"]
+
+
+@pytest.mark.anyio
 async def test_devices_without_an_id_are_told_apart_by_their_attributes(
     ex: Executor, org: Org
 ) -> None:

@@ -573,39 +573,57 @@ def _policies(events: list[_Event]) -> list[dict[str, Any]]:
     return [rows[k] | {"count": n} for k, n in counts.most_common(_POLICIES_SHOWN)]
 
 
+_UNKNOWN_PROVIDER = "unknown"
+"""An integrator error whose provider isn't named (text that isn't a JSON object)."""
+_DEVICE_TRACKED = ("name", *_DEVICE_FIELDS)
+"""What a device row reports when it differed between the device's events."""
+
+
 def _devices(events: list[_Event]) -> list[dict[str, Any]]:
-    """One row per device: by its ID, or by its attributes when the event names none. A row
-    shows the newest event's attributes (events are newest first); `changed` names the fields
-    that differed between its events, and `integrator_errors` merges them, with
-    `integrator_error_events` when only some of its events carried one."""
+    """One row per device: by its ID, or, when no event names one, by its attributes and
+    integrator errors. Each field comes from the newest event that recorded it; `changed`
+    names the fields recorded with different values; `integrator_errors` merges the events',
+    with `integrator_error_events` when only some of them carried one."""
+    newest_first = sorted(
+        events,
+        key=lambda e: e.published.timestamp() if e.published else float("-inf"),
+        reverse=True,
+    )
     counts: Counter[str] = Counter()
     rows: dict[str, dict[str, Any]] = {}
     seen: dict[str, dict[str, set[str]]] = {}
     errored: Counter[str] = Counter()
-    for e in events:
+    for e in newest_first:
         row, errors = _device_row(e)
         if not row and not errors:
             continue
-        key = f"id:{row['id']}" if "id" in row else str(sorted(row.items()))
+        key = f"id:{row['id']}" if "id" in row else repr((sorted(row.items()), errors))
         counts[key] += 1
         errored[key] += bool(errors)
-        rows.setdefault(key, row | ({"integrator_errors": []} if errors else {}))
-        out = rows[key]
+        out = rows.setdefault(key, {})
+        for name, value in row.items():
+            out.setdefault(name, value)
         if errors:
-            merged = set(out.get("integrator_errors", [])) | set(errors)
-            out["integrator_errors"] = sorted(merged)[:_TOP]
+            merged = set(out.get("integrator_errors", ())) | set(errors)
+            out["integrator_errors"] = _provider_order(merged)[:_TOP]
         values = seen.setdefault(key, {})
-        for name in _DEVICE_FIELDS:
-            values.setdefault(name, set()).add(repr(row.get(name)))
+        for name in _DEVICE_TRACKED:
+            if name in row:
+                values.setdefault(name, set()).add(repr(row[name]))
     result: list[dict[str, Any]] = []
     for key, n in counts.most_common(_TOP):
         row = rows[key] | {"count": n}
-        if changed := [f for f in _DEVICE_FIELDS if len(seen[key].get(f, ())) > 1]:
+        if changed := [f for f in _DEVICE_TRACKED if len(seen[key].get(f, ())) > 1]:
             row["changed"] = changed
         if 0 < errored[key] < n:
             row["integrator_error_events"] = errored[key]
         result.append(row)
     return result
+
+
+def _provider_order(providers: Iterable[str]) -> list[str]:
+    """Unnamed first, then by name, so a cap never drops the error with no provider."""
+    return sorted(providers, key=lambda p: (p != _UNKNOWN_PROVIDER, p))
 
 
 def _device_row(e: _Event) -> tuple[dict[str, Any], list[str]]:
@@ -614,22 +632,26 @@ def _device_row(e: _Event) -> tuple[dict[str, Any], list[str]]:
     row: dict[str, Any] = {}
     for t in _targets(e.raw):
         if t.get("type") == "UDDevice":
-            row["id"] = _cap(_str(t.get("id"))) or None
-            row["name"] = _cap(_str(t.get("displayName"))) or None
+            for key, source in (("id", "id"), ("name", "displayName")):
+                if value := _cap(_str(t.get(source))):
+                    row[key] = value
             break
     errors: list[str] = []
     device = e.raw.get("device")
     if isinstance(device, dict):
         d = cast(dict[str, Any], device)
-        row.setdefault("id", _cap(_str(d.get("id"))) or None)
-        row.setdefault("name", _cap(_str(d.get("name"))) or None)
+        for key in ("id", "name"):
+            if key not in row and (value := _cap(_str(d.get(key)))):
+                row[key] = value
         for name in _DEVICE_FIELDS:
             value = _scalar(d.get(name))
             if value is not None:
                 row[name] = value
         found = device_eval.provider_errors(d.get("device_integrator"))
-        errors = [_cap(p) or "unknown" for p in sorted(found.keys() - {device_eval.ATTESTATION})]
-    return {k: v for k, v in row.items() if v is not None}, errors
+        errors = _provider_order(
+            {_cap(p) or _UNKNOWN_PROVIDER for p in found.keys() - {device_eval.ATTESTATION}}
+        )
+    return row, errors
 
 
 def _user_agents(events: list[_Event]) -> list[dict[str, Any]]:
