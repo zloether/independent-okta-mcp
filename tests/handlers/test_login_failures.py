@@ -335,17 +335,103 @@ async def test_invalid_arguments(ex: Executor, org: Org, args: dict[str, Any], t
     assert not any(p == "/api/v1/logs" for p in org.paths)
 
 
+def unknown_sign_in(login: str, at: str = "2026-11-14T10:00:00.000Z", **kw: Any) -> dict[str, Any]:
+    e = event("user.session.start", reason="VERIFICATION_ERROR", at=at, **kw)
+    e["actor"] = {"id": "unknown", "type": "User", "alternateId": login}
+    return e
+
+
 @pytest.mark.anyio
-async def test_unknown_user(ex: Executor, org: Org) -> None:
-    out = failed(await diagnose(ex, args={"user": "bob@example.com"}), Code.NOT_FOUND)
+async def test_unknown_user_with_no_failures(ex: Executor, org: Org) -> None:
+    out = await diagnose(ex, args={"user": "bob@example.com"})
+    assert out["user"] == {"found": False}
+    assert "causes" not in out  # an empty list leaves the envelope
+    assert out["checks"] == [{"check": "user_exists", "actual": NOT_FOUND, "pass": False}]
+    assert out["headline"].startswith("No user has this exact login, and no failed sign-in")
+    assert org.paths == ["/api/v1/users/bob@example.com", "/api/v1/logs"]
+    filt = org.log_query()["filter"][0]
+    assert filt == (
+        'actor.id eq "unknown" and actor.alternateId eq "bob@example.com" '
+        'and (outcome.result eq "FAILURE" or outcome.result eq "DENY")'
+    )
+
+
+@pytest.mark.anyio
+async def test_unknown_user_failed_sign_ins_are_the_cause(ex: Executor, org: Org) -> None:
+    org.events = [
+        unknown_sign_in("bob@example.com", at="2026-11-14T10:00:02.000Z"),
+        unknown_sign_in("bob@example.com", at="2026-11-14T10:00:01.000Z"),
+        # Not counted, whatever Okta returns: another login or case (Okta's `eq` is
+        # case-sensitive), a real user, a success, an admin action.
+        unknown_sign_in("bobby@example.com"),
+        unknown_sign_in("Bob@Example.com"),
+        event("user.session.start", reason="VERIFICATION_ERROR"),
+        unknown_sign_in("bob@example.com", result="SUCCESS"),
+        {**unknown_sign_in("bob@example.com"), "eventType": "user.lifecycle.create"},
+    ]
+    out = await diagnose(ex, args={"user": "bob@example.com"})
+    (found,) = out["causes"]
+    assert found["cause"] == "unknown_user" and found["count"] == 2
+    assert found["reasons"] == {"VERIFICATION_ERROR": 2}
+    assert found["ips"][0]["ip"] == "203.0.113.7"
+    assert (found["first_seen"], found["last_seen"]) == (
+        "2026-11-14T10:00:01.000Z",
+        "2026-11-14T10:00:02.000Z",
+    )
+    assert out["headline"].startswith("No user has this exact login: 2 failed sign-ins named it")
+    assert out["window"]["events_about_user"] == 2
+    # No raw event, and nothing read beyond the lookup and one log query.
+    assert "raw message" not in json.dumps(out) and "s3cr3t" not in json.dumps(out)
+    assert org.paths == ["/api/v1/users/bob@example.com", "/api/v1/logs"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "login",
+    [
+        'bob"@example.com',  # the path rule lets a quote through; the filter mustn't
+        "00u1nobody0000000000",  # ID-shaped: names a user, not a typed login
+        "Summer2026!",  # not email-shaped: may be a password typed as the username
+    ],
+)
+async def test_unknown_user_stays_not_found_when_unsearchable(
+    ex: Executor, org: Org, login: str
+) -> None:
+    out = failed(await diagnose(ex, args={"user": login}), Code.NOT_FOUND)
     assert out.message == NOT_FOUND
-    assert org.paths == ["/api/v1/users/bob@example.com"]
+    assert "/api/v1/logs" not in org.paths
+
+
+@pytest.mark.parametrize(
+    ("value", "ok"),
+    [
+        ("bob@example.com", True),
+        ("bob.smith+x@mail.example.com", True),
+        ("bob", False),
+        ("Summer2026!", False),
+        ("p@ssword", False),
+        ('bob"@example.com', False),
+        ("bob\\@example.com", False),
+        ("bob@example.com\x00", False),
+        ("bob@exa\x7fmple.com", False),
+        ("bob @example.com", False),
+        ("bob@@example.com", False),
+        ("", False),
+        ("00u1nobody0000000000", False),
+        (None, False),
+    ],
+)
+def test_searchable_login(value: object, ok: bool) -> None:
+    assert (lf._searchable_login(value) is not None) is ok  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.mark.anyio
 async def test_a_login_shortname_is_not_the_user(ex: Executor, org: Org) -> None:
-    # Okta answers `alice` with the user; the resolver's exact-login rule refuses it.
+    # Okta answers `alice` with the user; the resolver's exact-login rule refuses it. Not
+    # email-shaped, so no log search: Okta attributes a shortname's sign-ins to the real user,
+    # and "no failures" would mislead.
     failed(await diagnose(ex, args={"user": "alice"}), Code.NOT_FOUND)
+    assert "/api/v1/logs" not in org.paths
 
 
 @pytest.mark.anyio
@@ -500,7 +586,8 @@ async def test_a_sign_on_policy_deny(ex: Executor, org: Org) -> None:
         {
             "id": APP,
             "type": "AppInstance",
-            "displayName": "Salesforce",
+            "alternateId": "Salesforce",
+            "displayName": "SAML 2.0 Application",
             "detailEntry": {"signOnModeEvaluationResult": "FAILURE"},
         },
         {"id": "guo1emaKYZTWRYYRRTSK", "type": "UDDevice", "displayName": "alice-mbp"},
@@ -545,7 +632,13 @@ async def test_a_sign_on_policy_deny(ex: Executor, org: Org) -> None:
         },
     ]
     assert denied["apps"] == [
-        {"id": APP, "name": "Salesforce", "signOnModeEvaluationResult": "FAILURE", "count": 2}
+        {
+            "id": APP,
+            "name": "Salesforce",
+            "type": "SAML 2.0 Application",
+            "signOnModeEvaluationResult": "FAILURE",
+            "count": 2,
+        }
     ]
     assert denied["devices"] == [
         {
@@ -593,8 +686,13 @@ async def test_risk_and_behaviors_on_log_only_security_data(ex: Executor, org: O
 
 @pytest.mark.anyio
 async def test_not_assigned_checks_the_assignment_now(ex: Executor, org: Org) -> None:
-    # Okta names the app on this event by its type ("OpenID Connect Client"), not its label.
-    app = {"id": APP, "type": "AppInstance", "displayName": "OpenID Connect Client"}
+    # The event records an older label; the check reads the label now.
+    app = {
+        "id": APP,
+        "type": "AppInstance",
+        "alternateId": "Salesforce (old)",
+        "displayName": "OpenID Connect Client",
+    }
     junk = {"id": "../users", "type": "AppInstance", "displayName": "Bad"}
     org.apps[APP] = {"id": APP, "label": "Salesforce", "status": "ACTIVE", "settings": {"x": 1}}
     org.events = [
@@ -616,7 +714,12 @@ async def test_not_assigned_checks_the_assignment_now(ex: Executor, org: Org) ->
         }
     ]
     # The cause names the app by the label too.
-    assert {"id": APP, "name": "Salesforce", "count": 1} in cause(out, "not_assigned")["apps"]
+    assert {
+        "id": APP,
+        "name": "Salesforce",
+        "type": "OpenID Connect Client",
+        "count": 1,
+    } in cause(out, "not_assigned")["apps"]
     # An app ID that isn't one never reaches a path.
     assert [p for p in org.paths if p.startswith("/api/v1/apps")] == [
         f"/api/v1/apps/{APP}",
@@ -652,14 +755,20 @@ async def test_an_assigned_app_that_isn_t_active_fails_the_check(ex: Executor, o
 async def test_a_failed_app_read_still_checks_the_assignment(
     ex: Executor, org: Org, status: int
 ) -> None:
-    app = {"id": APP, "type": "AppInstance", "displayName": "OpenID Connect Client"}
+    app = {
+        "id": APP,
+        "type": "AppInstance",
+        "alternateId": "Salesforce",
+        "displayName": "OpenID Connect Client",
+    }
     org.events = [event("app.generic.unauth_app_access_attempt", targets=[app])]
     org.override = lambda r: (
         httpx2.Response(status, json={}) if r.url.path == f"/api/v1/apps/{APP}" else None
     )
     out = await diagnose(ex)
     (check,) = [c for c in out["checks"] if c["check"] == "app_assignment"]
-    assert check["actual"] == "not assigned now" and check["app_name"] == "OpenID Connect Client"
+    # The label the event recorded.
+    assert check["actual"] == "not assigned now" and check["app_name"] == "Salesforce"
     assert "skipped" not in out
 
 
@@ -677,34 +786,39 @@ async def test_a_password_factor_pairs_only_with_a_password_session_event(
 
 
 @pytest.mark.anyio
-async def test_a_denied_app_is_named_by_its_label(ex: Executor, org: Org) -> None:
+async def test_a_denied_app_is_named_by_the_label_the_event_recorded(
+    ex: Executor, org: Org
+) -> None:
+    # Okta records an app's label in `alternateId` and its type in `displayName`.
     other = "0oa1a5xp2jxQjDQWe698"
-    org.apps[APP] = {"id": APP, "label": "Salesforce", "status": "ACTIVE"}
     org.events = [
         event(
             "policy.evaluate_sign_on",
             "DENY",
             "x",
             targets=[
-                {"id": APP, "type": "AppInstance", "displayName": "OpenID Connect Client"},
-                {"id": other, "type": "AppInstance", "displayName": "OpenID Connect Client"},
-                {"id": "../users", "type": "AppInstance", "displayName": "Bad"},
+                {
+                    "id": APP,
+                    "type": "AppInstance",
+                    "alternateId": "Test App [network]",
+                    "displayName": "Bookmark App",
+                },
+                {"id": other, "type": "AppInstance", "displayName": "Bookmark App"},
             ],
         )
     ]
-    # The other app can't be read: it keeps the event's name, and that isn't a skipped check.
-    org.override = lambda r: (
-        httpx2.Response(403, json={}) if r.url.path == f"/api/v1/apps/{other}" else None
-    )
     out = await diagnose(ex)
-    names = {a["id"]: a["name"] for a in cause(out, "sign_on_policy_deny")["apps"]}
-    assert names == {APP: "Salesforce", other: "OpenID Connect Client", "../users": "Bad"}
-    assert not any("app" in s["check"] for s in out.get("skipped", []))
-    assert not any(c["check"] == "app_assignment" for c in out["checks"])
-    assert sorted(p for p in org.paths if p.startswith("/api/v1/apps")) == [
-        f"/api/v1/apps/{other}",
-        f"/api/v1/apps/{APP}",
-    ]
+    apps = {a["id"]: a for a in cause(out, "sign_on_policy_deny")["apps"]}
+    assert apps[APP] == {
+        "id": APP,
+        "name": "Test App [network]",
+        "type": "Bookmark App",
+        "count": 1,
+    }
+    # No label recorded: the type is never shown as the name.
+    assert apps[other] == {"id": other, "type": "Bookmark App", "count": 1}
+    # The labels come from the event: no app is read for them.
+    assert not any(p.startswith("/api/v1/apps") for p in org.paths)
 
 
 @pytest.mark.anyio
@@ -722,30 +836,20 @@ async def test_an_app_denied_and_not_assigned_is_read_once(ex: Executor, org: Or
 
 
 @pytest.mark.anyio
-async def test_denied_app_labels_are_capped(ex: Executor, org: Org) -> None:
-    ids = [f"0oa{i:017d}" for i in range(5)]
-    for i in ids:
-        org.apps[i] = {"id": i, "label": f"App {i}", "status": "ACTIVE"}
-    targets = [
-        {"id": i, "type": "AppInstance", "displayName": "OpenID Connect Client"} for i in ids
-    ]
-    org.events = [event("policy.evaluate_sign_on", "DENY", "x", targets=targets)]
-    out = await diagnose(ex)
-    assert len([p for p in org.paths if p.startswith("/api/v1/apps/")]) == 3
-    named = [a for a in cause(out, "sign_on_policy_deny")["apps"] if a["name"].startswith("App ")]
-    assert len(named) == 3
-
-
-@pytest.mark.anyio
 async def test_an_app_that_no_longer_exists(ex: Executor, org: Org) -> None:
-    app = {"id": APP, "type": "AppInstance", "displayName": "OpenID Connect Client"}
+    app = {
+        "id": APP,
+        "type": "AppInstance",
+        "alternateId": "Salesforce",
+        "displayName": "OpenID Connect Client",
+    }
     org.events = [event("app.generic.unauth_app_access_attempt", targets=[app])]
     out = await diagnose(ex)
     (check,) = [c for c in out["checks"] if c["check"] == "app_assignment"]
     assert check == {
         "check": "app_assignment",
         "app_id": APP,
-        "app_name": "OpenID Connect Client",
+        "app_name": "Salesforce",
         "pass": False,
         "actual": "the app no longer exists",
     }
@@ -1312,7 +1416,12 @@ def catch_all_deny(**extra: Any) -> dict[str, Any]:
             "displayName": "Catch-all Rule",
             "detailEntry": {"policyId": "rst1emaKYZTWRYYRRTSK", "policyName": "Salesforce"},
         },
-        {"id": APP, "type": "AppInstance", "displayName": "Salesforce"},
+        {
+            "id": APP,
+            "type": "AppInstance",
+            "alternateId": "Salesforce",
+            "displayName": "SAML 2.0 Application",
+        },
     ]
     return event(
         "policy.evaluate_sign_on",
@@ -1334,7 +1443,9 @@ async def test_a_catch_all_deny_names_what_the_allow_rule_lacked(
     out = await diagnose(ex)
     (evaluation,) = out["policy_evaluation"]
     assert evaluation["rule_ids"] == ["rul9emaKYZTWRYYRRTSK"]
-    assert evaluation["app"] == {"id": APP, "displayName": "Salesforce"}
+    # Named as the cause names it: the label, and the type apart.
+    assert evaluation["app"] == {"id": APP, "name": "Salesforce", "type": "SAML 2.0 Application"}
+    assert cause(out, "sign_on_policy_deny")["apps"][0]["name"] == "Salesforce"
     (rule,) = evaluation["rules"]
     assert rule["kind"] == "no_allow_rule_matched"
     assert rule["policy"] == {

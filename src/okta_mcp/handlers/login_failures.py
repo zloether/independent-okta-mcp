@@ -33,7 +33,7 @@ from typing import Any, cast
 import anyio
 
 from okta_mcp.exec.composite import Context, Unavailable
-from okta_mcp.exec.resolve import USER_ID
+from okta_mcp.exec.resolve import NOT_FOUND, USER_ID, NotFound
 from okta_mcp.handlers import device_eval, policy_fetch
 from okta_mcp.handlers import policy_eval as pe
 from okta_mcp.logs import log_internal
@@ -100,6 +100,11 @@ CAUSES: Mapping[str, tuple[int, str]] = {
     "invalid_credentials": (10, "wrong password or credential"),
     "oauth_token_error": (11, "an app's token request for the user failed"),
     "other": (12, "another failure; see reasons"),
+    "unknown_user": (
+        13,
+        "no Okta user has this login: sign-ins named an account that doesn't exist (a typo, "
+        "an old or renamed login, or someone guessing)",
+    ),
 }
 
 # The attributes each cause's group carries ("only the relevant ones").
@@ -118,6 +123,7 @@ _ATTRS: Mapping[str, frozenset[str]] = {
     "invalid_credentials": frozenset({"credential_types", "ips"}),
     "oauth_token_error": frozenset({"clients", "apps"}),
     "other": frozenset({"apps", "ips"}),
+    "unknown_user": frozenset({"ips", "user_agents", "apps"}),
 }
 
 _STATUS_NOTES: Mapping[str, str] = {
@@ -156,7 +162,13 @@ def _now() -> datetime:
 async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     now = _now()
     since, until = _window(args, now)
-    user = await ctx.user("user", args["user"])
+    try:
+        user = await ctx.user("user", args["user"])
+    except NotFound:
+        login = _searchable_login(args["user"])
+        if login is None or ctx.users_rechecked:
+            raise
+        return _fit(await _unknown_user(ctx, login, since, until), ctx.max_bytes)
     uid = user.get("id")
     if not isinstance(uid, str) or not USER_ID.fullmatch(uid):
         raise RuntimeError("the resolver returned a user without a valid ID")
@@ -217,16 +229,16 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     async with anyio.create_task_group() as tg:
         tg.start_soon(follow)
         tg.start_soon(policies)
-        tg.start_soon(_deny_labels, ctx, groups, shared["app_labels"])
     evaluations, password, missing = cast(
         tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, str]], found["value"]
     )
     result["causes"] = [g.render() for g in sorted(groups.values(), key=_order)]
-    # The label read from the app, over the type name an event gives it.
-    for c in result["causes"]:
-        for app in c.get("apps", ()):
-            if label := shared["app_labels"].get(app["id"]):
-                app["name"] = label
+    # The label an assignment check read now, over the one the event recorded.
+    apps = [a for c in result["causes"] for a in c.get("apps", ())]
+    apps += [e["app"] for e in evaluations if "app" in e]
+    for app in apps:
+        if label := shared["app_labels"].get(app.get("id")):
+            app["name"] = label
     result["checks"] = checks
     if evaluations:
         result["policy_evaluation"] = evaluations
@@ -502,7 +514,14 @@ def _ips(events: list[_Event]) -> list[dict[str, Any]]:
 
 
 def _apps(events: list[_Event]) -> list[dict[str, Any]]:
-    return _target_rows(events, lambda t: t == "AppInstance", ("signOnModeEvaluationResult",))
+    # Okta records an app's label in `alternateId` and its type in `displayName`.
+    return _target_rows(
+        events,
+        lambda t: t == "AppInstance",
+        ("signOnModeEvaluationResult",),
+        name="alternateId",
+        kind="displayName",
+    )
 
 
 def _idps(events: list[_Event]) -> list[dict[str, Any]]:
@@ -692,13 +711,20 @@ _EXTRACT: Mapping[str, Callable[[list[_Event]], Any]] = {
 
 
 def _target_rows(
-    events: list[_Event], kind: Callable[[str], bool], details: tuple[str, ...]
+    events: list[_Event],
+    of_type: Callable[[str], bool],
+    details: tuple[str, ...],
+    *,
+    name: str = "displayName",
+    kind: str | None = None,
 ) -> list[dict[str, Any]]:
+    """Counted targets of the types `of_type` accepts: `name` (and `kind`, as `type`) are the
+    target keys their name (and type name) are read from."""
     counts: Counter[str] = Counter()
     rows: dict[str, dict[str, Any]] = {}
     for e in events:
         for t in _targets(e.raw):
-            if not kind(_str(t.get("type"))):
+            if not of_type(_str(t.get("type"))):
                 continue
             target_id = _cap(_str(t.get("id")))
             if not target_id:
@@ -706,8 +732,10 @@ def _target_rows(
             counts[target_id] += 1
             if target_id not in rows:
                 row: dict[str, Any] = {"id": target_id}
-                if name := _cap(_str(t.get("displayName"))):
-                    row["name"] = name
+                if label := _cap(_str(t.get(name))):
+                    row["name"] = label
+                if kind is not None and (type_name := _cap(_str(t.get(kind)))):
+                    row["type"] = type_name
                 detail = t.get("detailEntry")
                 if isinstance(detail, dict):
                     for key in details:
@@ -715,6 +743,98 @@ def _target_rows(
                             row[key] = value
                 rows[target_id] = row
     return [rows[k] | {"count": n} for k, n in counts.most_common(_TOP)]
+
+
+# --- a login no user has -----------------------------------------------------------------
+
+_UNKNOWN_ACTOR = "unknown"
+"""`actor.id` of a sign-in that named a login no user has."""
+_LOGIN_PART = r'[^@\s"\\\x00-\x1f\x7f]+'
+_EMAIL_LOGIN = re.compile(rf"{_LOGIN_PART}@{_LOGIN_PART}\.{_LOGIN_PART}")
+"""An email-shaped login without a quote, backslash, space or control character."""
+
+
+def _searchable_login(value: object) -> str | None:
+    """`value` if the System Log may be searched for it as a typed login: email-shaped, so a
+    password typed into the username box (which Okta logs as the actor's alternateId) can't be
+    tested against the log, and a login shortname (`alice`, which Okta attributes to the real
+    user) isn't reported as having no failures; and safe inside the filter's quotes (the arg's
+    `maxLength` bounds it). Otherwise None, and the call stays `not_found`."""
+    if not isinstance(value, str):
+        return None
+    return value if _EMAIL_LOGIN.fullmatch(value) else None
+
+
+def _unknown_params(login: str, since: datetime, until: datetime | None) -> dict[str, str]:
+    # `login` passed `_searchable_login`, so it can't break out of the quoted value.
+    params = {
+        "filter": (
+            f'actor.id eq "{_UNKNOWN_ACTOR}" and actor.alternateId eq "{login}" '
+            'and (outcome.result eq "FAILURE" or outcome.result eq "DENY")'
+        ),
+        "since": _iso(since),
+        "sortOrder": "DESCENDING",
+        "limit": _PAGE,
+    }
+    if until is not None:
+        params["until"] = _iso(until)
+    return params
+
+
+def _unknown_about(e: _Event, login: str) -> bool:
+    """A failed sign-in step by no user that named `login`, exactly as the filter matched it
+    (Okta's `eq` is case-sensitive here), so nothing else Okta returns is counted."""
+    return (
+        _at(e.raw, "actor.id") == _UNKNOWN_ACTOR
+        and _at(e.raw, "actor.alternateId") == login
+        and e.result in ("FAILURE", "DENY")
+        and e.event_type.startswith(_SIGN_IN)
+    )
+
+
+async def _unknown_user(
+    ctx: Context, login: str, since: datetime, until: datetime | None
+) -> dict[str, Any]:
+    """The answer for a login no user has: the failed sign-ins that named it, if any. Only
+    events Okta attributes to no user (`actor.id` "unknown") are read, so a deleted user's own
+    history isn't."""
+    events, more = await ctx.items(
+        "listLogEvents",
+        params=_unknown_params(login, since, until),
+        mode="link",
+        max_items=MAX_EVENTS,
+    )
+    about = [e for e in (_event(x) for x in events) if e is not None and _unknown_about(e, login)]
+    twice = _counted_twice(about)
+    about = [e for i, e in enumerate(about) if i not in twice]
+    group = _Group("unknown_user", about)
+    n = len(about)
+    if n:
+        headline = (
+            f"No user has this exact login: {n} failed sign-in{'s' if n != 1 else ''} named it in "
+            "the window (a typo, an old or renamed login, or someone guessing)."
+        )
+    else:
+        headline = "No user has this exact login, and no failed sign-in named it in the window."
+    return {
+        "user": {"found": False},
+        "window": {
+            "since": _iso(since),
+            "until": _iso(until) if until else None,
+            "events_read": len(events),
+            "events_about_user": n,
+            "truncated": more,
+        },
+        "causes": [group.render()] if about else [],
+        "checks": [{"check": "user_exists", "actual": NOT_FOUND, "pass": False}],
+        "headline": headline,
+        "notes": [
+            'Only failed sign-ins Okta attributes to no user are read (actor.id "unknown"); '
+            "a deleted user's own history isn't.",
+            "Okta matches the login exactly, case included: a sign-in that typed it in another "
+            "case isn't counted.",
+        ],
+    }
 
 
 # --- user state and follow-ups -----------------------------------------------------------
@@ -804,35 +924,6 @@ def _assignment_apps(groups: Mapping[str, _Group]) -> list[dict[str, Any]]:
     return apps[:_APPS_CHECKED]
 
 
-async def _deny_labels(ctx: Context, groups: Mapping[str, _Group], labels: dict[str, str]) -> None:
-    """Labels of the apps behind denials, whose events name only the app's type. Best effort:
-    an app that can't be read keeps the event's name. Not-assigned apps are read by their check."""
-    events = [
-        e
-        for c in ("sign_on_policy_deny", "other_policy_deny")
-        if c in groups
-        for e in groups[c].events
-    ]
-    checked = {a["id"] for a in _assignment_apps(groups)}
-    ids = [a["id"] for a in _apps(events) if APP_ID.fullmatch(a["id"]) and a["id"] not in checked]
-
-    async def one(app_id: str) -> None:
-        try:
-            found = await ctx.get("getApplication", {"appId": app_id})
-        except (Unavailable, UpstreamError, RateLimited):
-            return
-        except Exception as e:
-            log_internal(_log, "diagnostics login-failures app label", e)
-            return
-        label = _at(found, "label")
-        if isinstance(label, str) and label:
-            labels[app_id] = _cap(label)
-
-    async with anyio.create_task_group() as tg:
-        for app_id in ids[:_APPS_CHECKED]:
-            tg.start_soon(one, app_id)
-
-
 def _assignment(
     ctx: Context, uid: str, app: Mapping[str, Any], labels: dict[str, str]
 ) -> Callable[[], Awaitable[dict[str, Any]]]:
@@ -840,9 +931,9 @@ def _assignment(
         row: dict[str, Any] = {"check": "app_assignment", "app_id": app["id"]}
         if "name" in app:
             row["app_name"] = app["name"]
-        # The app first: its label (the event names only its type, e.g. "OpenID Connect
-        # Client"), its status, and whether it still exists, which the assignment's 404
-        # doesn't tell. Best effort: another error leaves the assignment check to run.
+        # The app first: its label now (the event's may predate a rename), its status, and
+        # whether it still exists, which the assignment's 404 doesn't tell. Best effort:
+        # another error leaves the assignment check to run.
         found: Any = None
         try:
             found = await ctx.get("getApplication", {"appId": app["id"]})
@@ -1016,7 +1107,7 @@ def _fit(result: dict[str, Any], max_bytes: int) -> dict[str, Any]:
             "user": {
                 k: v
                 for k, v in cast(dict[str, Any], result.get("user", {})).items()
-                if k in ("id", "status")
+                if k in ("id", "status", "found")
             },
             "causes": [
                 {k: c[k] for k in ("cause", "count") if k in c}

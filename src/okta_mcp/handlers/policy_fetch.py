@@ -93,6 +93,16 @@ class DenialGroup:
         return out
 
 
+def app_ref(target: Mapping[str, Any]) -> dict[str, Any]:
+    """An `AppInstance` event target as `id`, `name` and `type`. Okta records the app's label
+    in `alternateId` and its type ("Bookmark App", "OpenID Connect Client") in `displayName`."""
+    out: dict[str, Any] = {}
+    for key, source in (("id", "id"), ("name", "alternateId"), ("type", "displayName")):
+        if value := _s(target.get(source)):
+            out[key] = pe.clip(value)
+    return out
+
+
 def denial_groups(events: Sequence[Mapping[str, Any]]) -> list[DenialGroup]:
     """DENYs grouped by the rules they name and their app, newest group first."""
     groups: dict[tuple[tuple[str, ...], str | None], DenialGroup] = {}
@@ -505,9 +515,7 @@ def _evaluate_group(
         "last_seen": event.get("published"),
     }
     if group.app is not None:
-        out["app"] = {
-            k: pe.clip(group.app.get(k)) for k in ("id", "displayName") if group.app.get(k)
-        }
+        out["app"] = app_ref(group.app)
     out["rules"] = [pe.diagnose_rule(p, rs, r, denial, facts) for p, rs, r in resolved]
     if unresolved:
         out["unresolved"] = unresolved

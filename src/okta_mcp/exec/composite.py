@@ -64,6 +64,13 @@ class Context:
         """The result's budget (`MCP_MAX_BYTES`), envelope included: a handler that can make
         more detail than fits trims it, rather than failing as `result_too_large`."""
 
+    @property
+    def users_rechecked(self) -> bool:
+        """Embedded mode: a looked-up user is decided again by ID. A handler must not answer
+        a login no user has with anything but the resolver's `not_found` then: a refusal after
+        the lookup answers `not_found` too, and anything else would tell the two apart."""
+        return self._on_user is not None
+
     def available(self, operation_id: str) -> bool:
         """The command may call it and the service app holds its scopes."""
         return self._engine.runs(self._declared(operation_id))
