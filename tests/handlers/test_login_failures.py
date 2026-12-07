@@ -1058,6 +1058,59 @@ async def test_a_management_attestation_error_isn_t_an_integrator_error(
 
 
 @pytest.mark.anyio
+async def test_one_device_is_one_row_whatever_changed_between_events(
+    ex: Executor, org: Org
+) -> None:
+    # Found live: the same Mac listed twice, once with an osquery error on one event.
+    def deny(at: str, version: str, osquery_error: bool) -> dict[str, Any]:
+        device: dict[str, Any] = {"os_platform": "OSX", "os_version": version}
+        if osquery_error:
+            device["device_integrator"] = json.dumps(
+                {"OSQUERY": {"result": "Custom checks disabled", "errorCode": 108}}
+            )
+        return event(
+            "policy.evaluate_sign_on",
+            "DENY",
+            "Sign-on policy evaluation resulted in DENIED",
+            at=at,
+            targets=[{"id": "guo1emaKYZTWRYYRRTSK", "type": "UDDevice", "displayName": "mac"}],
+            device=device,
+        )
+
+    org.events = [
+        deny("2026-11-14T10:00:03.000Z", "27.2.1", True),
+        deny("2026-11-14T10:00:02.000Z", "27.2.0", False),
+        deny("2026-11-14T10:00:01.000Z", "27.2.0", False),
+    ]
+    (device,) = cause(await diagnose(ex), "sign_on_policy_deny")["devices"]
+    assert device == {
+        "id": "guo1emaKYZTWRYYRRTSK",
+        "name": "mac",
+        "os_platform": "OSX",
+        "os_version": "27.2.1",  # the newest event's
+        "integrator_errors": ["OSQUERY"],
+        "count": 3,
+        "changed": ["os_version"],
+        "integrator_error_events": 1,
+    }
+
+
+@pytest.mark.anyio
+async def test_devices_without_an_id_are_told_apart_by_their_attributes(
+    ex: Executor, org: Org
+) -> None:
+    org.events = [
+        event("policy.evaluate_sign_on", "DENY", "x", device={"os_platform": platform})
+        for platform in ("OSX", "WINDOWS", "OSX")
+    ]
+    devices = cause(await diagnose(ex), "sign_on_policy_deny")["devices"]
+    assert devices == [
+        {"os_platform": "OSX", "count": 2},
+        {"os_platform": "WINDOWS", "count": 1},
+    ]
+
+
+@pytest.mark.anyio
 async def test_an_admin_s_failed_action_on_the_user_is_left_out(ex: Executor, org: Org) -> None:
     org.events = [
         event(

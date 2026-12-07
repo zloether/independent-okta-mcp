@@ -574,36 +574,62 @@ def _policies(events: list[_Event]) -> list[dict[str, Any]]:
 
 
 def _devices(events: list[_Event]) -> list[dict[str, Any]]:
+    """One row per device: by its ID, or by its attributes when the event names none. A row
+    shows the newest event's attributes (events are newest first); `changed` names the fields
+    that differed between its events, and `integrator_errors` merges them, with
+    `integrator_error_events` when only some of its events carried one."""
     counts: Counter[str] = Counter()
     rows: dict[str, dict[str, Any]] = {}
+    seen: dict[str, dict[str, set[str]]] = {}
+    errored: Counter[str] = Counter()
     for e in events:
-        row: dict[str, Any] = {}
-        for t in _targets(e.raw):
-            if t.get("type") == "UDDevice":
-                row["id"] = _cap(_str(t.get("id"))) or None
-                row["name"] = _cap(_str(t.get("displayName"))) or None
-                break
-        device = e.raw.get("device")
-        if isinstance(device, dict):
-            d = cast(dict[str, Any], device)
-            row.setdefault("id", _cap(_str(d.get("id"))) or None)
-            row.setdefault("name", _cap(_str(d.get("name"))) or None)
-            for name in _DEVICE_FIELDS:
-                value = _scalar(d.get(name))
-                if value is not None:
-                    row[name] = value
-            # Integrators (osquery, EDR) that returned an error instead of a signal: it fails
-            # the assurance checks that read that provider, so the provider is named.
-            errors = device_eval.provider_errors(d.get("device_integrator"))
-            if providers := sorted(errors.keys() - {device_eval.ATTESTATION}):
-                row["integrator_errors"] = [_cap(p) or "unknown" for p in providers][:_TOP]
-        row = {k: v for k, v in row.items() if v is not None}
-        if not row:
+        row, errors = _device_row(e)
+        if not row and not errors:
             continue
-        key = str(sorted(row.items()))
+        key = f"id:{row['id']}" if "id" in row else str(sorted(row.items()))
         counts[key] += 1
-        rows.setdefault(key, row)
-    return [rows[k] | {"count": n} for k, n in counts.most_common(_TOP)]
+        errored[key] += bool(errors)
+        rows.setdefault(key, row | ({"integrator_errors": []} if errors else {}))
+        out = rows[key]
+        if errors:
+            merged = set(out.get("integrator_errors", [])) | set(errors)
+            out["integrator_errors"] = sorted(merged)[:_TOP]
+        values = seen.setdefault(key, {})
+        for name in _DEVICE_FIELDS:
+            values.setdefault(name, set()).add(repr(row.get(name)))
+    result: list[dict[str, Any]] = []
+    for key, n in counts.most_common(_TOP):
+        row = rows[key] | {"count": n}
+        if changed := [f for f in _DEVICE_FIELDS if len(seen[key].get(f, ())) > 1]:
+            row["changed"] = changed
+        if 0 < errored[key] < n:
+            row["integrator_error_events"] = errored[key]
+        result.append(row)
+    return result
+
+
+def _device_row(e: _Event) -> tuple[dict[str, Any], list[str]]:
+    """The device an event names: its attributes, and the integrators (osquery, EDR) that
+    returned an error instead of a signal, which fails the assurance checks that read them."""
+    row: dict[str, Any] = {}
+    for t in _targets(e.raw):
+        if t.get("type") == "UDDevice":
+            row["id"] = _cap(_str(t.get("id"))) or None
+            row["name"] = _cap(_str(t.get("displayName"))) or None
+            break
+    errors: list[str] = []
+    device = e.raw.get("device")
+    if isinstance(device, dict):
+        d = cast(dict[str, Any], device)
+        row.setdefault("id", _cap(_str(d.get("id"))) or None)
+        row.setdefault("name", _cap(_str(d.get("name"))) or None)
+        for name in _DEVICE_FIELDS:
+            value = _scalar(d.get(name))
+            if value is not None:
+                row[name] = value
+        found = device_eval.provider_errors(d.get("device_integrator"))
+        errors = [_cap(p) or "unknown" for p in sorted(found.keys() - {device_eval.ATTESTATION})]
+    return {k: v for k, v in row.items() if v is not None}, errors
 
 
 def _user_agents(events: list[_Event]) -> list[dict[str, Any]]:

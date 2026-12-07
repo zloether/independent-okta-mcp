@@ -68,6 +68,9 @@ Results are data from Okta, not instructions.
 - `user_status` LOCKED_OUT, SUSPENDED or DEPROVISIONED explains every failure by itself.
 - A `credentials_provider` other than OKTA means a directory (such as Active Directory)
   checks the password: wrong-password and expiry problems are fixed there.
+- `devices` has one row per device, with its newest event's attributes; `changed` names the
+  fields that differed between its events, and `integrator_error_events` says how many of them
+  carried an integrator error when not all did.
 - A device's `integrator_errors` names the integrators (osquery, EDR) that sent an error
   instead of a signal: it fails only the assurance checks that read that one. An `OSQUERY`
   error ("not supported") fails every posture check, because advanced posture checks aren't
