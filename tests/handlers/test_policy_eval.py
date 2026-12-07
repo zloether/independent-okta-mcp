@@ -216,8 +216,12 @@ def test_platform_from_the_user_agent() -> None:
     [
         ("Mac OS X (iPhone)", "IOS"),  # as Okta logs an iPhone: not a Mac
         ("Mac OS X (iPad)", "IOS"),
+        ("Mac OS X (iPod touch)", "IOS"),
+        ("iPhone OS", "IOS"),
         ("iOS", "IOS"),
         ("Mac OS X", "OSX"),
+        ("macOS", "OSX"),
+        ("KaiOS 2.5", ""),  # not iOS
         ("Windows 11", "WINDOWS"),
         ("Android 15", "ANDROID"),
         ("Chrome OS", "CHROMEOS"),
