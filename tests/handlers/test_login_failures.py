@@ -342,6 +342,43 @@ def unknown_sign_in(login: str, at: str = "2026-11-14T10:00:00.000Z", **kw: Any)
 
 
 @pytest.mark.anyio
+async def test_a_shared_shortname_s_failures_are_their_own_cause(ex: Executor, org: Org) -> None:
+    # As logged live: a wrong password typed with a shortname another user shares.
+    org.events = [
+        unknown_sign_in("alice", at="2026-11-14T10:00:02.000Z"),
+        unknown_sign_in("alice", at="2026-11-14T10:00:01.000Z"),
+        # Not counted: another shortname, a full login no user has, a different case.
+        unknown_sign_in("alicia"),
+        unknown_sign_in("alice@example.org"),
+        unknown_sign_in("Alice"),
+    ]
+    out = await diagnose(ex)
+    (found,) = out["causes"]
+    assert found["cause"] == "ambiguous_shortname" and found["count"] == 2
+    assert "another user shares it" in found["meaning"]
+    assert found["ips"][0]["ip"] == "203.0.113.7"
+    # Not the user's own events.
+    assert out["window"]["events_about_user"] == 0
+    assert "shortname" in out["headline"]
+    # Nothing a shortname cause would need: no follow-up or policy reads.
+    assert org.paths == [f"/api/v1/users/{UID}", "/api/v1/logs"]
+
+
+@pytest.mark.anyio
+async def test_a_login_without_a_shortname_adds_no_clause(ex: Executor, org: Org) -> None:
+    org.user["profile"]["login"] = "alice"  # an org whose logins aren't addresses
+    await diagnose(ex)
+    assert "alternateId" not in org.log_query()["filter"][0]
+
+
+@pytest.mark.anyio
+async def test_a_shortname_that_can_t_be_quoted_isn_t_searched(ex: Executor, org: Org) -> None:
+    org.user["profile"]["login"] = 'al"ice@example.com'
+    await diagnose(ex)
+    assert "alternateId" not in org.log_query()["filter"][0]
+
+
+@pytest.mark.anyio
 async def test_unknown_user_with_no_failures(ex: Executor, org: Org) -> None:
     out = await diagnose(ex, args={"user": "bob@example.com"})
     assert out["user"] == {"found": False}
@@ -472,8 +509,12 @@ async def test_me_is_refused_before_any_request(ex: Executor, org: Org) -> None:
 async def test_the_log_query(ex: Executor, org: Org) -> None:
     out = await diagnose(ex, args={"user": "alice@example.com"})
     query = org.log_query()
+    # The user's shortname (`alice`, from their own login) in the same query: a shortname
+    # Okta couldn't match to one user is logged under no user.
     assert query["filter"] == [
-        f'(actor.id eq "{UID}" or target.id eq "{UID}") and (outcome.result eq "FAILURE" '
+        f'(actor.id eq "{UID}" or target.id eq "{UID}" '
+        'or (actor.id eq "unknown" and actor.alternateId eq "alice")) '
+        'and (outcome.result eq "FAILURE" '
         'or outcome.result eq "DENY" or eventType sw "user.account.lock" '
         'or eventType sw "user.account.unlock")'
     ]

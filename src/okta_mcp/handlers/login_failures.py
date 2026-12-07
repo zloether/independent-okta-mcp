@@ -98,10 +98,16 @@ CAUSES: Mapping[str, tuple[int, str]] = {
     "mfa_failed": (8, "an authenticator (MFA) verification failed"),
     "mfa_abandoned": (9, "an authenticator challenge was abandoned or not answered"),
     "invalid_credentials": (10, "wrong password or credential"),
-    "oauth_token_error": (11, "an app's token request for the user failed"),
-    "other": (12, "another failure; see reasons"),
+    "oauth_token_error": (12, "an app's token request for the user failed"),
+    "other": (13, "another failure; see reasons"),
+    "ambiguous_shortname": (
+        11,
+        "sign-ins typed this user's shortname (the login before '@'), and Okta couldn't match "
+        "it to one account, usually because another user shares it: they may be this user's "
+        "or another's; signing in with the full login works",
+    ),
     "unknown_user": (
-        13,
+        14,
         "no Okta user has this login: sign-ins named an account that doesn't exist (a typo, "
         "an old or renamed login, or someone guessing)",
     ),
@@ -124,6 +130,7 @@ _ATTRS: Mapping[str, frozenset[str]] = {
     "oauth_token_error": frozenset({"clients", "apps"}),
     "other": frozenset({"apps", "ips"}),
     "unknown_user": frozenset({"ips", "user_agents", "apps"}),
+    "ambiguous_shortname": frozenset({"ips", "user_agents", "apps"}),
 }
 
 _STATUS_NOTES: Mapping[str, str] = {
@@ -172,14 +179,18 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     uid = user.get("id")
     if not isinstance(uid, str) or not USER_ID.fullmatch(uid):
         raise RuntimeError("the resolver returned a user without a valid ID")
+    short = _shortname(user)
     events, more = await ctx.items(
         "listLogEvents",
-        params=_log_params(uid, since, until),
+        params=_log_params(uid, since, until, short),
         mode="link",
         max_items=MAX_EVENTS,
     )
-    about = [e for e in (_event(x) for x in events) if e is not None and _about(e, uid)]
+    parsed = [e for e in (_event(x) for x in events) if e is not None]
+    about = [e for e in parsed if _about(e, uid)]
     groups = _group(about)
+    if short is not None and (typed := _typed(parsed, short)):
+        groups["ambiguous_shortname"] = _Group("ambiguous_shortname", typed)
     result: dict[str, Any] = {
         "user": _user(user),
         "window": {
@@ -293,9 +304,16 @@ def _iso(t: datetime) -> str:
     return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
-def _log_params(uid: str, since: datetime, until: datetime | None) -> dict[str, str]:
-    # `uid` matched USER_ID, so it can't break out of the quoted value.
-    who = f'(actor.id eq "{uid}" or target.id eq "{uid}")'
+def _log_params(
+    uid: str, since: datetime, until: datetime | None, short: str | None = None
+) -> dict[str, str]:
+    # `uid` matched USER_ID, and `short` `_SHORTNAME`, so neither can leave its quotes.
+    shortname = (
+        f' or (actor.id eq "{_UNKNOWN_ACTOR}" and actor.alternateId eq "{short}")'
+        if short is not None
+        else ""
+    )
+    who = f'(actor.id eq "{uid}" or target.id eq "{uid}"{shortname})'
     what = (
         '(outcome.result eq "FAILURE" or outcome.result eq "DENY" '
         f'or eventType sw "{_LOCK}" or eventType sw "{_UNLOCK}")'
@@ -841,6 +859,30 @@ def _searchable_login(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     return value if _EMAIL_LOGIN.fullmatch(value) else None
+
+
+_SHORTNAME = re.compile(_LOCAL_PART)
+"""A login's part before '@' that may go inside the filter's quotes."""
+
+
+def _shortname(user: Mapping[str, Any]) -> str | None:
+    """The user's shortname, the login before '@', which Okta also accepts at sign-in when no
+    other user has it; None for a login without '@' or one that can't be quoted safely. It
+    comes from the user's own login, never from the caller."""
+    login = _at(user, "profile.login")
+    if not isinstance(login, str) or "@" not in login:
+        return None
+    short = login.split("@", 1)[0]
+    return short if _SHORTNAME.fullmatch(short) else None
+
+
+def _typed(events: list[_Event], short: str) -> list[_Event]:
+    """Failed sign-ins Okta couldn't match to a user that typed `short`: Okta logs a shortname
+    it resolves under the user (with the full login), so these are the ones it couldn't,
+    usually because another user shares the shortname (checked live 2026-12-07)."""
+    typed = [e for e in events if _unknown_about(e, short)]
+    twice = _counted_twice(typed)
+    return [e for i, e in enumerate(typed) if i not in twice]
 
 
 def _unknown_params(login: str, since: datetime, until: datetime | None) -> dict[str, str]:
