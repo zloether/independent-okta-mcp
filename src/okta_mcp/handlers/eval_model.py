@@ -172,12 +172,14 @@ def either(groups: list[tuple[str, list[Row]]], check: str, required: str) -> li
 
 
 _UA_OS = (
-    ("mac", "OSX"),
-    ("windows", "WINDOWS"),
-    ("ios", "IOS"),
+    # Mobile before "mac": Okta names an iPhone's user-agent OS "Mac OS X (iPhone)".
     ("iphone", "IOS"),
     ("ipad", "IOS"),
+    ("ipod", "IOS"),
+    ("ios", "IOS"),
     ("android", "ANDROID"),
+    ("mac", "OSX"),
+    ("windows", "WINDOWS"),
     ("chrome", "CHROMEOS"),
     ("linux", "LINUX"),
 )

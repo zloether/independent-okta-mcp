@@ -211,6 +211,26 @@ def test_platform_from_the_user_agent() -> None:
     assert only(pe.conditions(cond, denial(), facts()))["pass"] is True
 
 
+@pytest.mark.parametrize(
+    ("agent", "expected"),
+    [
+        ("Mac OS X (iPhone)", "IOS"),  # as Okta logs an iPhone: not a Mac
+        ("Mac OS X (iPad)", "IOS"),
+        ("iOS", "IOS"),
+        ("Mac OS X", "OSX"),
+        ("Windows 11", "WINDOWS"),
+        ("Android 15", "ANDROID"),
+        ("Chrome OS", "CHROMEOS"),
+        ("Linux", "LINUX"),
+        ("Unknown", ""),
+    ],
+)
+def test_the_user_agent_os(agent: str, expected: str) -> None:
+    e = ev()
+    e["client"]["userAgent"] = {"os": agent}
+    assert pe.device_os(denial(e)) == expected
+
+
 def test_risk_score() -> None:
     e = ev()
     e["securityContext"]["risk"] = {"level": "HIGH"}
