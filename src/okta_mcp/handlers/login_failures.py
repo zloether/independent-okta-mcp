@@ -990,9 +990,9 @@ def _typed(events: list[_Event], short: str, start: datetime) -> list[_Event]:
 def _unknown_params(
     login: str, since: datetime, until: datetime | None, *, page: str = _PAGE
 ) -> dict[str, str]:
-    # `login` passed `_searchable_login` or `_SHORTNAME`; checked again here, since a quote
-    # or backslash would break out of the quoted value.
-    if not _SHORTNAME.fullmatch(login.split("@", 1)[0]) or '"' in login or "\\" in login:
+    # `login` passed `_searchable_login` or `_SHORTNAME`; checked again here (both refuse a
+    # quote and a backslash, which would break out of the quoted value).
+    if not (_EMAIL_LOGIN.fullmatch(login) or _SHORTNAME.fullmatch(login)):
         raise RuntimeError("an unquotable login reached the log filter")
     params = {
         "filter": (

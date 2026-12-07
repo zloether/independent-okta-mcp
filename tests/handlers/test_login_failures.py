@@ -2419,8 +2419,10 @@ async def test_a_bare_app_target_names_no_app(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("status", [429, 500])
-async def test_a_failed_user_log_read_keeps_its_error(ex: Executor, org: Org, status: int) -> None:
+@pytest.mark.parametrize(("status", "code"), [(429, Code.RATE_LIMITED), (500, Code.UPSTREAM_ERROR)])
+async def test_a_failed_user_log_read_keeps_its_error(
+    ex: Executor, org: Org, status: int, code: Code
+) -> None:
     # The two reads run in a task group; its ExceptionGroup must not hide the error's kind.
     org.override = lambda r: (
         httpx2.Response(status, json={})
@@ -2428,4 +2430,4 @@ async def test_a_failed_user_log_read_keeps_its_error(ex: Executor, org: Org, st
         else None
     )
     out = await diagnose(ex)
-    assert isinstance(out, Failure) and out.code is not Code.INTERNAL_ERROR, out
+    failed(out, code)
