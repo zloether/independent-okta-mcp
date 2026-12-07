@@ -153,10 +153,10 @@ The proxy is yours to install and run; the compose file doesn't include one. Any
 
 ```
 mcp.example.com {
-	# Recommended: TLS 1.3 with the post-quantum key exchange only (below).
+	# Recommended: TLS 1.3 only, post-quantum key exchange preferred, X25519 as the one fallback (below).
 	tls {
 		protocols tls1.3
-		curves x25519mlkem768
+		curves x25519mlkem768 x25519
 	}
 	request_body {
 		max_size 1MB
@@ -205,20 +205,25 @@ nc -vz -w 5 $IP 8080
 
 The first prints `{"status":"ok"}`; the other two must fail to connect. In §3.4, add `--cacert "$CA"` to each `curl` and use `https://localhost`.
 
-**Post-quantum TLS only (recommended).** The `tls` block in the server example accepts only TLS 1.3 with the hybrid post-quantum key exchange X25519MLKEM768. Okta result bodies pass through this connection; a session made with a classical key exchange can be recorded now and decrypted once a quantum computer exists ([design §12.5](design/mcp-server.md#125-key-strength-and-post-quantum-limits)). Caddy 2.10 and later already pick X25519MLKEM768 for clients that offer it, and TLS 1.3 stops an attacker downgrading them; the block makes sure no other client gets a session. With another proxy, set the same: TLS 1.3 only and the `X25519MLKEM768` group only.
+**TLS 1.3 with the post-quantum key exchange preferred (recommended).** The `tls` block in the server example accepts only TLS 1.3, with the hybrid post-quantum key exchange X25519MLKEM768 or, as the one fallback, classical X25519. Okta result bodies pass through this connection; a session made with a classical key exchange can be recorded now and decrypted once a quantum computer exists ([design §12.5](design/mcp-server.md#125-key-strength-and-post-quantum-limits)). Caddy 2.10 and later pick X25519MLKEM768 for every client that offers it, and TLS 1.3's signed handshake stops an attacker stripping it from such a client's offer; the block refuses TLS 1.2 and every other group. With another proxy, set the same: TLS 1.3 only, groups `X25519MLKEM768` then `X25519`.
 
-Run in front of this server on 2026-12-05 (Caddy 2.11.9). These connected: the claude.ai and ChatGPT connectors, Node 22 and 24 (Claude Code), Python 3.12 and 3.13, curl on Ubuntu 26.04 (OpenSSL 3.5), and `openssl s_client` 3.5 or later (Homebrew's on macOS). These were refused: Node 20, curl on OpenSSL 3.0 (Ubuntu 24.04; also GitHub's `ubuntu-24.04` runners), macOS's built-in curl (LibreSSL), TLS 1.2 clients, and any client offering only classical key exchange. Before turning it on, check that your MCP clients, uptime monitor and any script that calls the server are on that first list; if one can't be moved, drop the `tls` block and accept the exposure for that deployment. The checks in this runbook (§3.3, §3.4) need a curl built on OpenSSL 3.5 or later; `curl -V` names it. The certificate stays classical, and the server's own connection to Okta is unaffected: Okta serves TLS 1.2 only. Keep port 80 open, so Let's Encrypt can still renew if its validators don't offer ML-KEM on 443. To check from a machine with OpenSSL 3.5 or later (run each line as written: zsh doesn't split a `$var` into separate arguments):
+Run in front of this server on 2026-12-07 (Caddy 2.11.9): the claude.ai and ChatGPT connectors connect; X25519MLKEM768 is negotiated by Node 24 (Claude Code), curl on Ubuntu 26.04 and `openssl s_client` 3.5 (OpenSSL 3.5); X25519 by Node 20 and curl on OpenSSL 3.0 (Ubuntu 24.04); Python 3.12 and 3.13 (official images, OpenSSL 3.5) and Node 22 connect too. TLS 1.2 and P-256-only clients are refused. macOS's built-in curl (LibreSSL) is untested.
+
+**Post-quantum only (optional).** `curves x25519mlkem768` alone closes the fallback: a client without X25519MLKEM768 fails the handshake instead of getting a session that can be recorded. **It locks out the claude.ai connector:** on 2026-12-07 the connector reported it couldn't reach a server set this way and connected once X25519 was added (it had connected on 2026-12-05). Also refused: Node 20, curl on OpenSSL 3.0 (also GitHub's `ubuntu-24.04` runners) and macOS's built-in curl. Use it only if every MCP client, uptime monitor and script that calls the server offers X25519MLKEM768, and check again when one changes.
+
+The certificate stays classical, and the server's own connection to Okta is unaffected: Okta serves TLS 1.2 only. Keep port 80 open, so Let's Encrypt can still renew if its validators don't offer ML-KEM on 443. To check from a machine with OpenSSL 3.5 or later, `curl -V` or `openssl version` names it (run each line as written: zsh doesn't split a `$var` into separate arguments):
 
 ```sh
 openssl s_client -connect mcp.example.com:443 -servername mcp.example.com </dev/null 2>&1 | grep 'Negotiated TLS1.3 group'
-openssl s_client -connect mcp.example.com:443 -servername mcp.example.com -groups X25519 </dev/null 2>&1 | grep -E '^New,|alert'
+openssl s_client -connect mcp.example.com:443 -servername mcp.example.com -groups P-256 </dev/null 2>&1 | grep -E '^New,|alert'
+openssl s_client -connect mcp.example.com:443 -servername mcp.example.com -tls1_2 </dev/null 2>&1 | grep -E '^New,|alert'
 ```
 
-The first prints `X25519MLKEM768`; the second ends in `alert handshake failure` and `New, (NONE)`.
+The first prints `X25519MLKEM768`; the second ends in `alert handshake failure` and the third in `alert protocol version`, both with `New, (NONE)`. With the post-quantum-only option, `-groups X25519` fails the same way as the second.
 
-The one-machine trial above leaves the block out: it serves only `localhost`, and macOS's built-in curl, used in its checks, can't connect with it.
+The one-machine trial above leaves the block out: it serves only `localhost`.
 
-Whatever the proxy, accept only TLS 1.3 with X25519MLKEM768 (above), set a request body limit (tool calls are a few KB; the server itself refuses bodies over 4 MiB), connection and header timeouts, and a per-address request rate if the endpoint is internet-facing: the server limits each signed-in user, not unauthenticated senders. Don't cache responses; tool lists differ per user.
+Whatever the proxy, accept only TLS 1.3 with X25519MLKEM768 or X25519 (above), set a request body limit (tool calls are a few KB; the server itself refuses bodies over 4 MiB), connection and header timeouts, and a per-address request rate if the endpoint is internet-facing: the server limits each signed-in user, not unauthenticated senders. Don't cache responses; tool lists differ per user.
 
 From another host on the same network, both of these must fail to connect:
 
