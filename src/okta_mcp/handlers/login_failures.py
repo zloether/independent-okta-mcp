@@ -187,21 +187,33 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     read: dict[str, Any] = {}
     short = _shortname(user)
 
+    # Each task keeps its own exception, raised as is below: a task group would wrap it in an
+    # ExceptionGroup, which the executor's error mapping (rate limits, Okta errors) can't see.
+    failed: list[Exception] = []
+
     async def users_own() -> None:
-        read["own"] = await ctx.items(
-            "listLogEvents",
-            params=_log_params(uid, since, until),
-            mode="link",
-            max_items=MAX_EVENTS,
-        )
+        try:
+            read["own"] = await ctx.items(
+                "listLogEvents",
+                params=_log_params(uid, since, until),
+                mode="link",
+                max_items=MAX_EVENTS,
+            )
+        except Exception as e:
+            failed.append(e)
 
     async def typed_short(short: str) -> None:
-        read["short"] = await _shortname_events(ctx, user, short, since, until, now)
+        try:
+            read["short"] = await _shortname_events(ctx, user, short, since, until, now)
+        except Exception as e:
+            failed.append(e)
 
     async with anyio.create_task_group() as tg:
         tg.start_soon(users_own)
         if short is not None:
             tg.start_soon(typed_short, short)
+    if failed:
+        raise failed[0]
     events, more = read["own"]
     about = [e for e in (_event(x) for x in events) if e is not None and _about(e, uid)]
     groups = _group(about)

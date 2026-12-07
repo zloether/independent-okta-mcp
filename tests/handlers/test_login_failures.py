@@ -2416,3 +2416,16 @@ async def test_a_bare_app_target_names_no_app(
     out = await diagnose(ex)
     # Nothing to name the app by: no empty `app` object (output pruning drops it).
     assert all("app" not in e for e in out.get("policy_evaluation", []))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status", [429, 500])
+async def test_a_failed_user_log_read_keeps_its_error(ex: Executor, org: Org, status: int) -> None:
+    # The two reads run in a task group; its ExceptionGroup must not hide the error's kind.
+    org.override = lambda r: (
+        httpx2.Response(status, json={})
+        if r.url.path == "/api/v1/logs" and "unknown" not in r.url.params["filter"]
+        else None
+    )
+    out = await diagnose(ex)
+    assert isinstance(out, Failure) and out.code is not Code.INTERNAL_ERROR, out
