@@ -114,6 +114,13 @@ def denial_groups(events: Sequence[Mapping[str, Any]]) -> list[DenialGroup]:
         key = (rules, _s(app.get("id")) if app else None)
         if key not in groups:
             groups[key] = DenialGroup([], rules, app)
+        elif (
+            app is not None
+            and "name" not in app_ref(groups[key].app or {})
+            and "name" in app_ref(app)
+        ):
+            # The newest event may not have recorded the app's label; an older one may have.
+            groups[key].app = app
         groups[key].events.append(e)
     return list(groups.values())
 

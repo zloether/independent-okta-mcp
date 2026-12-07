@@ -427,7 +427,11 @@ async def test_unknown_user_stays_not_found_when_unsearchable(
         ("P@ssw0rd.1", False),  # no letter TLD: likely a password
         ("pass@word.x", False),
         ("a@-bad.com", False),
-        ("Welcome@123.abc", True),  # accepted residual: a password shaped like an address
+        ("Welcome@123.abc", True),
+        (
+            "ivan@example.xn--p1ai",
+            True,
+        ),  # punycode TLD  # accepted residual: a password shaped like an address
         ("bob", False),
         ("Summer2026!", False),
         ("p@ssword", False),
@@ -851,6 +855,22 @@ async def test_an_unknown_app_label_isn_t_a_name(ex: Executor, org: Org) -> None
 
 
 @pytest.mark.anyio
+async def test_an_app_label_from_any_event_names_it(ex: Executor, org: Org) -> None:
+    unknown = {"id": APP, "type": "AppInstance", "alternateId": "unknown", "displayName": "X"}
+    known = {**unknown, "alternateId": "Salesforce"}
+    org.events = [
+        catch_all_deny(at="2026-11-14T10:00:02.000Z"),
+        catch_all_deny(at="2026-11-14T10:00:01.000Z"),
+    ]
+    org.events[0]["target"] = [t for t in org.events[0]["target"] if t["type"] != "AppInstance"]
+    org.events[0]["target"].append(unknown)
+    org.events[1]["target"] = [t for t in org.events[1]["target"] if t["type"] != "AppInstance"]
+    org.events[1]["target"].append(known)
+    out = await diagnose(ex)
+    assert cause(out, "sign_on_policy_deny")["apps"][0]["name"] == "Salesforce"
+
+
+@pytest.mark.anyio
 async def test_an_app_denied_and_not_assigned_is_read_once(ex: Executor, org: Org) -> None:
     org.apps[APP] = {"id": APP, "label": "Salesforce", "status": "ACTIVE"}
     target = {"id": APP, "type": "AppInstance", "displayName": "OpenID Connect Client"}
@@ -1187,6 +1207,34 @@ async def test_names_from_different_fields_aren_t_a_rename(ex: Executor, org: Or
     ]
     (device,) = cause(await diagnose(ex), "sign_on_policy_deny")["devices"]
     assert device["name"] == "Alice's MacBook Pro" and "changed" not in device
+
+
+@pytest.mark.anyio
+async def test_a_device_block_name_isn_t_filed_as_the_target_s(ex: Executor, org: Org) -> None:
+    did = "guo1emaKYZTWRYYRRTSK"
+    org.events = [
+        # The first UDDevice target has no displayName: the name is the device block's.
+        event(
+            "policy.evaluate_sign_on",
+            "DENY",
+            "x",
+            at="2026-11-14T10:00:02.000Z",
+            targets=[
+                {"id": did, "type": "UDDevice"},
+                {"id": "guo2emaKYZTWRYYRRTSK", "type": "UDDevice", "displayName": "other"},
+            ],
+            device={"name": "Alices-MacBook-Pro"},
+        ),
+        event(
+            "policy.evaluate_sign_on",
+            "DENY",
+            "x",
+            at="2026-11-14T10:00:01.000Z",
+            targets=[{"id": did, "type": "UDDevice", "displayName": "Alice's MacBook Pro"}],
+        ),
+    ]
+    (device,) = cause(await diagnose(ex), "sign_on_policy_deny")["devices"]
+    assert "changed" not in device
 
 
 @pytest.mark.anyio
@@ -2162,3 +2210,15 @@ def test_policy_evaluation_app_ref_drops_an_unknown_label() -> None:
         "name": "Salesforce",
         "type": "SAML",
     }
+
+
+def test_a_denial_group_takes_the_app_label_from_an_older_event() -> None:
+    from okta_mcp.handlers.policy_fetch import app_ref, denial_groups
+
+    rule = {"id": "rul1", "type": "Rule"}
+    app = {"id": APP, "type": "AppInstance", "displayName": "SAML"}
+    newest = {"target": [rule, {**app, "alternateId": "unknown"}]}
+    older = {"target": [rule, {**app, "alternateId": "Salesforce"}]}
+    (group,) = denial_groups([newest, older])
+    assert group.app is not None and app_ref(group.app)["name"] == "Salesforce"
+    assert group.event is newest

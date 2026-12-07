@@ -611,6 +611,7 @@ def _devices(events: list[_Event]) -> list[dict[str, Any]]:
             if name in row:
                 # A name is compared only with names from the same field: the target's
                 # displayName and the device block's name may format one device differently.
+                # So a rename seen only across the two fields isn't reported (accepted).
                 field = f"name@{name_from}" if name == "name" else name
                 values.setdefault(field, set()).add(repr(row[name]))
     result: list[dict[str, Any]] = []
@@ -640,6 +641,7 @@ def _device_row(e: _Event) -> tuple[dict[str, Any], list[str], str]:
     returned an error instead of a signal, which fails the assurance checks that read them; and
     which field the name came from (`target` or `device`)."""
     row: dict[str, Any] = {}
+    name_from = "target"
     for t in _targets(e.raw):
         if t.get("type") == "UDDevice":
             for key, source in (("id", "id"), ("name", "displayName")):
@@ -653,6 +655,8 @@ def _device_row(e: _Event) -> tuple[dict[str, Any], list[str], str]:
         for key in ("id", "name"):
             if key not in row and (value := _cap(_str(d.get(key)))):
                 row[key] = value
+                if key == "name":
+                    name_from = "device"
         for name in _DEVICE_FIELDS:
             value = _scalar(d.get(name))
             if value is not None:
@@ -661,11 +665,6 @@ def _device_row(e: _Event) -> tuple[dict[str, Any], list[str], str]:
         errors = _provider_order(
             {_cap(p) or _UNKNOWN_PROVIDER for p in found.keys() - {device_eval.ATTESTATION}}
         )
-    name_from = (
-        "target"
-        if any(t.get("type") == "UDDevice" and _str(t.get("displayName")) for t in _targets(e.raw))
-        else "device"
-    )
     return row, errors, name_from
 
 
@@ -793,18 +792,24 @@ def _target_rows(
             if not target_id:
                 continue
             counts[target_id] += 1
-            if target_id not in rows:
-                row: dict[str, Any] = {"id": target_id}
-                if (label := _cap(_str(t.get(name)))) and label != "unknown":
-                    row["name"] = label
-                if kind is not None and (type_name := _cap(_str(t.get(kind)))):
-                    row["type"] = type_name
-                detail = t.get("detailEntry")
-                if isinstance(detail, dict):
-                    for key in details:
-                        if value := _cap(_str(cast(dict[str, Any], detail).get(key))):
-                            row[key] = value
-                rows[target_id] = row
+            label = _cap(_str(t.get(name)))
+            label = "" if label == "unknown" else label
+            if target_id in rows:
+                # The first event may not have recorded the name; another may have.
+                if label and "name" not in rows[target_id]:
+                    rows[target_id]["name"] = label
+                continue
+            row: dict[str, Any] = {"id": target_id}
+            if label:
+                row["name"] = label
+            if kind is not None and (type_name := _cap(_str(t.get(kind)))):
+                row["type"] = type_name
+            detail = t.get("detailEntry")
+            if isinstance(detail, dict):
+                for key in details:
+                    if value := _cap(_str(cast(dict[str, Any], detail).get(key))):
+                        row[key] = value
+            rows[target_id] = row
     return [rows[k] | {"count": n} for k, n in counts.most_common(_TOP)]
 
 
@@ -814,9 +819,12 @@ _UNKNOWN_ACTOR = "unknown"
 """`actor.id` of a sign-in that named a login no user has."""
 _LOCAL_PART = r'[^@\s"\\\x00-\x1f\x7f]+'
 _DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
-_EMAIL_LOGIN = re.compile(rf"{_LOCAL_PART}@(?:{_DOMAIN_LABEL}\.)+[A-Za-z]{{2,}}")
+_EMAIL_LOGIN = re.compile(
+    rf"{_LOCAL_PART}@(?:{_DOMAIN_LABEL}\.)+(?:[A-Za-z]{{2,}}|xn--[A-Za-z0-9-]+)"
+)
 """An email address: a local part without a quote, backslash, space or control character,
-and a domain of letter, digit and hyphen labels ending in a top-level domain of 2+ letters.
+and an ASCII domain of letter, digit and hyphen labels ending in a top-level domain of 2+
+letters or a punycode one (`xn--…`); a Unicode domain must be given in punycode.
 Passwords that happen to have that shape (`Welcome@123.abc`) still pass: accepted residual."""
 
 
