@@ -7,12 +7,21 @@ System Log events and lock the test user, which the seeded password policy unloc
 They use the test user's own password and the seeded apps' public client IDs, never the
 service app.
 
-Cases, in this order (the lockout last, since it blocks sign-in until the policy unlocks it):
+Cases, in this order (the shortname first, before this run changes the user, since its search
+starts at the user's `lastUpdated`; the lockout last, since it blocks sign-in until the policy
+unlocks it):
 
-1. Sign-in to an app the user isn't assigned to → `not_assigned`
-2. Sign-in to an app whose authentication policy denies the user's group → `sign_on_policy_deny`
-3. Right password, wrong TOTP code → `mfa_failed`
-4. Wrong passwords up to the policy's lockout threshold → `invalid_credentials` and `locked_out`
+1. A wrong password typed with the user's shortname, which a second seeded user shares →
+   `ambiguous_shortname` (skipped, nothing sent, unless exactly the two seeds share it: a
+   unique shortname resolves to the user and would count toward its lockout)
+2. A wrong password for a login no user has → `unknown_user` on that login
+3. Sign-in to an app the user isn't assigned to → `not_assigned`, named by the app's label
+4. Sign-in to an app whose authentication policy denies the user's group →
+   `sign_on_policy_deny`, named by the app's label
+5. Right password, wrong TOTP code → `mfa_failed`
+6. Wrong passwords up to the policy's lockout threshold → `invalid_credentials` and `locked_out`
+
+Only random wrong passwords are sent for cases 1 and 2, never the user's.
 
 Each case gets its own `since`/`until` window, in whole seconds that don't overlap, so one
 case's events can't satisfy another. The System Log lags, so each check polls until its cause
@@ -21,7 +30,8 @@ count of wrong passwords (at most the number sent: 9.1 pairs Okta's two events p
 
 Seeds (the infra repo's `okta-signin/` module, plus one manual step), by name from
 `OKTA_LIVE_SEED_PREFIX`:
-user `<prefix>-signin@<domain>`, enrolled in Google Authenticator (by hand, once); OIDC apps
+user `<prefix>-signin@<domain>`, enrolled in Google Authenticator (by hand, once); user
+`<prefix>-signin@shortname.<domain>` (STAGED, never signed in: only shares the shortname); OIDC apps
 (Interaction Code grant, redirect URI `_signin.REDIRECT_URI`) `<prefix>-signin-mfa` (assigned;
 password + TOTP), `<prefix>-signin-unassigned` (not assigned), `<prefix>-signin-deny`
 (assigned; its authentication policy denies the user's group); password policy
@@ -49,6 +59,10 @@ if not PASSWORD:
     )
 
 LOGIN = f"{PREFIX}-signin@{DOMAIN}"
+SHORTNAME = f"{PREFIX}-signin"
+SHARER = f"{SHORTNAME}@shortname.{DOMAIN}"
+NOBODY = f"{PREFIX}-nobody@{DOMAIN}"
+"""A login no user has: its sign-ins are logged under no user, with this as the actor."""
 POLL_FOR = 300.0
 POLL_EVERY = 20.0
 MAX_LOCKOUT_ATTEMPTS = 10
@@ -62,6 +76,8 @@ class Case:
     outcomes: list[Outcome]
     sent: int
     """Wrong credentials this case sent: the most a cause it causes may count."""
+    user: str = LOGIN
+    """The login diagnosed."""
 
 
 def _iso(t: datetime) -> str:
@@ -88,6 +104,16 @@ async def _client_id(call: Call, label: str) -> str:
     if not isinstance(client, str):
         pytest.exit(f"seed app {label}: no OIDC client ID ({app.code})", returncode=2)
     return client
+
+
+async def _shortname_shared(call: Call) -> bool:
+    """Exactly the test user and its seeded sharer have logins starting with the shortname
+    and '@': only then does Okta log a shortname sign-in under no user."""
+    found = await call(
+        "users", "list", {"search": f'profile.login sw "{SHORTNAME}@"'}, select="profile.login"
+    )
+    logins = {r[0] for r in found.body.get("rows", []) if found.ok and len(r) == 1}
+    return logins == {LOGIN, SHARER}
 
 
 async def _lockout_attempts(call: Call) -> int:
@@ -122,6 +148,7 @@ async def cases(call: Call) -> dict[str, Case]:
     unassigned = await _client_id(call, f"{PREFIX}-signin-unassigned")
     deny = await _client_id(call, f"{PREFIX}-signin-deny")
     attempts = await _lockout_attempts(call)
+    shared = await _shortname_shared(call)
 
     out: dict[str, Case] = {}
     async with httpx2.AsyncClient(timeout=30) as http:
@@ -137,6 +164,12 @@ async def cases(call: Call) -> dict[str, Case]:
             await anyio.sleep(2)
             out[name] = Case(_iso(since), _iso(datetime.now(UTC)), outcomes, sent)
 
+        if shared:
+            typed = Signin(http, os.environ["OKTA_ORG_URL"], SHORTNAME, PASSWORD)
+            await case("ambiguous_shortname", 1, lambda: typed.wrong_passwords(mfa, 1))
+        nobody = Signin(http, os.environ["OKTA_ORG_URL"], NOBODY, PASSWORD)
+        await case("unknown_user", 1, lambda: nobody.wrong_passwords(mfa, 1))
+        out["unknown_user"].user = NOBODY
         await case("not_assigned", 0, lambda: signin.attempt(unassigned))
         await case("sign_on_policy_deny", 0, lambda: signin.attempt(deny))
         await case("mfa_failed", 1, lambda: signin.wrong_totp(mfa))
@@ -144,32 +177,34 @@ async def cases(call: Call) -> dict[str, Case]:
     return out
 
 
-async def _causes(call: Call, case: Case, want: set[str]) -> dict[str, int]:
+async def _causes(call: Call, case: Case, want: set[str]) -> dict[str, dict[str, Any]]:
     """Poll `login-failures` over the case's window until every cause in `want` shows up."""
-    counts: dict[str, int] = {}
+    found: dict[str, dict[str, Any]] = {}
     with anyio.move_on_after(POLL_FOR):
         while True:
             result = await call(
                 "diagnostics",
                 "login-failures",
-                {"user": LOGIN, "since": case.since, "until": case.until},
+                {"user": case.user, "since": case.since, "until": case.until},
             )
             assert result.ok, f"login-failures failed: {result.code}"
             causes = result.body.get("item", {}).get("causes", [])
-            counts = {
-                c["cause"]: c["count"]
+            found = {
+                c["cause"]: c
                 for c in causes
                 if isinstance(c, dict) and isinstance(c.get("cause"), str)
             }
-            if want <= counts.keys():
+            if want <= found.keys():
                 break
             await anyio.sleep(POLL_EVERY)
-    return counts
+    return found
 
 
 @pytest.mark.parametrize(
     ("name", "want"),
     [
+        ("ambiguous_shortname", {"ambiguous_shortname"}),
+        ("unknown_user", {"unknown_user"}),
         ("not_assigned", {"not_assigned"}),
         ("sign_on_policy_deny", {"sign_on_policy_deny"}),
         ("mfa_failed", {"mfa_failed"}),
@@ -177,8 +212,11 @@ async def _causes(call: Call, case: Case, want: set[str]) -> dict[str, int]:
     ],
 )
 async def test_cause_named(call: Call, cases: dict[str, Case], name: str, want: set[str]) -> None:
+    if name not in cases:
+        pytest.skip(f"{name}: the shortname isn't shared by exactly the two seeded users")
     case = cases[name]
-    counts = await _causes(call, case, want)
+    found = await _causes(call, case, want)
+    counts = {cause: n if isinstance(n := c.get("count"), int) else 0 for cause, c in found.items()}
     # Cause names, counts and Okta's message keys: fixed strings, never event values.
     assert want <= counts.keys(), (
         f"{name}: causes {sorted(counts.items())}, IDX messages {message_keys(case.outcomes)}"
@@ -188,3 +226,9 @@ async def test_cause_named(call: Call, cases: dict[str, Case], name: str, want: 
         assert counts["invalid_credentials"] <= case.sent, (
             f"invalid_credentials {counts['invalid_credentials']} > {case.sent} sent"
         )
+    # Apps named by the label the event recorded, not Okta's type ("OpenID Connect Client").
+    # Only whether it matched is printed, never the event's value.
+    label = {"not_assigned": "unassigned", "sign_on_policy_deny": "deny"}.get(name)
+    if label is not None:
+        names = [a.get("name") for a in found[name].get("apps", []) if isinstance(a, dict)]
+        assert f"{PREFIX}-signin-{label}" in names, f"{name}: app not named by its label"
