@@ -693,6 +693,7 @@ First milestone (this step):
 - [x] A login is decided again by the ID it names (`AuthorizationRequest.resolved`), for simple and composite commands; a resumed call gets it from its cursor
 - [x] Cursors sealed (AES-GCM) in embedded mode; audit `reason: provider_refused`
 - [x] Interface marked provisional until `1.0`, when it joins the interface (8.6)
+- [x] `Caller.labels`: the embedder's role names in `okta_status` and the audit log (`labels`), display only (2026-12-10)
 - [ ] Later: a way to grant sensitivity-raising args
 
 Verify: `uv run pytest tests/test_embed.py` plus the standard checks; `/code-review` and `/security-review` (identity, authorization and egress). **First milestone shipped in `0.3.0`** (2026-12-01 UTC; see the [decisions log](decisions-log.md)):

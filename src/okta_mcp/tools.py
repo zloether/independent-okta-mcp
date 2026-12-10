@@ -283,7 +283,9 @@ class Tools:
                 tools[tool_name(domain.name)] = entry
         status: dict[str, Any] = {
             "user": principal.sub,
-            "roles": sorted(self._engine.roles(principal)),
+            # Embedded mode: the embedder's labels, display only, in place of the one internal
+            # role; `permitted` above, and so every grant, never reads them.
+            "roles": sorted(principal.labels or self._engine.roles(principal)),
             "tools": tools,
         }
         if not permitted:

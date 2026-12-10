@@ -380,6 +380,26 @@ def test_principal_refuses_groups_that_are_not_a_frozenset_of_strings(groups: An
         Principal(uid="00u1", sub="a@example.com", groups=groups)
 
 
+@pytest.mark.parametrize("labels", [("reader",), "reader", frozenset(), frozenset({1}), {"reader"}])
+def test_principal_refuses_labels_that_are_not_a_nonempty_frozenset_of_strings(
+    labels: Any,
+) -> None:
+    with pytest.raises(TypeError, match=r"Principal\.labels"):
+        Principal(uid="00u1", sub="a@example.com", groups=frozenset(), labels=labels)
+
+
+def test_labels_never_reach_the_engine(engine: Engine) -> None:
+    """A label equal to a policy group ID or role name grants nothing."""
+    labelled = Principal(
+        uid="00u1",
+        sub="a@example.com",
+        groups=frozenset(),
+        labels=frozenset({ADMINS, READERS, "platform-admin", "embedded"}),
+    )
+    assert engine.roles(labelled) == frozenset()
+    assert engine.permitted(labelled) == frozenset()
+
+
 def test_plain_wildcard_does_not_reach_a_raising_arg(engine: Engine) -> None:
     # `expand=stats` carries admin-role data; both roles reach `list` by wildcard only.
     for group in (READERS, HELPDESK):

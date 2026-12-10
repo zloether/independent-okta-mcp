@@ -74,6 +74,7 @@ log = logging.getLogger(__name__)
 
 UNAUTHENTICATED = "unauthenticated"
 _TEXT_MAX = 256
+_MAX_LABELS = 32
 _LOG_EVERY = 60.0
 
 
@@ -98,9 +99,16 @@ class Caller:
     """Stable and unique per person (or workload): cursors, the per-caller rate limit and
     the audit log's `uid` key on it. Never reuse one for someone else."""
     name: str | None = None
-    """For display (`okta_status`, the audit log's `sub`); defaults to `id`."""
+    """For display (`okta_status`, the audit log's `sub`); defaults to `id`. Set it to
+    something a person recognizes, such as an email or login, when `id` is an opaque number."""
     client_id: str | None = None
     """The client or gateway credential the request came through, if any (audit log)."""
+    labels: tuple[str, ...] = ()
+    """Your names for the access this caller has, such as the role names your permission
+    service returned: `okta_status` shows them as `roles`, and each audit line logs them as
+    `labels`. Display only, and shown to the caller: never read for authorization, which is
+    `visible`'s and `authorize`'s alone. At most 32; duplicates are dropped and the rest
+    sorted. Empty: `okta_status` shows the internal role, `embedded`."""
 
     def __post_init__(self) -> None:
         _text(self.id, "Caller.id")
@@ -108,6 +116,11 @@ class Caller:
             _text(self.name, "Caller.name")
         if self.client_id is not None:
             _text(self.client_id, "Caller.client_id")
+        labels = cast(object, self.labels)
+        if not isinstance(labels, tuple) or len(cast(tuple[object, ...], labels)) > _MAX_LABELS:
+            raise ValueError(f"Caller.labels must be a tuple of at most {_MAX_LABELS} strings")
+        for label in cast(tuple[object, ...], labels):
+            _text(label, "Caller.labels")
 
 
 @dataclass(frozen=True)
@@ -294,6 +307,7 @@ class _IdentityGate:
             groups=frozenset({EMBEDDED_GROUP}),
             client_id=caller.client_id,
             grants=grants,
+            labels=frozenset(caller.labels) or None,
         )
         caller_token = _caller.set(caller)
         principal_token = _principal.set(principal)

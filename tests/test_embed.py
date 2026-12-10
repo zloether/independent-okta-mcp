@@ -348,6 +348,28 @@ def test_caller_fields_are_checked() -> None:
         Caller(id="alice", name="")
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        ["reader"],  # a list, not a tuple
+        "reader",  # a bare string would be one label per character
+        ("reader", 1),
+        ("",),
+        (" reader",),
+        ("a\nb",),
+        ("x" * 257,),
+        tuple(f"r{n}" for n in range(33)),
+    ],
+)
+def test_caller_labels_are_checked(bad: Any) -> None:
+    with pytest.raises(ValueError, match=r"Caller\.labels"):
+        Caller(id="alice", labels=bad)
+
+
+def test_caller_labels_take_up_to_the_limit() -> None:
+    assert len(Caller(id="alice", labels=tuple(f"r{n}" for n in range(32))).labels) == 32
+
+
 # --- discovery ------------------------------------------------------------------------------
 
 
@@ -809,6 +831,79 @@ async def test_the_audit_log_names_the_caller(tmp_path: Path) -> None:
     assert line["outcome"] == "forbidden_by_policy"
     assert line["reason"] == "provider_refused"
     assert line["roles"] == ["embedded"]
+    assert "labels" not in line
+
+
+class LabelledIdentity:
+    """`X-Test-User` names the caller; `X-Test-Labels` (comma-separated) its labels."""
+
+    async def identify(self, request: Request) -> Caller | None:
+        user = request.headers.get("x-test-user")
+        labels = request.headers.get("x-test-labels", "")
+        return Caller(id=user, labels=tuple(x for x in labels.split(",") if x)) if user else None
+
+
+def labelled_app(tmp_path: Path, okta: Okta, rules: Rules) -> Starlette:
+    return build_app(
+        identity=LabelledIdentity(),
+        authorization=rules,
+        environ=env(tmp_path),
+        okta_transport=httpx2.MockTransport(okta),
+    )
+
+
+def audit_lines(tmp_path: Path) -> list[dict[str, Any]]:
+    return [json.loads(x) for x in (tmp_path / "audit.log").read_text().splitlines()]
+
+
+@pytest.mark.anyio
+async def test_status_and_audit_show_the_callers_labels(tmp_path: Path) -> None:
+    app = labelled_app(tmp_path, Okta(), Rules({"alice": [GET]}, Allow()))
+    async with (
+        serving(app),
+        client_for(app, x_test_user="alice", x_test_labels="reader,auditor,reader") as client,
+    ):
+        status = envelope(await client.call_tool("okta_status", {}))
+        await client.call_tool("okta_groups", {"command": "get", "args": {"group": APPROVED}})
+    assert status["roles"] == ["auditor", "reader"]
+    assert "note" not in status
+    lines = audit_lines(tmp_path)
+    assert [line["outcome"] for line in lines] == ["ok", "ok"]
+    for line in lines:
+        assert line["labels"] == ["auditor", "reader"]
+        assert line["roles"] == ["embedded"]  # the policy's role: what the engine checked
+
+
+@pytest.mark.anyio
+async def test_without_labels_status_shows_the_internal_role(tmp_path: Path) -> None:
+    app = labelled_app(tmp_path, Okta(), Rules({"alice": [GET]}, Allow()))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        status = envelope(await client.call_tool("okta_status", {}))
+    assert status["roles"] == ["embedded"]
+    assert "labels" not in audit_lines(tmp_path)[0]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("labels", ["embedded", "readonly,admin,*", "00g1approved00000000"])
+async def test_labels_never_grant_anything(tmp_path: Path, labels: str) -> None:
+    """A label equal to the internal role or group, a policy-looking name or a group ID:
+    without grants from `visible` the caller sees and can call nothing."""
+    okta = Okta()
+    rules = Rules({}, Allow())
+    app = labelled_app(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice", x_test_labels=labels) as client:
+        tools = await client.list_tools()
+        status = envelope(await client.call_tool("okta_status", {}))
+        result = await client.call_tool(
+            "okta_groups", {"command": "get", "args": {"group": APPROVED}}
+        )
+    assert [t.name for t in tools.tools] == ["okta_status"]
+    assert status["roles"] == sorted(labels.split(","))
+    assert status["tools"] == {}
+    assert "note" in status  # `NO_ROLES` follows what is permitted, not the labels
+    assert envelope(result)["error"]["code"] == "forbidden_by_policy"
+    assert rules.requests == []
+    assert okta.gets == []
 
 
 @pytest.mark.anyio
