@@ -31,6 +31,7 @@ from okta_mcp.exec.executor import FORBIDDEN
 from okta_mcp.exec.output import field_limit, limit_fields
 from okta_mcp.registry.loader import Registry, load_registry
 from okta_mcp.registry.spec import SpecIndex, load_spec
+from okta_mcp.tools import NO_GRANTS
 
 ORG = "https://example.okta.com"
 BASE = "https://mcp.example.com"
@@ -366,8 +367,9 @@ def test_caller_labels_are_checked(bad: Any) -> None:
         Caller(id="alice", labels=bad)
 
 
-def test_caller_labels_take_up_to_the_limit() -> None:
+def test_caller_labels_take_up_to_the_limit_counting_distinct_labels() -> None:
     assert len(Caller(id="alice", labels=tuple(f"r{n}" for n in range(32))).labels) == 32
+    assert len(Caller(id="alice", labels=tuple(f"r{n % 20}" for n in range(40))).labels) == 40
 
 
 # --- discovery ------------------------------------------------------------------------------
@@ -900,7 +902,7 @@ async def test_labels_never_grant_anything(tmp_path: Path, labels: str) -> None:
     assert [t.name for t in tools.tools] == ["okta_status"]
     assert status["roles"] == sorted(labels.split(","))
     assert status["tools"] == {}
-    assert "note" in status  # `NO_ROLES` follows what is permitted, not the labels
+    assert status["note"] == NO_GRANTS  # follows what is permitted, not the labels
     assert envelope(result)["error"]["code"] == "forbidden_by_policy"
     assert rules.requests == []
     assert okta.gets == []

@@ -107,8 +107,10 @@ class Caller:
     """Your names for the access this caller has, such as the role names your permission
     service returned: `okta_status` shows them as `roles`, and each audit line logs them as
     `labels`. Display only, and shown to the caller: never read for authorization, which is
-    `visible`'s and `authorize`'s alone. At most 32; duplicates are dropped and the rest
-    sorted. Empty: `okta_status` shows the internal role, `embedded`."""
+    `visible`'s and `authorize`'s alone. At most 32 distinct labels, each checked like `id`;
+    duplicates are dropped and the rest sorted. A bad value raises `ValueError`, so the
+    request is 401 if it happens in `identify`. Empty: `okta_status` shows the internal role,
+    `embedded`."""
 
     def __post_init__(self) -> None:
         _text(self.id, "Caller.id")
@@ -117,10 +119,12 @@ class Caller:
         if self.client_id is not None:
             _text(self.client_id, "Caller.client_id")
         labels = cast(object, self.labels)
-        if not isinstance(labels, tuple) or len(cast(tuple[object, ...], labels)) > _MAX_LABELS:
-            raise ValueError(f"Caller.labels must be a tuple of at most {_MAX_LABELS} strings")
+        if not isinstance(labels, tuple):
+            raise ValueError("Caller.labels must be a tuple of strings")
         for label in cast(tuple[object, ...], labels):
             _text(label, "Caller.labels")
+        if len(set(cast(tuple[str, ...], labels))) > _MAX_LABELS:
+            raise ValueError(f"Caller.labels must hold at most {_MAX_LABELS} distinct labels")
 
 
 @dataclass(frozen=True)

@@ -54,6 +54,10 @@ NO_ROLES = (
     "your groups map to no role in this server's policy, so no command is available; "
     "ask the MCP administrator"
 )
+NO_GRANTS = (
+    "the service that connects you to this server grants you no command; ask its administrator"
+)
+"""Embedded mode's `NO_ROLES`: access comes from the embedder's provider, not a policy file."""
 
 
 @dataclass(frozen=True)
@@ -289,7 +293,7 @@ class Tools:
             "tools": tools,
         }
         if not permitted:
-            status["note"] = NO_ROLES
+            status["note"] = NO_ROLES if principal.grants is None else NO_GRANTS
         return Success(json.dumps(status, separators=(",", ":")))
 
 
