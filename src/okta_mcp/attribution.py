@@ -4,7 +4,8 @@ The audit log writes one line per call from what the call returned, but some of 
 investigation needs is known only inside it: how many Okta requests went out and Okta's request
 IDs for them (`okta.client.OktaClient`), the record IDs a lookup resolved to and the IDs of the
 items it returned (`exec.executor`, `exec.composite`), and the first call a resumed page
-continues (`exec.cursor`). Those parts record into the `CallStats` of the call in progress,
+continues (`exec.cursor`), and in embedded mode the `Allow.basis` each allowing decision gave
+(`okta_mcp.embed`). Those parts record into the `CallStats` of the call in progress,
 which `collect` opens around it; outside a call (no `collect`) every `record_*` does nothing.
 
 This module imports nothing of the server's, so the client and the executor can use it without
@@ -20,6 +21,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 OKTA_REQUEST_IDS_MAX = 10
+BASIS_MAX = 10
+"""Distinct `Allow.basis` values a line carries; past it, `basis_truncated`."""
 """Okta request IDs a line carries; past it, `okta_request_ids_truncated`."""
 RESULT_ID_MAX = 40
 """Longest result ID recorded: Okta object IDs are 20 characters; a longer `id` (a URL-shaped
@@ -49,6 +52,10 @@ class CallStats:
     result_ids_truncated: bool = False
     parent_request_id: str | None = None
     """On a resumed page: the `request_id` of the call the cursor chain started from."""
+    basis: list[str] = field(default_factory=list[str])
+    """Embedded mode: the distinct `Allow.basis` of each decision that allowed the call, in
+    the order decided (the first `BASIS_MAX`)."""
+    basis_truncated: bool = False
 
 
 _stats: contextvars.ContextVar[CallStats | None] = contextvars.ContextVar(
@@ -115,6 +122,17 @@ def mark_result_ids_truncated() -> None:
         if stats.result_ids is None:
             stats.result_ids = []
         stats.result_ids_truncated = True
+
+
+def record_basis(value: str) -> None:
+    """An allowing decision's `Allow.basis` (embedded mode); a repeat is recorded once."""
+    stats = _stats.get()
+    if stats is None or value in stats.basis:
+        return
+    if len(stats.basis) < BASIS_MAX:
+        stats.basis.append(value)
+    else:
+        stats.basis_truncated = True
 
 
 def record_parent(request_id: str) -> None:

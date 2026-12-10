@@ -4,7 +4,8 @@ refusal, `tool_call` for everything else.
 What a line may hold:
 
 - Who: `uid`, `sub`, `client_id` and the caller's roles (the policy's: `embedded` in embedded
-  mode, where the embedder's display names for the caller, if any, are `labels`). Okta's own
+  mode, where the embedder's display names for the caller, if any, are `labels`, and the
+  `basis` its `authorize` gave each decision that allowed the call is `basis`). Okta's own
   System Log attributes every call to the service app, so this is the only per-human record
   (§10).
 - What: the tool and command, the args and options. Caller-sent names (a tool or command that
@@ -301,6 +302,11 @@ class AuditLog:
             line["okta_request_ids"] = list(stats.okta_request_ids)
             if stats.okta_request_ids_truncated:
                 line["okta_request_ids_truncated"] = True
+        if stats.basis:
+            # The embedder's own text, not the caller's: never hashed, as `labels`.
+            line["basis"] = list(stats.basis)
+            if stats.basis_truncated:
+                line["basis_truncated"] = True
 
     # --- args ----------------------------------------------------------------------------
 

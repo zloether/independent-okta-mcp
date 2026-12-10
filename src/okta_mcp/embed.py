@@ -49,6 +49,7 @@ from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from okta_mcp.app import OriginGuard, health_routes, ready_or_not
+from okta_mcp.attribution import record_basis
 from okta_mcp.auth.principal import Principal
 from okta_mcp.config import MCP_PATH, ConfigError, load_config
 from okta_mcp.exec.authorize import Granted
@@ -158,12 +159,21 @@ class Allow:
     ignoring case, as Okta reads attribute names. `None`: no limit. `()`: empty items. Under a
     limit, a call's search expressions may name only these fields, and `q` is refused. Raises
     `ValueError` for a path with `*` or an empty segment."""
+    basis: str | None = None
+    """Why you allowed this call, for the audit log only, such as the rule or role that matched
+    in your permission service. Each allowing decision's is logged in the line's `basis` list,
+    in order, once each; a call decided twice (after a login lookup) can have two, and a call
+    refused after an allowing decision (the second decision, or the field-limit check) keeps
+    it, so the line shows what allowed it before the refusal. Never shown to the caller and
+    never read for anything else. Checked like `Caller.id`: `ValueError` otherwise."""
 
     def __post_init__(self) -> None:
         if self.fields is not None:
             if not isinstance(self.fields, tuple):  # pyright: ignore[reportUnnecessaryIsInstance]
                 raise ValueError("Allow.fields must be a tuple of dotted paths or None")
             field_limit(self.fields)
+        if self.basis is not None:
+            _text(self.basis, "Allow.basis")
 
 
 class IdentityProvider(Protocol):
@@ -363,6 +373,8 @@ class _Authorize:
         )
         if result is None:
             return None
+        if result.basis is not None:
+            record_basis(result.basis)
         return Granted(fields=None if result.fields is None else field_limit(result.fields))
 
 

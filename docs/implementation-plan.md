@@ -694,6 +694,7 @@ First milestone (this step):
 - [x] Cursors sealed (AES-GCM) in embedded mode; audit `reason: provider_refused`
 - [x] Interface marked provisional until `1.0`, when it joins the interface (8.6)
 - [x] `Caller.labels`: the embedder's role names in `okta_status` and the audit log (`labels`), display only (2026-12-10)
+- [x] `Allow.basis`: the embedder's reason for each allowing decision, in the audit line's `basis` (2026-12-10)
 - [ ] Later: a way to grant sensitivity-raising args
 
 Verify: `uv run pytest tests/test_embed.py` plus the standard checks; `/code-review` and `/security-review` (identity, authorization and egress). **First milestone shipped in `0.3.0`** (2026-12-01 UTC; see the [decisions log](decisions-log.md)):

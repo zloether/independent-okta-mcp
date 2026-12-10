@@ -909,6 +909,82 @@ async def test_labels_never_grant_anything(tmp_path: Path, labels: str) -> None:
 
 
 @pytest.mark.anyio
+async def test_the_audit_line_names_each_allowing_basis(tmp_path: Path) -> None:
+    """Each allowing decision's basis, in order and once each; a resumed page has its own
+    one decision; the caller never sees it."""
+
+    async def decide(request: AuthorizationRequest) -> Allow | None:
+        return Allow(basis="by-id:reader" if request.resolved else "by-login:reader")
+
+    rules = Rules({"alice": [GET_GROUPS, GET]}, decide)
+    app = app_for(tmp_path, Okta(), rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool(
+            "okta_users", {"command": "get-groups", "args": {"user": LOGIN}, "limit": 1}
+        )
+        cursor = envelope(result)["next_cursor"]
+        resumed = await client.call_tool(
+            "okta_users",
+            {"command": "get-groups", "args": {"user": LOGIN}, "limit": 1, "cursor": cursor},
+        )
+        by_id = await client.call_tool(
+            "okta_groups", {"command": "get", "args": {"group": APPROVED}}
+        )
+        by_id_again = await client.call_tool(
+            "okta_groups", {"command": "get", "args": {"group": APPROVED}}
+        )
+    first, second, third, fourth = audit_lines(tmp_path)
+    assert first["basis"] == ["by-login:reader", "by-id:reader"]
+    assert second["basis"] == ["by-id:reader"]  # resolved from the cursor: one decision
+    assert third["basis"] == fourth["basis"] == ["by-login:reader"]  # an ID: no lookup
+    for shown in (result, resumed, by_id, by_id_again):
+        assert "reader" not in json.dumps(envelope(shown))
+
+
+@pytest.mark.anyio
+async def test_a_refusal_after_an_allow_keeps_its_basis(tmp_path: Path) -> None:
+    async def decide(request: AuthorizationRequest) -> Allow | None:
+        return None if request.resolved else Allow(basis="by-login:reader")
+
+    okta = Okta()
+    app = app_for(tmp_path, okta, Rules({"alice": [GET_GROUPS]}, decide))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        await client.call_tool("okta_users", {"command": "get-groups", "args": {"user": LOGIN}})
+    (line,) = audit_lines(tmp_path)
+    assert line["event"] == "tool_denied"
+    assert line["reason"] == "provider_refused"
+    assert line["basis"] == ["by-login:reader"]
+
+
+@pytest.mark.anyio
+async def test_no_basis_no_field(tmp_path: Path) -> None:
+    app = app_for(tmp_path, Okta(), Rules({"alice": [GET]}, Allow()))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        await client.call_tool("okta_groups", {"command": "get", "args": {"group": APPROVED}})
+    (line,) = audit_lines(tmp_path)
+    assert "basis" not in line
+
+
+@pytest.mark.anyio
+async def test_a_basis_after_the_deadline_is_not_logged(tmp_path: Path) -> None:
+    """A late answer is a refusal: its basis isn't recorded either."""
+
+    async def late(request: AuthorizationRequest) -> Allow | None:
+        try:
+            await anyio.sleep(10)
+        except anyio.get_cancelled_exc_class():
+            pass
+        return Allow(basis="late")
+
+    app = app_for(tmp_path, Okta(), Rules({"alice": [GET]}, late), provider_timeout=0.1)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        await client.call_tool("okta_groups", {"command": "get", "args": {"group": APPROVED}})
+    (line,) = audit_lines(tmp_path)
+    assert line["reason"] == "provider_refused"
+    assert "basis" not in line
+
+
+@pytest.mark.anyio
 async def test_concurrent_callers_keep_their_own_grants(tmp_path: Path) -> None:
     async def decide(request: AuthorizationRequest) -> Allow | None:
         await anyio.sleep(0.01)
@@ -1046,6 +1122,12 @@ def test_field_limits_say_exactly_what_they_allow(bad: str) -> None:
         Allow(fields=(bad,))
     with pytest.raises(ValueError):
         field_limit((bad,))
+
+
+@pytest.mark.parametrize("bad", ["", " rule", "a\nb", "x" * 257, 1])
+def test_allow_basis_is_checked(bad: Any) -> None:
+    with pytest.raises(ValueError, match=r"Allow\.basis"):
+        Allow(basis=bad)
 
 
 def test_allow_fields_must_be_a_tuple() -> None:

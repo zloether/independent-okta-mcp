@@ -14,10 +14,12 @@ from mcp import Client
 
 from okta_mcp.__main__ import main
 from okta_mcp.attribution import (
+    BASIS_MAX,
     OKTA_REQUEST_IDS_MAX,
     RESULT_ID_MAX,
     CallStats,
     collect,
+    record_basis,
     record_okta_request_id,
     record_result_id,
     record_target,
@@ -258,7 +260,19 @@ def test_okta_request_ids_are_capped_and_flagged() -> None:
     assert stats.okta_request_ids_truncated
 
 
+def test_basis_is_kept_once_each_in_order_capped_and_flagged() -> None:
+    with collect() as stats:
+        record_basis("b")
+        record_basis("a")
+        record_basis("b")
+        for n in range(BASIS_MAX):
+            record_basis(f"r{n}")
+    assert stats.basis == ["b", "a", *(f"r{n}" for n in range(BASIS_MAX - 2))]
+    assert stats.basis_truncated
+
+
 def test_outside_a_call_nothing_is_recorded() -> None:
+    record_basis("rule")
     record_okta_request_id("okta-1")
     record_target("user", USER)
     record_result_id(USER, 10)
