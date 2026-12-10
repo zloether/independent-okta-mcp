@@ -75,21 +75,39 @@ log = logging.getLogger(__name__)
 
 UNAUTHENTICATED = "unauthenticated"
 _TEXT_MAX = 256
-_MAX_LABELS = 32
+_MAX_LABELS = 16
+_LABEL_MAX = 64
+_BASIS_MAX = 128
+"""Labels and basis go on every audit line unhashed: these caps keep them to about 1.6 KB of
+it, so a line with the most `result_ids` stays under the 16 KB log drivers split at."""
 _LOG_EVERY = 60.0
 
 
-def _text(value: object, what: str) -> str:
+def _text(value: object, what: str, limit: int = _TEXT_MAX) -> str:
     if (
         not isinstance(value, str)
-        or not 0 < len(value) <= _TEXT_MAX
+        or not 0 < len(value) <= limit
         or not value.isprintable()
         or value != value.strip()
     ):
         raise ValueError(
-            f"{what} must be 1 to {_TEXT_MAX} printable characters without surrounding spaces"
+            f"{what} must be 1 to {limit} printable characters without surrounding spaces"
         )
     return value
+
+
+def _check_labels(value: object) -> None:
+    if not isinstance(value, tuple):
+        raise ValueError("Caller.labels must be a tuple of strings")
+    for label in cast(tuple[object, ...], value):
+        _text(label, "Caller.labels", _LABEL_MAX)
+    if len(set(cast(tuple[str, ...], value))) > _MAX_LABELS:
+        raise ValueError(f"Caller.labels must hold at most {_MAX_LABELS} distinct labels")
+
+
+def _check_basis(value: object) -> None:
+    if value is not None:
+        _text(value, "Allow.basis", _BASIS_MAX)
 
 
 @dataclass(frozen=True)
@@ -108,7 +126,7 @@ class Caller:
     """Your names for the access this caller has, such as the role names your permission
     service returned: `okta_status` shows them as `roles`, and each audit line logs them as
     `labels`. Display only, and shown to the caller: never read for authorization, which is
-    `visible`'s and `authorize`'s alone. At most 32 distinct labels, each checked like `id`;
+    `visible`'s and `authorize`'s alone. At most 16 distinct labels of up to 64 characters;
     duplicates are dropped and the rest sorted. A bad value raises `ValueError`, so the
     request is 401 if it happens in `identify`. Empty: `okta_status` shows the internal role,
     `embedded`."""
@@ -119,13 +137,7 @@ class Caller:
             _text(self.name, "Caller.name")
         if self.client_id is not None:
             _text(self.client_id, "Caller.client_id")
-        labels = cast(object, self.labels)
-        if not isinstance(labels, tuple):
-            raise ValueError("Caller.labels must be a tuple of strings")
-        for label in cast(tuple[object, ...], labels):
-            _text(label, "Caller.labels")
-        if len(set(cast(tuple[str, ...], labels))) > _MAX_LABELS:
-            raise ValueError(f"Caller.labels must hold at most {_MAX_LABELS} distinct labels")
+        _check_labels(self.labels)
 
 
 @dataclass(frozen=True)
@@ -165,15 +177,14 @@ class Allow:
     in order, once each; a call decided twice (after a login lookup) can have two, and a call
     refused after an allowing decision (the second decision, or the field-limit check) keeps
     it, so the line shows what allowed it before the refusal. Never shown to the caller and
-    never read for anything else. Checked like `Caller.id`: `ValueError` otherwise."""
+    never read for anything else. Up to 128 printable characters: `ValueError` otherwise."""
 
     def __post_init__(self) -> None:
         if self.fields is not None:
             if not isinstance(self.fields, tuple):  # pyright: ignore[reportUnnecessaryIsInstance]
                 raise ValueError("Allow.fields must be a tuple of dotted paths or None")
             field_limit(self.fields)
-        if self.basis is not None:
-            _text(self.basis, "Allow.basis")
+        _check_basis(self.basis)
 
 
 class IdentityProvider(Protocol):
@@ -260,9 +271,15 @@ class _Bounded:
 
 
 def _caller_of(value: object) -> Caller | None:
-    if value is None or type(value) is Caller:
-        return value
-    raise _Invalid
+    if value is None:
+        return None
+    if type(value) is not Caller:
+        raise _Invalid
+    try:
+        _check_labels(value.labels)  # again: they go on every audit line unhashed
+    except ValueError:
+        raise _Invalid from None
+    return value
 
 
 def _grants(value: object) -> frozenset[tuple[str, str]]:
@@ -282,9 +299,15 @@ def _grants(value: object) -> frozenset[tuple[str, str]]:
 
 
 def _allow_of(value: object) -> Allow | None:
-    if value is None or type(value) is Allow:
-        return value
-    raise _Invalid
+    if value is None:
+        return None
+    if type(value) is not Allow:
+        raise _Invalid
+    try:
+        _check_basis(value.basis)  # again: it goes on the audit line unhashed
+    except ValueError:
+        raise _Invalid from None
+    return value
 
 
 class _IdentityGate:

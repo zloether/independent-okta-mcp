@@ -358,8 +358,8 @@ def test_caller_fields_are_checked() -> None:
         ("",),
         (" reader",),
         ("a\nb",),
-        ("x" * 257,),
-        tuple(f"r{n}" for n in range(33)),
+        ("x" * 65,),
+        tuple(f"r{n}" for n in range(17)),
     ],
 )
 def test_caller_labels_are_checked(bad: Any) -> None:
@@ -368,8 +368,9 @@ def test_caller_labels_are_checked(bad: Any) -> None:
 
 
 def test_caller_labels_take_up_to_the_limit_counting_distinct_labels() -> None:
-    assert len(Caller(id="alice", labels=tuple(f"r{n}" for n in range(32))).labels) == 32
-    assert len(Caller(id="alice", labels=tuple(f"r{n % 20}" for n in range(40))).labels) == 40
+    assert Caller(id="alice", labels=("x" * 64,)).labels == ("x" * 64,)
+    assert len(Caller(id="alice", labels=tuple(f"r{n}" for n in range(16))).labels) == 16
+    assert len(Caller(id="alice", labels=tuple(f"r{n % 10}" for n in range(30))).labels) == 30
 
 
 # --- discovery ------------------------------------------------------------------------------
@@ -1124,10 +1125,47 @@ def test_field_limits_say_exactly_what_they_allow(bad: str) -> None:
         field_limit((bad,))
 
 
-@pytest.mark.parametrize("bad", ["", " rule", "a\nb", "x" * 257, 1])
+@pytest.mark.parametrize("bad", ["", " rule", "a\nb", "x" * 129, 1])
 def test_allow_basis_is_checked(bad: Any) -> None:
     with pytest.raises(ValueError, match=r"Allow\.basis"):
         Allow(basis=bad)
+    assert Allow(basis="x" * 128).basis == "x" * 128
+
+
+@pytest.mark.anyio
+async def test_a_basis_changed_after_construction_is_refused(tmp_path: Path) -> None:
+    async def tampered(request: AuthorizationRequest) -> Allow | None:
+        allow = Allow(basis="rule")
+        object.__setattr__(allow, "basis", "x" * 5000)
+        return allow
+
+    okta = Okta()
+    app = app_for(tmp_path, okta, Rules({"alice": [GET]}, tampered))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool(
+            "okta_groups", {"command": "get", "args": {"group": APPROVED}}
+        )
+    assert envelope(result)["error"]["code"] == "forbidden_by_policy"
+    assert okta.gets == []
+    assert "basis" not in audit_lines(tmp_path)[0]
+
+
+@pytest.mark.anyio
+async def test_labels_changed_after_construction_are_401(tmp_path: Path) -> None:
+    class Tampered:
+        async def identify(self, request: Request) -> Caller | None:
+            caller = Caller(id="alice")
+            object.__setattr__(caller, "labels", ("x" * 5000,))
+            return caller
+
+    app = build_app(
+        identity=Tampered(),
+        authorization=Rules({"alice": [GET]}, Allow()),
+        environ=env(tmp_path),
+        okta_transport=httpx2.MockTransport(Okta()),
+    )
+    async with serving(app), http_for(app) as http:
+        assert (await http.post(URL, json={})).status_code == 401
 
 
 def test_allow_fields_must_be_a_tuple() -> None:

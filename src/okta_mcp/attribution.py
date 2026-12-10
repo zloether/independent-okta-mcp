@@ -21,9 +21,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 OKTA_REQUEST_IDS_MAX = 10
-BASIS_MAX = 10
-"""Distinct `Allow.basis` values a line carries; past it, `basis_truncated`."""
 """Okta request IDs a line carries; past it, `okta_request_ids_truncated`."""
+BASIS_MAX = 4
+"""Distinct `Allow.basis` values a line carries; past it, `basis_truncated`. With
+`embed`'s 128-character cap, at most about 0.5 KB of a line."""
 RESULT_ID_MAX = 40
 """Longest result ID recorded: Okta object IDs are 20 characters; a longer `id` (a URL-shaped
 schema ID) is left out and flagged, so `MCP_AUDIT_RESULT_IDS_MAX` bounds a line in `full` mode
