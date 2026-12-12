@@ -2,7 +2,7 @@
 
 A reference for [embedded mode](embedding.md): Amazon Cognito as the MCP authorization server, federated to your Okta org, so an org **without API Access Management** (no custom authorization server) can still give each person their own sign-in and role. The code is [`examples/cognito/`](../examples/cognito/): an embedder that imports only `okta_mcp.embed`, and the Cognito Lambda it relies on. `tests/test_cognito_example.py` runs both.
 
-Tested end to end with the claude.ai connector and Claude Code (2026-12-12): sign-in through Cognito and Okta, roles from Okta groups in `okta_status`, and `labels` and `basis` in the audit log.
+The pattern was tested end to end through the claude.ai connector (2026-12-12), with the same verifier, Lambda and discovery but a permission service of its own: sign-in through Cognito and Okta, roles from Okta groups in `okta_status`, and `labels` and `basis` in the audit log. The example's `GroupPermissions` is covered by `tests/test_cognito_example.py` only.
 
 ## How it fits together
 
@@ -73,7 +73,7 @@ The roles are a toy permission service: a JSON map of group name to commands (`C
    Run `uv run python examples/cognito/cognito_example.py` (it serves on `127.0.0.1:8080`), with TLS in front as for the standalone server.
 6. **Clients:** give each one its app client ID and no secret.
    - claude.ai: add a custom connector with the URL and the client ID.
-   - Claude Code: `claude mcp add --transport http --client-id <id> --callback-port <fixed port> <name> https://<host>/mcp`.
+   - Claude Code [not yet tested]: `claude mcp add --transport http --client-id <id> --callback-port <fixed port> <name> https://<host>/mcp`. Check the flags with `claude mcp add --help` in your version.
 
    There's no dynamic client registration, so clients must be given an ID.
 

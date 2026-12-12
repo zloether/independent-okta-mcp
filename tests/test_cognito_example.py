@@ -255,6 +255,12 @@ def test_settings_name_every_problem() -> None:
         assert name in str(raised.value)
 
 
+@pytest.mark.parametrize("name", ["", "mcp-okta-readers ", "mcp\tokta", "m" * 65])
+def test_a_role_name_a_label_would_refuse_is_refused(name: str) -> None:
+    with pytest.raises(ValueError, match="group names"):
+        example.parse_roles(json.dumps({name: ["groups get"]}))
+
+
 def test_settings_from_the_environment() -> None:
     loaded_settings = example.load_settings(
         {
@@ -319,6 +325,7 @@ def test_lambda_drops_odd_names_and_too_many_groups() -> None:
     assert claims_of(pre_token.handler(event(FEDERATED, many), None))["okta_groups"] == []
 
 
-def test_lambda_without_a_provider_name_trusts_no_one() -> None:
+def test_lambda_without_a_provider_name_trusts_no_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pre_token, "PROVIDER", "")
     claims = claims_of(pre_token.handler(event(FEDERATED, f'["{READERS}"]'), None))
     assert claims["okta_groups"] == []

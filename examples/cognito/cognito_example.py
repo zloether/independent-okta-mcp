@@ -98,8 +98,13 @@ def parse_roles(text: str) -> dict[str, frozenset[tuple[str, str]]]:
         raise ValueError("COGNITO_ROLES: a JSON object of group name to commands")
     roles: dict[str, frozenset[tuple[str, str]]] = {}
     for name, commands in cast(dict[object, object], loaded).items():
-        if not isinstance(name, str) or not name or not isinstance(commands, list):
+        if not isinstance(name, str) or not isinstance(commands, list):
             raise ValueError("COGNITO_ROLES: each entry is a group name and a list")
+        if not 0 < len(name) <= LABEL_MAX or not name.isprintable() or name != name.strip():
+            # A role's name becomes a `Caller.label`, which refuses anything else (a 401).
+            raise ValueError(
+                f"COGNITO_ROLES: group names are 1 to {LABEL_MAX} printable characters"
+            )
         pairs: set[tuple[str, str]] = set()
         for entry in cast(list[object], commands):
             parts = entry.split() if isinstance(entry, str) else []
@@ -314,7 +319,7 @@ class CognitoIdentity(IdentityProvider):
         except TokenError:
             return None
         _verified.set(verified)
-        held = sorted(g for g in verified.groups if g in self.roles and len(g) <= LABEL_MAX)
+        held = sorted(g for g in verified.groups if g in self.roles)
         return Caller(
             id=verified.sub,
             name=verified.name,
