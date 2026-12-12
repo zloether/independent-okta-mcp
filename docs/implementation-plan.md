@@ -31,7 +31,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.6 (8.5 done: `0.2.0` Beta released; next 8.6 Stable) | ◐ |
 | 9. Composite commands (before 8.4) | 9.1 | ☑ |
-| 10. Post-v1 enhancements (not release-blocking) | 10.1–10.6 (10.4's first milestone released in `0.3.0`; 10.5 and 10.6 released in `0.4.0`) | ◐ |
+| 10. Post-v1 enhancements (not release-blocking) | 10.1–10.6 (10.4's first milestone released in `0.3.0`, `Caller.labels`, `Allow.basis` and the Cognito reference in `0.5.0`; 10.5 and 10.6 released in `0.4.0`) | ◐ |
 
 **Ordering note vs design §15:** the MCP server (Phase 4) comes *before* bulk registry authoring (Phase 5), so two pilot domains run end to end early and every later registry entry can be smoke-tested through the real server.
 
@@ -698,7 +698,7 @@ First milestone (this step):
 - [x] Reference embedder for Amazon Cognito federated to Okta (`examples/cognito/`, [`embedding-cognito.md`](embedding-cognito.md)), importing only `okta_mcp.embed` (2026-12-12)
 - [ ] Later: a way to grant sensitivity-raising args
 
-Verify: `uv run pytest tests/test_embed.py` plus the standard checks; `/code-review` and `/security-review` (identity, authorization and egress). **First milestone shipped in `0.3.0`** (2026-12-01 UTC; see the [decisions log](decisions-log.md)):
+Verify: `uv run pytest tests/test_embed.py` plus the standard checks; `/code-review` and `/security-review` (identity, authorization and egress). **`Caller.labels`, `Allow.basis` and the Cognito reference shipped in `0.5.0`** (2026-12-12): run `49037638874` (`v0.5.0`) green on #127's merge commit `86b9539`. **First milestone shipped in `0.3.0`** (2026-12-01 UTC; see the [decisions log](decisions-log.md)):
 - **Run** `46573878326` (`v0.3.0`, `release.yml`) green on #107's merge commit `2333563`; the release published 2026-12-01 (changelog `0.3.0 - 2026-11-30`, the maintainer's local date).
 - **Index** `ghcr.io/zloether/independent-okta-mcp:0.3.0@sha256:bb8e…92ce`: `docker buildx imagetools inspect` on the tag shows that digest, the release notes' digest, with `linux/amd64` and `linux/arm64`, each with an attestation manifest; `gh attestation verify` with the pinned flags (`--source-ref refs/tags/v0.3.0`) passes. The compose example and runbook §1 pin it.
 - **The `v0.3.0` tag's** `docker/compose.example.yaml` still pins `0.2.0`, since the pin landed after the tag: runbook §1 and the file's header say to take the `0.3.0` files from `main`, as for `0.2.0`.
