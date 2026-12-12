@@ -25,6 +25,11 @@ class Principal:
     authorization provider made visible for this request. The engine intersects what the
     roles allow with it; `None` (token and dev-mode callers) leaves the roles alone. A
     narrowing only: it can never add a command the roles don't allow."""
+    labels: frozenset[str] | None = None
+    """Embedded mode only: the embedder's names for the caller's access (`Caller.labels`),
+    shown by `okta_status` in place of the roles and logged as the audit line's `labels`.
+    Display only: never read by the policy engine, so a label can grant nothing. `None`:
+    no labels (always, outside embedded mode)."""
 
     def __post_init__(self) -> None:
         # A claim arrives as a JSON array, or a bare string for one group. Neither may reach
@@ -45,6 +50,13 @@ class Principal:
             )
         ):
             raise TypeError("Principal.grants must be None or a frozenset of (str, str)")
+        labels = cast(object, self.labels)
+        if labels is not None and not (
+            isinstance(labels, frozenset)
+            and labels
+            and all(isinstance(x, str) for x in cast(frozenset[object], labels))
+        ):
+            raise TypeError("Principal.labels must be None or a non-empty frozenset of strings")
 
 
 class VerifiedToken(AccessToken):

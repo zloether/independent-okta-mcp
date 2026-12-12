@@ -3,8 +3,11 @@ refusal, `tool_call` for everything else.
 
 What a line may hold:
 
-- Who: `uid`, `sub`, `client_id` and the caller's roles. Okta's own System Log attributes every
-  call to the service app, so this is the only per-human record (§10).
+- Who: `uid`, `sub`, `client_id` and the caller's roles (the policy's: `embedded` in embedded
+  mode, where the embedder's display names for the caller, if any, are `labels`, and the
+  `basis` its `authorize` gave each decision that allowed the call is `basis`). Okta's own
+  System Log attributes every call to the service app, so this is the only per-human record
+  (§10).
 - What: the tool and command, the args and options. Caller-sent names (a tool or command that
   doesn't exist) are cut to 64 characters. Args are logged only for a command that exists, and
   only the ones it declares; an undeclared key is counted, never named. An arg whose name a
@@ -241,6 +244,8 @@ class AuditLog:
             "roles": sorted(self._engine.roles(principal)),
             "tool": self._caller_name(tool, self._tools),
         }
+        if principal.labels is not None:
+            line["labels"] = sorted(principal.labels)
         domain = self._domains.get(tool) if isinstance(tool, str) else None
         command = given.get("command")
         if tool == _HELP:
@@ -297,6 +302,11 @@ class AuditLog:
             line["okta_request_ids"] = list(stats.okta_request_ids)
             if stats.okta_request_ids_truncated:
                 line["okta_request_ids_truncated"] = True
+        if stats.basis:
+            # The embedder's own text, not the caller's: never hashed, as `labels`.
+            line["basis"] = list(stats.basis)
+            if stats.basis_truncated:
+                line["basis_truncated"] = True
 
     # --- args ----------------------------------------------------------------------------
 
