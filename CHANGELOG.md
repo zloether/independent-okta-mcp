@@ -4,6 +4,10 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+### Changed
+
+- `docker/compose.example.yaml` and runbook §1 run `0.5.0`, `ghcr.io/zloether/independent-okta-mcp:0.5.0`, pinned by its index digest; runbook §2 checks out the `v0.5.0` tag.
+
 ## 0.5.0 - 2026-12-12
 
 One breaking change, in `diagnostics login-failures`: `policy_evaluation` names apps by their label, as `app.name` and `app.type` in place of `app.displayName`, which held Okta's app type. Update anything that reads that field. Cursors, the policy file and the environment variables are unchanged from `0.4.0`. Also: more login-failure causes and better device reporting; restricting the service app's token requests to a network zone; embedded mode's `Caller.labels` and `Allow.basis`, plus a reference embedder for Amazon Cognito federated to Okta; and runbook guidance for post-quantum TLS at the proxy.
