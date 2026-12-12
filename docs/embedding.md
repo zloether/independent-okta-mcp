@@ -60,6 +60,8 @@ A search can read back a field without returning it (`search: profile.email sw "
 
 [`examples/embedded/gateway_example.py`](../examples/embedded/gateway_example.py) imports only `okta_mcp.embed`, verifies a stand-in gateway key and user header, and exposes `groups get` for one approved group with a fixed set of fields. `tests/test_embed.py` runs it: an approved caller gets only those fields; another is refused before any Okta request.
 
+For a complete one, with Amazon Cognito as the MCP authorization server federated to Okta (no API Access Management needed), see [Embedding with Amazon Cognito](embedding-cognito.md).
+
 ## What you can rely on
 
 The supported interface is `okta_mcp.embed`'s `__all__`: `build_app`, `Caller`, `Allow`, `AuthorizationRequest`, `IdentityProvider`, `AuthorizationProvider`, `ConfigError` and `Request` (Starlette's, re-exported), with the behavior this page describes. Every other module under `okta_mcp` is private and may change in any release.
