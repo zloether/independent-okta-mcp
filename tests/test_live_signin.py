@@ -326,3 +326,49 @@ async def test_default_port_is_the_same_origin() -> None:
         }
     )
     assert (await _run(okta, "attempt", "0oaclient")).messages == ["errors.E0000004"]
+
+
+_SUCCESS = {
+    "successWithInteractionCode": {
+        "name": "issue",
+        "href": f"{ORG}/oauth2/v1/token",
+        "value": [{"name": "interaction_code", "value": "secret-code"}],
+    }
+}
+
+
+async def test_succeed_reports_success_without_the_code() -> None:
+    okta = Okta(
+        {
+            "/idp/idx/introspect": [_reply("s1", _form("identify", "identifier"))],
+            "/idp/idx/identify": [_reply("s2", _form("challenge-authenticator", "credentials"))],
+            # The trailing `{}` is never sent: `Okta` answers 200 only while another reply is
+            # queued, and Okta's success is a 200.
+            "/idp/idx/challenge-authenticator": [{"stateHandle": "s3", **_SUCCESS}, {}],
+        }
+    )
+    result = await _run(okta, "succeed", "0oaok")
+    assert result.success
+    assert okta.bodies()[-1] == {"credentials": {"passcode": PASSWORD}, "stateHandle": "s2"}
+    # The code is never redeemed nor returned: nothing posts to the token endpoint.
+    assert not any(r.url.path.endswith("/token") for r in okta.requests)
+    assert "secret-code" not in repr(result)
+
+
+async def test_succeed_false_when_okta_asks_for_more() -> None:
+    okta = Okta(
+        {
+            "/idp/idx/introspect": [_reply("s1", _form("identify", "identifier"))],
+            "/idp/idx/identify": [_reply("s2", _form("challenge-authenticator", "credentials"))],
+            "/idp/idx/challenge-authenticator": [_reply("s3", _TOTP_SELECT)],
+        }
+    )
+    result = await _run(okta, "succeed", "0oaok")
+    assert not result.success
+    assert result.remediations == ["select-authenticator-authenticate"]
+
+
+def test_outcome_success_needs_the_success_object() -> None:
+    assert outcome({"stateHandle": "s", **_SUCCESS}).success
+    assert not outcome({"successWithInteractionCode": "x"}).success
+    assert not outcome(_reply("s", _form("identify", "identifier"))).success
