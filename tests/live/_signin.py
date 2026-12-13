@@ -1,10 +1,17 @@
-"""Headless sign-ins that fail on purpose, for the login-failure live checks (plan 8.2.1, 9.1).
+"""Headless sign-ins that fail on purpose, for the login-failure live checks (plan 8.2.1, 9.1),
+and one that succeeds (`Signin.succeed`).
 
 The one part of the live checks that changes state in Okta: each sign-in leaves System Log
 events, a session attempt and, for the lockout case, a locked account that the seeded password
-policy unlocks by itself. It uses the Identity Engine IDX API (`/oauth2/v1/interact`, then the
-`remediation` forms Okta returns) as a browser would, with the test user's own password and the
-seeded apps' public client IDs: no admin credential, and never the server's service app.
+policy unlocks by itself. Okta stops unlocking it by itself after 10 lockouts in a row with no
+successful sign-in between them, so each run also completes one sign-in before it locks the
+user. That sign-in reaches Okta's success (`successWithInteractionCode`) and stops: its
+interaction code is never redeemed, so no token is issued, and the Okta session it starts is
+left to expire (the caller drops its cookie with its client).
+
+It uses the Identity Engine IDX API (`/oauth2/v1/interact`, then the `remediation` forms Okta
+returns) as a browser would, with the test user's own password and the seeded apps' public
+client IDs: no admin credential, and never the server's service app.
 
 Nothing here prints or returns a password, passcode, interaction or state handle. What a caller
 gets back is `Outcome`: remediation names and Okta's message keys, both fixed strings.
@@ -22,7 +29,7 @@ import httpx2
 
 ION = "application/ion+json; okta-version=1.0.0"
 REDIRECT_URI = "http://localhost:8080/login/callback"
-"""Registered on each seeded app and never followed: no sign-in here completes."""
+"""Registered on each seeded app and never followed: no interaction code is redeemed."""
 TOTP_KEY = "google_otp"
 PASSWORD_KEY = "okta_password"  # noqa: S105 - an authenticator key, not a password
 
@@ -37,6 +44,8 @@ class Outcome:
 
     remediations: list[str] = field(default_factory=list[str])
     messages: list[str] = field(default_factory=list[str])
+    success: bool = False
+    """Okta's reply reached `successWithInteractionCode`. Whether, never the code itself."""
 
 
 def _pkce() -> tuple[str, str]:
@@ -53,7 +62,7 @@ def outcome(reply: Mapping[str, Any]) -> Outcome:
         key = m.get("i18n", {}).get("key") if isinstance(m, dict) else None
         if isinstance(key, str):
             keys.append(key)
-    return Outcome(names, keys)
+    return Outcome(names, keys, isinstance(reply.get("successWithInteractionCode"), dict))
 
 
 def form(reply: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
@@ -199,6 +208,11 @@ class Signin:
 
     async def attempt(self, client_id: str) -> Outcome:
         """A sign-in with the right password, to an app that should refuse it."""
+        return outcome(await self.password(client_id))
+
+    async def succeed(self, client_id: str) -> Outcome:
+        """A sign-in with the right password to an app that asks for nothing more: `success`
+        says whether it completed. The interaction code is neither redeemed nor kept."""
         return outcome(await self.password(client_id))
 
     async def wrong_totp(self, client_id: str) -> Outcome:

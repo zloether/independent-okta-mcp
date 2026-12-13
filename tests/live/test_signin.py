@@ -7,6 +7,12 @@ System Log events and lock the test user, which the seeded password policy unloc
 They use the test user's own password and the seeded apps' public client IDs, never the
 service app.
 
+Okta stops unlocking a user by itself after 10 lockouts in a row with no successful sign-in
+between them, and none of the cases completes one. So just before the lockout case, outside
+every case's window, the run signs in for real to `<prefix>-signin-ok` (password alone) and
+stops at Okta's success, never redeeming the code. If it doesn't reach success, the lockout
+case isn't sent and fails: a lockout after no success brings the permanent one closer.
+
 Cases, in this order (the shortname first, before this run changes the user, since its search
 starts at the user's `lastUpdated`; the lockout last, since it blocks sign-in until the policy
 unlocks it):
@@ -21,6 +27,11 @@ unlocks it):
 4. Sign-in to an app whose authentication policy denies the user's group →
    `sign_on_policy_deny`, named by the app's label
 5. Right password, wrong TOTP code → `mfa_failed`
+
+   Then, not a case and in no case's window: the completed sign-in to `<prefix>-signin-ok`, in
+   its own client so its Okta session cookie doesn't carry into the lockout case; after case
+   1's diagnosis, so whether it moves the user's `lastUpdated` doesn't matter.
+
 6. Wrong passwords up to the policy's lockout threshold → `invalid_credentials` and `locked_out`
 
 Only random wrong passwords are sent for cases 1 and 2, never the user's (their `Signin` holds
@@ -39,7 +50,8 @@ user `<prefix>-signin@<domain>`, enrolled in Google Authenticator (by hand, once
 never signs in: only shares the shortname); OIDC apps
 (Interaction Code grant, redirect URI `_signin.REDIRECT_URI`) `<prefix>-signin-mfa` (assigned;
 password + TOTP), `<prefix>-signin-unassigned` (not assigned), `<prefix>-signin-deny`
-(assigned; its authentication policy denies the user's group); password policy
+(assigned; its authentication policy denies the user's group), `<prefix>-signin-ok` (assigned;
+password alone, the one sign-in that completes); password policy
 `<prefix>-signin-password` for the user's group only, with lockout and auto-unlock.
 """
 
@@ -158,17 +170,43 @@ async def _lockout_attempts(call: Call) -> int:
     return attempts
 
 
+async def _complete_signin(org_url: str, client_id: str) -> str | None:
+    """Sign in to the `-ok` app and stop at Okta's success. None when it got there, else why
+    not (remediation names and message keys only). A client of its own: the session cookie
+    Okta sets on success is dropped with it, so later sign-ins start unidentified."""
+    try:
+        async with httpx2.AsyncClient(timeout=30) as http:
+            done = await Signin(http, org_url, LOGIN, PASSWORD).succeed(client_id)
+    except SigninError as e:
+        return str(e)
+    except httpx2.HTTPError as e:
+        return type(e).__name__  # the class only: an httpx message can hold a URL
+    if done.success:
+        return None
+    return f"offered {done.remediations}, IDX messages {sorted(done.messages)}"
+
+
 @pytest.fixture(scope="module")
 async def cases(call: Call) -> dict[str, Case]:
     remember_token(PASSWORD)
     user = await call("users", "get", {"user": LOGIN}, select="status")
     status = user.body.get("item", {}).get("status") if user.ok else None
     if status != "ACTIVE":
-        # LOCKED_OUT: an earlier run's lockout case, still inside the policy's auto-unlock time.
-        pytest.exit(f"sign-in test user is {status or user.code}, not ACTIVE", returncode=2)
+        # LOCKED_OUT: an earlier run's lockout case, still inside the policy's auto-unlock time,
+        # or one Okta no longer unlocks (10 lockouts in a row with no successful sign-in).
+        hint = (
+            ": if a run just ended, wait for the password policy's auto-unlock time; otherwise"
+            " unlock it by hand (admin console, Directory > People, or the infra repo's"
+            " `scripts/okta-scenarios.py unlock-signin`): Okta stops unlocking it by itself"
+            " after 10 lockouts in a row"
+            if status == "LOCKED_OUT"
+            else ""
+        )
+        pytest.exit(f"sign-in test user is {status or user.code}, not ACTIVE{hint}", returncode=2)
     mfa = await _client_id(call, f"{PREFIX}-signin-mfa")
     unassigned = await _client_id(call, f"{PREFIX}-signin-unassigned")
     deny = await _client_id(call, f"{PREFIX}-signin-deny")
+    ok = await _client_id(call, f"{PREFIX}-signin-ok")
     attempts = await _lockout_attempts(call)
     unshared = await _shortname_shared(call)
 
@@ -215,7 +253,21 @@ async def cases(call: Call) -> dict[str, Case]:
         await case("not_assigned", 0, lambda: signin.attempt(unassigned))
         await case("sign_on_policy_deny", 0, lambda: signin.attempt(deny))
         await case("mfa_failed", 1, lambda: signin.wrong_totp(mfa))
-        await case("locked_out", attempts, lambda: signin.wrong_passwords(mfa, attempts))
+        # After mfa_failed's `until` and before locked_out's `since`: in no case's window.
+        await _next_second()
+        failed = await _complete_signin(os.environ["OKTA_ORG_URL"], ok)
+        if failed is None:
+            await case("locked_out", attempts, lambda: signin.wrong_passwords(mfa, attempts))
+        else:
+            out["locked_out"] = Case(
+                "",
+                "",
+                [],
+                0,
+                error=f"FAIL: not sent: the sign-in to {PREFIX}-signin-ok didn't reach success"
+                f" ({failed}); with no success between lockouts, Okta stops unlocking the user"
+                " after 10",
+            )
     return out
 
 
