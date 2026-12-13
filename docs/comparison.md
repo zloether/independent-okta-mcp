@@ -7,6 +7,22 @@ Okta offers two MCP servers of its own:
 
 This page says how independent-okta-mcp differs from each, so you can pick the one that fits. Check Okta's sources for anything newer. independent-okta-mcp is not affiliated with or endorsed by Okta.
 
+## The combination
+
+Each of Okta's servers has some of these properties. independent-okta-mcp is built to have all of them at once: one read-only Okta server that a team with different jobs shares, on your own infrastructure, without giving anyone an Okta admin role to use it.
+
+| | independent-okta-mcp | Okta's open-source server | Okta Managed MCP Server |
+|---|---|---|---|
+| Self-hosted | Yes | Yes, one copy per user | No: Okta's cloud |
+| Several roles on one deployment | Yes: Okta groups map to roles in a policy file | No: what a user can do is the client's scopes | One OIDC app per user type |
+| Users need no Okta admin role | Yes: only the server's service app has one (Read-only Administrator for most scopes) | No | No, per Okta's rule for user tokens with Okta API scopes (the managed server's pages don't say) |
+| HTTP, one server for many users | Yes | No: stdio | Yes |
+| Behind your own MCP gateway | Yes: embedded mode, with your identity and permission code | No | Only Okta's Agent Gateway |
+| Okta API coverage | 193 read operations in 24 domains | About 113 tools, reads and writes | 7 Identity Management tool areas, plus Identity Governance |
+| Read-only | By construction: no code path writes | Only if granted only `.read` scopes | Only if granted only `.read` scopes |
+
+If you need only one or two of these, one of Okta's servers is probably the simpler choice. The sections below say when.
+
 ## Choose one of Okta's servers when
 
 - **You want a supported product.** Okta maintains both. It calls the open-source server Generally Available; the managed server is Early Access, turned on by your Okta account team. independent-okta-mcp is an independent project with no support and no warranty, and has had no independent human security review ([SECURITY.md](../SECURITY.md#review-status)).
@@ -19,6 +35,8 @@ This page says how independent-okta-mcp differs from each, so you can pick the o
 - **You need branding, email templates or domains.** Both manage them; independent-okta-mcp doesn't cover them.
 
 ## Choose independent-okta-mcp when
+
+You want the combination above. In detail:
 
 - **Several people with different jobs share it.** Okta groups map to roles in a version-controlled policy file ([design §9](design/mcp-server.md#9-authorization-okta-groups--roles--tools)); each user sees only their role's tools and commands, and every call is checked against the policy. Okta's servers decide what a user can do by the scopes granted to the client app. The managed server's docs suggest a separate OIDC app per user type to give each type different access.
 - **Users shouldn't hold Okta admin access.** Users sign in to the MCP server with OAuth and get a token only for it. They need no Okta admin role. The server calls Okta with one service app (`private_key_jwt` and DPoP, `.read` scopes only), whose key stays on the server. With either of Okta's servers each user holds a token for the Okta API itself, with the app's granted Okta API scopes. Per Okta's documentation for such tokens, the signed-in user's own admin permissions also limit what the token can do, so users need an admin role that covers the tasks; the managed server's pages don't say otherwise. The open-source server can instead use a service app's private key on the user's machine, with that app's scopes and admin roles; its setup turns DPoP off.
