@@ -147,6 +147,21 @@ def test_network_without_zones_is_undecided_with_the_reason() -> None:
     assert r["pass"] is None and "networkZones" in r["note"]
 
 
+@pytest.mark.parametrize(
+    "cond",
+    [
+        {"connection": "ON_NETWORK"},
+        {"connection": "OFF_NETWORK"},
+        {"connection": "ZONE"},
+        {"connection": "ZONE", "include": [], "exclude": []},
+        {"connection": "SOMETHING_NEW", "include": ["nzo1"]},
+    ],
+)
+def test_a_connection_type_not_evaluated_is_undecided_never_a_pass(cond: dict[str, Any]) -> None:
+    r = only(pe.conditions({"network": cond}, denial(), facts()))
+    assert r["pass"] is None and r["note"] == "connection type isn't evaluated"
+
+
 def test_network_exclude() -> None:
     f = facts(
         zones={
@@ -288,6 +303,68 @@ def test_assurance_needs_an_enrolled_possession_factor() -> None:
     assert only(rows)["pass"] is False
     enrolled = facts(enrollments=[{"type": "app", "key": "okta_verify", "status": "ACTIVE"}])
     assert only(pe.gate(_rule(method), denial(), enrolled))["pass"] is True
+
+
+_TWO_FA = {"type": "ASSURANCE", "factorMode": "2FA", "constraints": []}
+
+
+def _active(*types: str) -> list[dict[str, Any]]:
+    return [{"type": t, "key": t, "status": "ACTIVE"} for t in types]
+
+
+@pytest.mark.parametrize(
+    ("types", "ok"),
+    [
+        (("password",), False),
+        (("email", "phone"), False),
+        (("password", "email"), True),
+        (("security_question", "phone"), True),
+        (("app",), None),
+        (("password", "federated"), None),
+        ((), False),
+    ],
+)
+def test_2fa_needs_two_factor_classes(types: tuple[str, ...], ok: bool | None) -> None:
+    r = only(pe.gate(_rule(_TWO_FA), denial(), facts(enrollments=_active(*types))))
+    assert r["check"] == "factorMode" and r["pass"] is ok
+
+
+def test_2fa_with_only_a_password_blocks_the_rule() -> None:
+    # Regression: an empty constraint list used to make the rule read as met.
+    rule = _rule(_TWO_FA)
+    rows = pe.gate(rule, denial(), facts(enrollments=_active("password")))
+    assert pe.status(rows) == "blocked"
+
+
+def test_2fa_counts_only_enrollments_from_before_the_event() -> None:
+    late = [{"type": "email", "status": "ACTIVE", "created": "2026-11-14T11:00:00.000Z"}]
+    f = facts(enrollments=_active("password") + late)
+    assert only(pe.gate(_rule(_TWO_FA), denial(), f))["pass"] is False
+
+
+def test_2fa_applies_alongside_the_constraints() -> None:
+    method = {**_TWO_FA, "constraints": [{"possession": {"types": ["email"]}}]}
+    rows = pe.gate(_rule(method), denial(), facts(enrollments=_active("email", "phone")))
+    assert [r["check"] for r in rows] == ["enrolled authenticator", "factorMode"]
+    assert pe.status(rows) == "blocked"
+
+
+def test_1fa_and_no_factor_mode_add_no_row() -> None:
+    f = facts(enrollments=_active("password"))
+    for mode in ("1FA", None):
+        method = {"type": "ASSURANCE", "factorMode": mode, "constraints": []}
+        assert pe.gate(_rule(method), denial(), f) == []
+
+
+def test_an_unknown_factor_mode_is_undecided() -> None:
+    method = {**_TWO_FA, "factorMode": "3FA"}
+    assert only(pe.gate(_rule(method), denial(), facts()))["pass"] is None
+
+
+def test_2fa_without_enrollments_is_undecided_with_the_reason() -> None:
+    f = facts(enrollments=pe.Missing("the service app needs okta.users.read"))
+    r = only(pe.gate(_rule(_TWO_FA), denial(), f))
+    assert r["pass"] is None and "okta.users.read" in r["note"]
 
 
 def test_enrolled_only_after_the_event_doesn_t_count() -> None:
@@ -597,3 +674,13 @@ def test_a_rule_s_user_list_never_names_other_users() -> None:
     assert r["pass"] is True
     assert r["required"] == {"groups": [], "users_listed": 2, "named_user_listed": True}
     assert other not in str(r)
+
+
+def test_a_timestamp_without_an_offset_is_utc_and_compares() -> None:
+    naive = pe.time_of("2026-11-14T09:00:00")
+    assert naive == datetime(2026, 11, 14, 9, 0, tzinfo=UTC)
+    assert naive is not None and naive < T  # a naive datetime would raise TypeError here
+    # An enrollment stamped without an offset still counts as before the event.
+    late = [{"type": "app", "status": "ACTIVE", "created": "2026-11-14T09:00:00"}]
+    method = {"type": "ASSURANCE", "constraints": [{"possession": {"types": ["app"]}}]}
+    assert only(pe.gate(_rule(method), denial(), facts(enrollments=late)))["pass"] is True

@@ -19,19 +19,15 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, cast
 
 import anyio
 
-from okta_mcp.exec.composite import Context, Unavailable
+from okta_mcp.exec.composite import Context, Skipped, best_effort
 from okta_mcp.handlers import device_eval
 from okta_mcp.handlers import policy_eval as pe
-from okta_mcp.logs import log_internal
-from okta_mcp.okta.client import UpstreamError
-from okta_mcp.okta.paginate import PaginationError
-from okta_mcp.okta.ratelimit import RateLimited
-from okta_mcp.registry.schema import InvalidArguments
+from okta_mcp.handlers.eval_model import iso as _iso
 
 _log = logging.getLogger(__name__)
 
@@ -139,17 +135,13 @@ class _Store:
 
 async def _guard(store: _Store, what: str, job: Callable[[], Awaitable[Any]]) -> Any:
     """`job()`, or `Missing` with the reason any lookup failure gives."""
-    try:
-        return await job()
-    except Unavailable as e:
-        return store.missing(what, f"the service app needs {e.needs}")
-    except (UpstreamError, PaginationError, RateLimited) as e:
-        return store.missing(what, str(e))
-    except InvalidArguments:
-        return store.missing(what, "an ID from the event isn't one this server sends to Okta")
-    except Exception as e:
-        log_internal(_log, f"diagnostics login-failures {what}", e)
-        return store.missing(what, "internal error; the server log has the details")
+    found = await best_effort(
+        f"diagnostics login-failures {what}",
+        job,
+        _log,
+        invalid="an ID from the event isn't one this server sends to Okta",
+    )
+    return store.missing(what, found.reason) if isinstance(found, Skipped) else found
 
 
 async def evaluate(
@@ -484,7 +476,7 @@ def _evaluate_group(
 ) -> dict[str, Any]:
     event = group.event
     t = pe.time_of(event.get("published"))
-    verify, by = _match_verify(event, _window(verify_events, t))
+    verify, by = _match_verify(event, _window(verify_events, t, cut="verify" in cut))
     denial = pe.Denial(event=event, at=t, verify_events=verify, verify_by=by)
     if isinstance(facts.groups_now, pe.Missing):
         denial.groups_note = facts.groups_now.reason
@@ -638,12 +630,20 @@ def _match_verify(event: Mapping[str, Any], found: Any) -> tuple[Any, str | None
     return [], None
 
 
-def _window(found: Any, t: datetime | None) -> Any:
-    """The verify events in one denial's lookback window."""
+def _window(found: Any, t: datetime | None, *, cut: bool = False) -> Any:
+    """The verify events in one denial's lookback window. `cut`: the read stopped at its cap,
+    newest first, so a window reaching back past the oldest event read may be missing some."""
     if isinstance(found, pe.Missing):
         return found
     if t is None:
         return pe.Missing("the denial has no timestamp")
+    if cut:
+        read = [p for e in _list(found) if (p := pe.time_of(pe.as_dict(e).get("published")))]
+        if not read or t - _VERIFY_LOOKBACK <= min(read):
+            return pe.Missing(
+                f"the user has more verify events than were read ({_VERIFY_EVENTS}); "
+                "this denial's may be among those not read"
+            )
     out: list[Any] = []
     for e in _list(found):
         published = pe.time_of(pe.as_dict(e).get("published"))
@@ -682,7 +682,3 @@ def _list(value: Any) -> list[Any]:
 
 def _s(value: object) -> str:
     return value if isinstance(value, str) else ""
-
-
-def _iso(t: datetime) -> str:
-    return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"

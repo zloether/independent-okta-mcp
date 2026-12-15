@@ -32,18 +32,20 @@ from typing import Any, cast
 
 import anyio
 
-from okta_mcp.exec.composite import Context, Unavailable
+from okta_mcp.exec.composite import Context, Skipped, Unavailable, best_effort
 from okta_mcp.exec.resolve import NOT_FOUND, USER_ID, NotFound
 from okta_mcp.handlers import device_eval, policy_fetch
 from okta_mcp.handlers import policy_eval as pe
-from okta_mcp.logs import log_internal
+from okta_mcp.handlers.eval_model import at as _at
+from okta_mcp.handlers.eval_model import iso as _iso
+from okta_mcp.handlers.eval_model import str_of as _str
+from okta_mcp.handlers.eval_model import targets as _targets
+from okta_mcp.handlers.eval_model import time_of as _time
 from okta_mcp.okta.client import UpstreamError
-from okta_mcp.okta.paginate import PaginationError
 from okta_mcp.okta.ratelimit import RateLimited
 from okta_mcp.registry.schema import InvalidArguments
 
 _log = logging.getLogger(__name__)
-INTERNAL = "internal error; the server log has the details"
 
 DEFAULT_WINDOW = timedelta(hours=24)
 MAX_LOOKBACK = timedelta(days=90)
@@ -346,10 +348,6 @@ def _window(args: Mapping[str, Any], now: datetime) -> tuple[datetime, datetime 
     if since < oldest:
         raise InvalidArguments("arg 'since' is more than 90 days ago (System Log retention)")
     return since, until
-
-
-def _iso(t: datetime) -> str:
-    return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def _log_params(uid: str, since: datetime, until: datetime | None) -> dict[str, str]:
@@ -953,22 +951,19 @@ async def _shortname_events(
         return [], False, None, "the user has no created or lastUpdated time"
     if start >= (until or now):
         return [], False, start, "the user changed after the window"
-    try:
-        raw, cut = await ctx.items(
+    found = await best_effort(
+        "diagnostics login-failures ambiguous_shortname",
+        lambda: ctx.items(
             "listLogEvents",
             params=_unknown_params(short, start, until, page=_SHORT_PAGE),
             mode="link",
             max_items=_SHORT_MAX,
-        )
-    except Unavailable as e:
-        return [], False, start, f"the service app needs {e.needs}"
-    except (UpstreamError, PaginationError, RateLimited) as e:
-        return [], False, start, str(e)
-    except RuntimeError:
-        raise
-    except Exception as e:
-        log_internal(_log, "diagnostics login-failures ambiguous_shortname", e)
-        return [], False, start, INTERNAL
+        ),
+        _log,
+    )
+    if isinstance(found, Skipped):
+        return [], False, start, found.reason
+    raw, cut = found
     events = [e for e in (_event(x) for x in raw) if e is not None]
     return _typed(events, short, start), cut, start, None
 
@@ -1122,16 +1117,10 @@ async def _follow_ups(
     results: list[dict[str, Any] | dict[str, str] | None] = [None] * len(jobs)
 
     async def one(i: int, check: str, job: Callable[[], Awaitable[dict[str, Any]]]) -> None:
-        try:
-            results[i] = await job()
-        except Unavailable as e:
-            results[i] = {"check": check, "skipped": f"the service app needs {e.needs}"}
-        except (UpstreamError, PaginationError, RateLimited) as e:
-            # The message is safe to return (it never holds Okta's text for 401/403).
-            results[i] = {"check": check, "skipped": str(e)}
-        except Exception as e:
-            log_internal(_log, f"diagnostics login-failures {check}", e)
-            results[i] = {"check": check, "skipped": INTERNAL}
+        found = await best_effort(f"diagnostics login-failures {check}", job, _log)
+        results[i] = (
+            {"check": check, "skipped": found.reason} if isinstance(found, Skipped) else found
+        )
 
     async with anyio.create_task_group() as tg:
         for i, (check, job) in enumerate(jobs):
@@ -1367,25 +1356,6 @@ def _fit(result: dict[str, Any], max_bytes: int) -> dict[str, Any]:
 # --- small helpers -----------------------------------------------------------------------
 
 
-def _at(value: Any, path: str) -> Any:
-    for key in path.split("."):
-        if not isinstance(value, dict):
-            return None
-        value = cast(dict[str, Any], value).get(key)
-    return value
-
-
-def _targets(e: Mapping[str, Any]) -> list[dict[str, Any]]:
-    targets = e.get("target")
-    if not isinstance(targets, list):
-        return []
-    return [cast(dict[str, Any], t) for t in cast(list[Any], targets) if isinstance(t, dict)]
-
-
-def _str(value: object) -> str:
-    return value if isinstance(value, str) else ""
-
-
 def _cap(text: str) -> str:
     return text if len(text) <= _TEXT_MAX else text[: _TEXT_MAX - 1] + "…"
 
@@ -1396,16 +1366,6 @@ def _scalar(value: object) -> str | int | float | bool | None:
     if isinstance(value, bool | int | float):
         return value
     return None
-
-
-def _time(value: object) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        t = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return t if t.tzinfo is not None else t.replace(tzinfo=UTC)
 
 
 def _top(values: Iterable[str]) -> dict[str, int]:
