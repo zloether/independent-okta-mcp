@@ -15,7 +15,7 @@ Versions are `MAJOR.MINOR.PATCH` ([PEP 440](https://peps.python.org/pep-0440/)).
 Two exceptions, in any release:
 
 - **Security fixes.** A fix may refuse what was allowed (a command, an argument value or a field a role could reach and shouldn't have, as `0.1.0`'s `expand` fix did), and may change any other part of the interface the fix needs, such as an error code that would otherwise tell a refused case apart (as `0.3.0`'s `users get` fix did: an unknown ID answers `not_found`, like the refused shortname match). It is listed under **Security**, starts with **Breaking:** if it breaks something, and says what to check.
-- **Okta.** The server reads Okta's API as it is. When Okta changes or retires an endpoint, a field or an error, the matching command changes with it, and the changelog says so.
+- **Okta.** The server reads Okta's API as Okta publishes it: the schemas of the OpenAPI spec pinned in this repository (not its examples, which sometimes disagree with them), and Okta's documentation where the spec is silent. Not every command can be run against a real org that has the data. When Okta changes or retires an endpoint, a field or an error, or answers differently from what it published, the matching command changes to match what Okta returns, and the changelog says so, marked **Breaking:** if it breaks something.
 
 From `1.0`, anything to be removed or changed in a breaking way is first listed under **Deprecated** in a minor release, and keeps working until the next major release.
 
