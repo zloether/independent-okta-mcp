@@ -72,7 +72,8 @@ ToolOutcome = Success | Text | Failure
 
 class Tools:
     """One per process, built at startup. `guides` are the domains with an
-    `okta://guide/{domain}` resource (3.4), named in their tool's description."""
+    `okta://guide/{domain}` resource (3.4), named in their tool's description. `org_url` is
+    the org every command reads (`OKTA_ORG_URL`), shown by `okta_status`."""
 
     def __init__(
         self,
@@ -80,10 +81,12 @@ class Tools:
         registry: Registry,
         engine: Engine,
         executor: Executor,
+        org_url: str,
         max_items: int,
         guides: frozenset[str] = frozenset(),
     ) -> None:
         self._registry = registry
+        self._org_url = org_url
         self._engine = engine
         self._executor = executor
         self._max_items = max_items
@@ -264,7 +267,8 @@ class Tools:
         return Text("\n".join(lines))
 
     def status(self, principal: Principal) -> Success:
-        """`okta_status` (§5.1): who the server thinks the caller is, their own roles, and per
+        """`okta_status` (§5.1): who the server thinks the caller is, the Okta org it reads,
+        their own roles, and per
         tool the commands they may run and those their roles permit that the service app
         can't, with the scopes it lacks. Nothing about other users, roles or commands."""
         permitted = self._engine.permitted(principal)
@@ -287,6 +291,7 @@ class Tools:
                 tools[tool_name(domain.name)] = entry
         status: dict[str, Any] = {
             "user": principal.sub,
+            "org_url": self._org_url,
             # Embedded mode: the embedder's labels, display only, in place of the one internal
             # role; `permitted` above, and so every grant, never reads them.
             "roles": sorted(principal.labels or self._engine.roles(principal)),
@@ -306,7 +311,8 @@ def _status_tool() -> types.Tool:
     return types.Tool(
         name=STATUS,
         description=(
-            "Your roles, the commands you may run per tool, and why any your roles permit "
+            "The Okta org this server reads, your roles, the commands you may run per tool, and "
+            "why any your roles permit "
             "can't run here. Nothing about other users."
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},

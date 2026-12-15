@@ -120,7 +120,14 @@ def build(
         max_bytes=65536,
         call_timeout=30,
     )
-    return Tools(registry=registry, engine=engine, executor=executor, max_items=1000, guides=guides)
+    return Tools(
+        registry=registry,
+        engine=engine,
+        executor=executor,
+        org_url=ORG,
+        max_items=1000,
+        guides=guides,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -275,6 +282,7 @@ def test_no_roles(tools: Tools) -> None:
     status = tools.status(p)
     assert json.loads(status.text) == {
         "user": "caller@example.com",
+        "org_url": ORG,
         "roles": [],
         "tools": {},
         "note": NO_ROLES,
@@ -340,6 +348,7 @@ async def test_help_call_argument_shapes(tools: Tools) -> None:
 def test_status_reveals_only_caller(tools: Tools) -> None:
     text = tools.status(who(READERS)).text
     data = json.loads(text)
+    assert data["org_url"] == ORG
     assert data["roles"] == ["reader"]
     assert data["tools"] == {
         "okta_groups": {"commands": ["list", "get", "get-members"]},

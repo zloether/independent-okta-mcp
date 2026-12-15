@@ -181,6 +181,7 @@ def build_runtime(
         registry=registry,
         engine=engine,
         executor=executor,
+        org_url=config.okta_org_url,
         max_items=config.max_items,
         guides=resources.guides,
     )

@@ -380,6 +380,7 @@ async def test_call_over_http(config: Config, mode: str) -> None:
     assert isinstance(block, types.TextContent)
     # The token's principal, not some other caller's.
     assert json.loads(block.text)["user"] == "user@example.com"
+    assert json.loads(block.text)["org_url"] == ORG  # OKTA_ORG_URL, as configured
     assert [r.method for r in okta.requests] == ["POST", "GET"]
     assert okta.requests[0].url.path == "/oauth2/v1/token"
 
