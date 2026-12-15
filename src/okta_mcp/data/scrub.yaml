@@ -62,3 +62,29 @@ strings:
   - token                                      # Org2Org app settings.app, app tokens
   - refresh_token                              # token-endpoint responses
   - recoveryToken                              # user lifecycle responses; an object in password policy recovery settings
+# URL query parameters whose value is redacted inside any string, whatever its key: free-form
+# fields (System Log `debugContext.debugData.url`, `requestUri`) hold URLs that may carry a
+# one-time token no key-based rule sees (step 5.3, whole-repo review). Names compare
+# case-insensitively.
+query_params:
+  - token
+  - stateToken
+  - sessionToken
+  - recoveryToken
+  - activationToken
+  - code
+  - id_token
+  - access_token
+  - refresh_token
+  - client_secret
+  - assertion
+  - client_assertion
+  - SAMLResponse
+  - password
+  - id_token_hint
+  - interaction_code
+  - device_code
+  - code_verifier
+  - otp
+  - passCode
+  - jwt
