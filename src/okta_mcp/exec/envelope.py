@@ -12,7 +12,7 @@ import logging
 import math
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import aclosing
-from typing import Any, Literal
+from typing import Any, Literal, cast, get_args
 
 import anyio
 
@@ -24,14 +24,24 @@ from okta_mcp.okta.ratelimit import RateLimited
 
 log = logging.getLogger(__name__)
 
-Truncated = Literal["max_items", "max_bytes", "deadline", "non_resumable"]
+Truncated = Literal["max_items", "max_bytes", "deadline", "upstream_error", "non_resumable"]
 
 DEADLINE_HEADROOM = 1.0
 """Time left before the call's deadline when a resumable list stops, to build the response.
 The executor refuses a call timeout under twice this."""
-_LONGEST_REASON: Truncated = "non_resumable"
+_LONGEST_REASON = cast(Truncated, max(get_args(Truncated), key=len))
 UNPAGED_WARNING = "Okta doesn't page this query and returned a full page; narrow it to see the rest"
 """For `warnings` when an unpaged query (`unpaged_args`) may have been cut by Okta."""
+UNFOLLOWED_WARNING = (
+    "Okta returned a next page this command doesn't read (the pinned spec doesn't page it); "
+    "the list is incomplete"
+)
+"""For `warnings` when a `paginate: none` list came with a next link anyway."""
+PAGE_FAILED_WARNING = "a later page failed; resume with next_cursor to retry it"
+"""Starts the warning of a resumable list cut by a page that failed (`upstream_error`)."""
+_FAILURE_MAX = 300
+"""The failed-page warning at its longest. Not reserved in the budget: when a page fails, rows are
+dropped from the end until the result, warning included, fits `max_bytes`."""
 
 
 class ResultTooLarge(Exception):
@@ -39,6 +49,13 @@ class ResultTooLarge(Exception):
 
     def __init__(self, max_bytes: int) -> None:
         super().__init__(f"result is over {max_bytes} bytes; use select to choose fewer fields")
+
+
+def _plain(text: str) -> str:
+    """`text` as printable ASCII without quotes or backslashes, at most `_FAILURE_MAX`
+    characters, so its JSON is exactly two characters longer."""
+    out = "".join(c if " " <= c <= "~" and c not in '"\\' else "?" for c in text)
+    return out[:_FAILURE_MAX]
 
 
 def dumps(value: Any) -> str:
@@ -123,18 +140,21 @@ async def list_result(
     `non_resumable`. `warnings` are added as given.
 
     `cut_by_okta` says Okta's list is itself known to be cut (an unpaged query, `unpaged_args`,
-    that filled its page; the call must not be resumable): the result is reported
-    `non_resumable` with `UNPAGED_WARNING` however much of it was delivered.
+    that filled its page, or a `paginate: none` list with a next link; the call must not be
+    resumable): the result is reported `non_resumable` with `UNPAGED_WARNING`, or the warning
+    the caller passes in `warnings` if it is `UNFOLLOWED_WARNING`, however much of it was
+    delivered.
 
-    `fields` limits every item as for `render`. `on_row` gets each item that goes into the
-    result, as Okta returned it, once its row is in (for the audit log's `result_ids`).
+    `fields` limits every item as for `render`. `on_row` gets each item in the returned result,
+    as Okta returned it, once the result is final (for the audit log's `result_ids`); a call that
+    raises reports none.
 
     Raises `ResultTooLarge` if not even the first item fits, `TimeoutError` if the deadline
     comes before it, and whatever `items` raises."""
     resumable = next_cursor is not None
     if resumable and cut_by_okta:
         raise ValueError("a list Okta cut can't be resumable")
-    if cut_by_okta:
+    if cut_by_okta and UNFOLLOWED_WARNING not in warnings:
         warnings = (*warnings, UNPAGED_WARNING)
     # Reserve the envelope at its largest, so the final text fits whatever count and reason.
     budget = list_budget(cols=cols, limit=limit, max_bytes=max_bytes, warnings=warnings)
@@ -142,6 +162,10 @@ async def list_result(
     used = 0
     cursor: str | None = None
     truncated: Truncated | None = None
+    failure: str | None = None
+    error: Exception | None = None
+    row_cursors: list[str | None] = []
+    delivered: list[Any] = []
     deadline = anyio.current_effective_deadline() - DEADLINE_HEADROOM if resumable else math.inf
     async with aclosing(items):
         with anyio.CancelScope(deadline=deadline) as scope:
@@ -149,6 +173,17 @@ async def list_result(
                 try:
                     item, page, index = await anext(items)
                 except StopAsyncIteration:
+                    break
+                except (UpstreamError, RateLimited) as e:
+                    # A later page failed (Okta, the network, a rate limit past its wait). With
+                    # rows in hand and a cursor to go on from, they are returned, cut, rather
+                    # than lost; the message is safe to return. A `PaginationError` (a next
+                    # link off the operation's path, a page that isn't a list) still fails.
+                    if not (resumable and rows and cursor is not None):
+                        raise
+                    truncated = "upstream_error"
+                    failure = f"{PAGE_FAILED_WARNING}: {e}"
+                    error = e
                     break
                 row = dumps(render(item, rules, links=links, cols=cols, fields=fields))
                 size = len(row) + (1 if rows else 0)
@@ -159,10 +194,10 @@ async def list_result(
                     truncated = "max_bytes"
                 else:
                     rows.append(row)
+                    row_cursors.append(here)
+                    delivered.append(item)
                     used += size
                     cursor = here
-                    if on_row is not None:
-                        on_row(item)
             if truncated is None and len(rows) == limit:
                 truncated = "max_items"
                 try:
@@ -178,6 +213,17 @@ async def list_result(
             truncated = "deadline"
     if cut_by_okta or (truncated is not None and not resumable):
         truncated = "non_resumable"
+    if failure is not None:
+        warnings = (*warnings, _plain(failure))
+        # The budget didn't reserve this warning: drop rows from the end until it fits; the
+        # cursor then resumes after the last row kept.
+        while len(rows) > 1 and len(_text(rows, cols, truncated, cursor, warnings)) > max_bytes:
+            rows.pop()
+            row_cursors.pop()
+            delivered.pop()
+            cursor = row_cursors[-1]
+        if len(_text(rows, cols, truncated, cursor, warnings)) > max_bytes:
+            raise cast(Exception, error)
     if truncated is not None:
         log.info(
             "list truncated (%s) after %d items",
@@ -185,4 +231,17 @@ async def list_result(
             len(rows),
             extra=event("result_truncated", reason=truncated, items=len(rows)),
         )
+    if on_row is not None:
+        for item in delivered:
+            on_row(item)
+    return _text(rows, cols, truncated, cursor, warnings)
+
+
+def _text(
+    rows: Sequence[str],
+    cols: tuple[str, ...] | None,
+    truncated: Truncated | None,
+    cursor: str | None,
+    warnings: Sequence[str],
+) -> str:
     return _head(len(rows), cols) + ",".join(rows) + _tail(truncated, cursor, warnings)

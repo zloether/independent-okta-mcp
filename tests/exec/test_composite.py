@@ -35,8 +35,36 @@ DOC: dict[str, Any] = {
             "handler": "probe",
             "summary": "Probe a user",
             "args": {"user": {"required": True, "description": "User ID or login"}},
-            "uses": {"required": ["getUser"], "optional": ["listUserGroups", "listLogEvents"]},
+            "uses": {"required": ["getUser"], "optional": ["listUserGroups", "getApplication"]},
+            "data_classes": ["pii", "org-config"],
+        },
+        # The simple commands that classify the probe's `uses` (registry check: a composite's
+        # classes cover theirs).
+        "get": {
+            "operation": "getUser",
+            "summary": "Get a user",
+            "args": {"user": {"path_param": "id"}},
             "data_classes": ["pii"],
+        },
+        "get-groups": {
+            "operation": "listUserGroups",
+            "summary": "Groups",
+            "args": {"user": {"path_param": "id"}},
+            "paginate": "link",
+            "view": ["id"],
+            "data_classes": ["pii"],
+        },
+    },
+}
+APPS: dict[str, Any] = {
+    "domain": "apps",
+    "description": "Apps.",
+    "commands": {
+        "get": {
+            "operation": "getApplication",
+            "summary": "Get an app",
+            "args": {"app": {"path_param": "appId"}},
+            "data_classes": ["org-config"],
         }
     },
 }
@@ -60,7 +88,9 @@ def spec() -> SpecIndex:
 
 @pytest.fixture(scope="module")
 def registry(spec: SpecIndex) -> Registry:
-    return build_registry({"users.yaml": copy.deepcopy(DOC)}, spec)
+    return build_registry(
+        {"users.yaml": copy.deepcopy(DOC), "apps.yaml": copy.deepcopy(APPS)}, spec
+    )
 
 
 class Org:
@@ -219,10 +249,10 @@ async def test_an_optional_operation_without_scopes(registry: Registry, spec: Sp
     org = Org()
 
     async def probe(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
-        found["available"] = ctx.available("listLogEvents"), ctx.available("listUserGroups")
-        found["needs"] = ctx.needs("listLogEvents")
+        found["available"] = ctx.available("getApplication"), ctx.available("listUserGroups")
+        found["needs"] = ctx.needs("getApplication")
         try:
-            await ctx.get("listLogEvents")
+            await ctx.get("getApplication", {"appId": "0oa1app0000000000000"})
         except Unavailable as e:
             found["error"] = str(e)
         return {}
@@ -230,8 +260,8 @@ async def test_an_optional_operation_without_scopes(registry: Registry, spec: Sp
     await call(make(registry, spec, org, {"probe": probe}))
     assert found == {
         "available": (False, True),
-        "needs": "okta.logs.read",
-        "error": "listLogEvents needs okta.logs.read",
+        "needs": "okta.apps.read",
+        "error": "getApplication needs okta.apps.read",
     }
     assert org.requests == []
 

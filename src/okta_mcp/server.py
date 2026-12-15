@@ -168,7 +168,7 @@ def build_runtime(
         registry=registry,
         engine=engine,
         client=client,
-        cursors=Cursors(config.cursor_key.get_secret_value(), seal=config.embedded),
+        cursors=Cursors(config.cursor_key.get_secret_value(), seal=True),
         resolver=UserResolver(client, config.okta_org_url, spec.operations["getUser"]),
         org_url=config.okta_org_url,
         default_limit=config.default_limit,

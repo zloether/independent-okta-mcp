@@ -197,6 +197,7 @@ def build_registry(docs: Mapping[str, Any], spec: SpecIndex) -> Registry:
             parsed.domain, parsed.description, MappingProxyType(commands)
         )
     errors.extend(_check_shared_operations(domains))
+    errors.extend(_check_handler_classes(domains))
     if errors:
         raise RegistryError(errors)
     return Registry(MappingProxyType(domains))
@@ -549,6 +550,51 @@ def _check_shared_operations(domains: Mapping[str, Domain]) -> list[str]:
         classifications = [_classification(c) for c in cmds]
         if len(set(classifications)) < len(classifications):
             errors.append(f"{op_id}: {names} share a classification; make variants arguments")
+    return errors
+
+
+def _check_handler_classes(domains: Mapping[str, Domain]) -> list[str]:
+    """A composite's classification is derived from what it reads, not taken as declared: its
+    data classes must cover those of every simple command on an operation in its `uses`
+    (required or optional), so its sensitivity is never below theirs, and it must be sensitive if
+    an argument of one of them can raise that command's sensitivity. An operation no simple
+    command classifies has no reviewed classification to derive from, so it is refused."""
+    by_op: dict[str, list[Command]] = defaultdict(list)
+    for d in domains.values():
+        for c in d.commands.values():
+            if c.operation is not None:
+                by_op[c.operation.operation_id].append(c)
+    errors: list[str] = []
+    for d in domains.values():
+        for c in d.commands.values():
+            if c.operation is not None:
+                continue
+            where = f"{c.domain} {c.name}"
+            own = set(c.entry.data_classes)
+            for op_id in sorted(c.uses):
+                classified = by_op.get(op_id)
+                if not classified:
+                    errors.append(f"{where}: uses {op_id}, which no simple command classifies")
+                    continue
+                missing = {k for x in classified for k in x.entry.data_classes} - own
+                if missing:
+                    names = ", ".join(f"{x.domain} {x.name}" for x in classified)
+                    errors.append(
+                        f"{where}: uses {op_id} but lacks data classes {sorted(missing)} of {names}"
+                    )
+                # An argument can raise a simple command's sensitivity, and the handler may send
+                # that parameter: a composite on such an operation must be sensitive already.
+                raised = sorted(
+                    f"{x.domain} {x.name} {name}"
+                    for x in classified
+                    for name, arg in x.entry.args.items()
+                    if arg.arg_rule is not None and arg.arg_rule.raises_sensitivity_to
+                )
+                if raised and c.entry.sensitivity != "sensitive":
+                    errors.append(
+                        f"{where}: uses {op_id}, where an argument raises sensitivity "
+                        f"({', '.join(raised)}), but isn't sensitive"
+                    )
     return errors
 
 

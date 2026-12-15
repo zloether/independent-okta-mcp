@@ -8,7 +8,7 @@ after RFC 3986 normalisation, equals the first request's path; anything else fai
 """
 
 import re
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from typing import Any, Literal, cast
 
 import httpx2
@@ -78,11 +78,14 @@ async def paginate(
     mode: Mode,
     items_key: str | None = None,
     null_items: bool = False,
+    on_unfollowed: Callable[[], None] | None = None,
 ) -> AsyncGenerator[tuple[Any, str, int]]:
     """Yield `(item, page, index_in_page)` from `url` with `params` and, by `mode`, the pages
     after it. `page` is the relative path and query that fetched the item's page. Stops at the
     first page with no items or no next link. With `null_items`, a wrapper whose `items_key`
-    is null is a page with no items. Raises `PaginationError`, and whatever
+    is null is a page with no items. With mode `none`, `on_unfollowed` is called if Okta's
+    page has a next link anyway (a `Link: rel=next` header or a body `_links.next`), so the
+    caller can report the list cut instead of complete. Raises `PaginationError`, and whatever
     `OktaClient.get` raises."""
     response = await client.get(url, params)
     first = response.url
@@ -96,6 +99,10 @@ async def paginate(
         page = _raw_path(response.url)
         for i, item in enumerate(items):
             yield item, page, i
+        if mode == "none":
+            if on_unfollowed is not None and items and _next_href(response, body, "link_or_body"):
+                on_unfollowed()
+            return
         href = _next_href(response, body, mode) if items else None
         if href is None:
             return

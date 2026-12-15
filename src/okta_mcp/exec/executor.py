@@ -68,6 +68,7 @@ from okta_mcp.exec.cursor import (
 )
 from okta_mcp.exec.envelope import (
     DEADLINE_HEADROOM,
+    UNFOLLOWED_WARNING,
     UNPAGED_WARNING,
     ResultTooLarge,
     item_result,
@@ -309,6 +310,24 @@ def _user_ids(command: Command, args: Mapping[str, Any]) -> list[str]:
         and isinstance(value := args.get(name), str)
         and USER_ID.fullmatch(value) is not None
     ]
+
+
+def _reads_logins(command: Command) -> list[str]:
+    """`resolve: user_id` args whose operation reads the path value as a login too (the spec
+    says "login" for it, as for listUserGroups' `id` or `userIdOrLogin`), so Okta may also take
+    an ID-shaped value as a login shortname."""
+    if command.operation is None:
+        return []
+    out: list[str] = []
+    for name, arg in command.entry.args.items():
+        if arg.resolve != "user_id" or arg.path_param is None:
+            continue
+        param = command.operation.params.get(arg.path_param)
+        if param is not None and (
+            "login" in param.description.lower() or "login" in param.name.lower()
+        ):
+            out.append(name)
+    return out
 
 
 def _same_user(command: Command, args: Mapping[str, Any], body: Any) -> None:
@@ -671,6 +690,15 @@ class Executor:
             return options.args
         # `__init__` refused a missing resolver while any command resolves.
         resolver = cast(UserResolver, self._resolver)
+        if options.grant is not None and options.resume is None:
+            # Embedded mode decided on the ID the caller sent; an endpoint that also reads a
+            # login shortname could answer for another user whose login looks like it, so the
+            # ID must name a user (one getUser, which checks `id`), else `not_found`. A resumed page
+            # was checked on its first.
+            for name in _reads_logins(command):
+                value = options.args.get(name)
+                if isinstance(value, str) and USER_ID.fullmatch(value):
+                    await resolver.user(name, value)
         out = await resolver.resolve(command, options.args, options.lookups)
         for name, arg in command.entry.args.items():
             if arg.resolve == "user_id" and isinstance(out.get(name), str):
@@ -766,6 +794,7 @@ class Executor:
         args = options.args
         items: AsyncGenerator[tuple[Any, str, int]]
         cut_by_okta = False
+        unfollowed = False
         unpaged = any(a in args for a in entry.unpaged_args)
         resume = options.resume
         # `response_override: wrapped` (V8): Okta may send the wrapper's list as null.
@@ -779,7 +808,13 @@ class Executor:
             cols=options.cols,
             limit=options.limit,
             max_bytes=self._max_bytes,
-            warnings=(RESUMED_WARNING,) if resume else (UNPAGED_WARNING,) if unpaged else (),
+            warnings=(RESUMED_WARNING,)
+            if resume
+            else (UNPAGED_WARNING,)
+            if unpaged
+            else (UNFOLLOWED_WARNING,)
+            if entry.paginate == "none"
+            else (),
         )
         if resume is not None:
             # No resolver: the cursor's path params are the resolved ones.
@@ -806,6 +841,24 @@ class Executor:
                 ]
                 cut_by_okta = len(page) >= cast(int, entry.page_size)
                 items = _replay(page)
+            elif entry.paginate == "none":
+                # One page by the spec (no `after`), read whole: if Okta sends a next link
+                # anyway (a newer API than the pinned spec), the list is cut, not complete.
+                more: list[bool] = []
+                page = [
+                    x
+                    async for x in paginate(
+                        self._client,
+                        url,
+                        params,
+                        mode="none",
+                        items_key=key,
+                        null_items=null_items,
+                        on_unfollowed=lambda: more.append(True),
+                    )
+                ]
+                unfollowed = bool(more)
+                items = _replay(page)
             else:
                 mode: Mode = entry.paginate
                 items = paginate(
@@ -823,9 +876,12 @@ class Executor:
                 # The chain's first call: this one, or the one the cursor came from.
                 origin=resume.origin if resume is not None else request_id.get() or "",
             )
-            if resumable(command, args)
+            if resumable(command, args) and not unfollowed
             else None
         )
+        if unfollowed:
+            cut_by_okta = True
+            warnings = (UNFOLLOWED_WARNING,)
         returned: list[str | None] = []
         text = await list_result(
             items,
