@@ -594,7 +594,9 @@ Verify: the README's status table matches; CI green on the tag. **Done 2026-11-3
 Depends: 8.5
 - [x] ~~8.3.1's independent security review of the 🔒 paths~~: dropped as a gate (user decision, 2026-11-29); the README and `SECURITY.md` keep the no-independent-review disclosure
 - [x] A written compatibility policy (deprecate before removing; breaking changes only in a major version); `SECURITY.md`'s support statement re-checked against how releases have gone. Done 2026-11-30: [`versioning.md`](versioning.md); the changelog marks breaking entries from the release after `0.2.0` (`tests/test_docs_drift.py`); `SECURITY.md` now says a pre-`1.0` security fix may come with breaking changes, since only the latest release is supported and releases are tagged from `main`
-- [ ] Time against a real org without a breaking fix (a few `0.x` Beta patch releases)
+- [x] ~~Time against a real org without a breaking fix (a few `0.x` Beta patch releases)~~: replaced by the next two items (user decision, 2026-12-15), since `0.x` minors may break freely and **Breaking:** labels measure that, not whether the interface holds
+- [ ] **Interface holds under `1.0`'s rules:** for at least 4 weeks and 2 releases, counted from the first release after this change, no change needed a major version by [`versioning.md`](versioning.md)'s "From `1.0`" rules (a deprecation in a minor counts as holding; security fixes, Okta's changes and [composite results](versioning.md#composite-command-results) are exempt there too). Checked at each version bump, one decisions-log row per release
+- [ ] **Run against an org with real users and traffic** for that period: the maintainer's judgment, since the repository can't show it; log the dates and the kind of org (no org names or URLs) when ticking
 - [x] `okta_mcp.embed` (10.4) joins the `1.0` interface (user decision, 2026-11-30); provisional until then
 - [ ] At the `1.0` release: drop "provisional" from `versioning.md` and `embedding.md`, and say in the changelog that `okta_mcp.embed` is now covered like the rest of the interface
 

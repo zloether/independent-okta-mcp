@@ -10,6 +10,7 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ### Changed
 
+- [`docs/versioning.md`](docs/versioning.md): the fields inside a composite command's result (today `diagnostics login-failures`) are no longer part of the interface: they may change in a minor release, before and from `1.0`, listed under **Changed** with the old and new paths. Its name, arguments, envelope and error codes stay covered. If a field limit (`fields` in `policy.yaml`, or `Allow(fields=...)`) or code names paths in that result, check them after each upgrade. A security fix may now also change an error code or other interface it needs, still marked **Breaking:**.
 - `docker/compose.example.yaml` and runbook §1 run `0.5.0`, `ghcr.io/zloether/independent-okta-mcp:0.5.0`, pinned by its index digest; runbook §2 checks out the `v0.5.0` tag.
 
 ## 0.5.0 - 2026-12-12
