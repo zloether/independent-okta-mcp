@@ -304,6 +304,9 @@ class Config(BaseModel):
                 errors.append("MCP_PUBLIC_URL: http refused when MCP_ENV=production")
             if any(o.startswith("http:") for o in self.allowed_origins):
                 errors.append("MCP_ALLOWED_ORIGINS: http refused when MCP_ENV=production")
+            if self.allowed_client_ids == ("*",) and not self.embedded:
+                # Any client of the issuer, including one added later for another purpose.
+                errors.append("MCP_ALLOWED_CLIENT_IDS: '*' refused when MCP_ENV=production")
         if self.embedded:
             # Each of these would look as if it applied, and none does: identity and
             # authorization are the embedder's providers', and the embedder serves the app.
