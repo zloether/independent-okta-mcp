@@ -294,6 +294,8 @@ def resume_url(command: Command, resume: Resume, org_url: str) -> str:
     if (
         parsed is None
         or not resume.query.isascii()
+        # Defence in depth: after `?` nothing changes the authority, and the raw-path test
+        # below catches a `#`; this holds if httpx2's parsing ever differs.
         or not on_origin(parsed, base)
         or parsed.raw_path != httpx2.URL(url).raw_path + b"?" + resume.query.encode("ascii")
     ):

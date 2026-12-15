@@ -6,6 +6,7 @@ The field limit (embedded mode's `Allow.fields`, `okta_mcp.embed`) runs next, fo
 reason: `select`, `"*"` and `links` only ever choose from what is left.
 """
 
+import re
 from dataclasses import dataclass
 from functools import cached_property
 from importlib.resources import files
@@ -32,10 +33,14 @@ class ScrubError(Exception):
 _Path = Annotated[str, Field(pattern=r"^[^.\s*]+(\.[^.\s*]+)*$")]
 
 
+_Param = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+
+
 class _ScrubFile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     paths: tuple[_Path, ...] = Field(min_length=1)
     strings: tuple[_Path, ...] = ()
+    query_params: tuple[_Param, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -44,6 +49,42 @@ class ScrubRules:
     """Lower-cased key chains; the value is redacted whatever its type."""
     strings: tuple[tuple[str, ...], ...] = ()
     """Lower-cased key chains; the value is redacted only if it is a string."""
+    query_params: tuple[str, ...] = ()
+    """Lower-cased URL query parameter names whose value is redacted in any string, at any
+    key: a URL in a free-form field (System Log `debugData.url`) can carry a one-time token
+    no key-based rule sees."""
+
+    @cached_property
+    def query_pattern(self) -> re.Pattern[str] | None:
+        if not self.query_params:
+            return None
+
+        # Any character of a name may arrive percent-encoded (`%63ode`, `id%5Ftoken`), at
+        # any depth; names are ASCII identifiers, so each is one byte.
+        # Names are lower-cased when loaded, and `(?i)` makes only the hex digits caseless:
+        # a letter's upper- and lower-case codes (`%53`, `%73`) both have to be listed.
+        def char(c: str) -> str:
+            codes = "|".join(sorted({f"{ord(c.lower()):02X}", f"{ord(c.upper()):02X}"}))
+            return rf"(?:{re.escape(c)}|%(?:25)*(?:{codes}))"
+
+        names = "|".join("".join(char(c) for c in p) for p in sorted(self.query_params))
+        # A name counts where it isn't part of a longer name or a qualified one: not after a
+        # plain letter, digit, `_` or `.` (Okta expressions always qualify, as in
+        # `user.code=="x"`, so they come back intact), or after any percent-encoded byte (a
+        # URL nested in another's query: `%3Fcode%3D…`, `%253Fcode%253D…`) or a backslash
+        # escape (`\u0026code=`, `\ncode=` in JSON-escaped text). Then `=`, plain or encoded,
+        # and the value up to the next *plain* `&`, `#` or whitespace. Quotes and `;` don't end
+        # it: clients send them unencoded, and current URL parsers don't split on `;`. Every
+        # earlier rule's separators (`?&;#`, a line start, an encoded separator) still count,
+        # so whatever they redacted is redacted at least as far; the cost is over-redaction
+        # (the rest of a nested URL, `token=…` in prose up to the next space).
+        sep = (
+            r"(?:%(?:25)*[0-9A-F]{2}|\\(?:u[0-9A-F]{4}|x[0-9A-F]{2}|[bnrtfv])"
+            # ASCII only: under `(?i)` the class would also match U+017F, U+0131 and U+212A.
+            r"|(?-i:(?<![A-Za-z0-9_.])))"
+        )
+        eq = r"(?:=|%(?:25)*3D)"
+        return re.compile(rf"(?i)({sep}(?:{names}){eq})[^&#\s]*")
 
     @cached_property
     def chains(self) -> tuple[tuple[tuple[str, ...], bool], ...]:
@@ -70,11 +111,13 @@ def load_scrub(path: Traversable = SCRUB) -> ScrubRules:
     return ScrubRules(
         tuple(tuple(p.lower().split(".")) for p in parsed.paths),
         tuple(tuple(p.lower().split(".")) for p in parsed.strings),
+        tuple(p.lower() for p in parsed.query_params),
     )
 
 
 def scrub(value: Any, rules: ScrubRules) -> Any:
-    """A copy of `value` with every value at a `rules` path replaced by `REDACTED`."""
+    """A copy of `value` with every value at a `rules` path replaced by `REDACTED`, and the
+    value of every `rules.query_params` parameter in a string's URL query."""
     return _scrub(value, rules, ())
 
 
@@ -83,6 +126,12 @@ def _scrub(value: Any, rules: ScrubRules, partial: tuple[tuple[int, int], ...]) 
     # way here.
     if isinstance(value, list):
         return [_scrub(v, rules, partial) for v in cast(list[Any], value)]
+    if isinstance(value, str):
+        pattern = rules.query_pattern
+        if pattern is None or ("=" not in value and "%" not in value):
+            return value
+        # An empty value stays empty: nothing was sent to hide.
+        return pattern.sub(lambda m: m.group(1) + (REDACTED if m.end() > m.end(1) else ""), value)
     if not isinstance(value, dict):
         return value
     chains, starts = rules.chains, rules.starts

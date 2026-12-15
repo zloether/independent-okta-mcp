@@ -753,3 +753,10 @@ def test_a_signed_but_unsealed_payload_is_refused(sealed: Cursors, clock: Clock)
     for raw in (json.dumps(payload).encode(), b"short", b""):
         with pytest.raises(CursorError):
             sealed.open(sign(raw), **BOUND)
+
+
+@pytest.mark.parametrize("query", ["after=x@evil.example.com/", "after=//evil.example.com", "a=@:"])
+def test_a_resume_query_never_moves_the_url_off_the_org(members: Command, query: str) -> None:
+    url = httpx2.URL(resume_url(members, Resume({"groupId": GROUP}, query, 0), ORG))
+    assert (url.scheme, url.host, url.port) == ("https", "example.okta.com", None)
+    assert url.userinfo == b""

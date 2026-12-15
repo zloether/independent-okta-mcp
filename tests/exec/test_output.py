@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -343,6 +344,194 @@ def test_load_scrub_lowercases(tmp_path: Path) -> None:
     assert rules.strings == (("password",),)
 
 
+# Every shipped rule, written out: a rule deleted from scrub.yaml would also delete its
+# generated case in ENTRIES, so only this list makes the deletion fail a test. Adding a rule
+# means adding it here too; removing one needs a reviewed reason (decisions log).
+SHIPPED_PATHS = {
+    "protocol.credentials.client.client_secret",
+    "delivery.authorization_header",
+    "credentials.oauthClient.client_secret",
+    "client_secret",
+    "clientSecret",
+    "secret_hash",
+    "privateKey",
+    "secret",
+    "sharedSecret",
+    "secretKey",
+    "secretValue",
+    "device_secret",
+    "credentials.password.value",
+    "credentials.password.hash",
+    "credentials.recovery_question.answer",
+    "correctAnswer",
+    "qrcode",
+    "activationToken",
+    "sessionToken",
+    "SSWSToken",
+    "providerAuthToken",
+    "access_token",
+    "id_token",
+    "adminPassword",
+    "tokenEncrypted",
+    "apiKey",
+    "channel.config.headers.value",
+    *("d", "p", "q", "dp", "dq", "qi", "oth", "k"),
+}
+SHIPPED_STRINGS = {"password", "token", "refresh_token", "recoveryToken"}
+SHIPPED_QUERY_PARAMS = {
+    "token",
+    "stateToken",
+    "sessionToken",
+    "recoveryToken",
+    "activationToken",
+    "code",
+    "id_token",
+    "access_token",
+    "refresh_token",
+    "client_secret",
+    "assertion",
+    "client_assertion",
+    "SAMLResponse",
+    "password",
+    "id_token_hint",
+    "interaction_code",
+    "device_code",
+    "code_verifier",
+    "otp",
+    "passCode",
+    "jwt",
+}
+
+
+def test_every_shipped_scrub_rule_is_pinned() -> None:
+    def keys(paths: set[str]) -> set[tuple[str, ...]]:
+        return {tuple(p.lower().split(".")) for p in paths}
+
+    assert set(RULES.paths) == keys(SHIPPED_PATHS)
+    assert set(RULES.strings) == keys(SHIPPED_STRINGS)
+    assert set(RULES.query_params) == {p.lower() for p in SHIPPED_QUERY_PARAMS}
+
+
+@pytest.mark.parametrize("param", sorted(SHIPPED_QUERY_PARAMS))
+def test_a_token_in_a_logged_url_is_redacted(param: str) -> None:
+    event = {
+        "debugContext": {
+            "debugData": {
+                "url": f"/login/sessionCookieRedirect?redirectUrl=%2Fapp&{param}={SECRET}&x=1",
+                "requestUri": f"/api/v1/authn?{param.upper()}={SECRET}",
+            }
+        }
+    }
+    out = scrub(event, RULES)
+    data = out["debugContext"]["debugData"]
+    assert SECRET not in json.dumps(out)
+    assert data["url"] == f"/login/sessionCookieRedirect?redirectUrl=%2Fapp&{param}={REDACTED}&x=1"
+    assert data["requestUri"] == f"/api/v1/authn?{param.upper()}={REDACTED}"
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        # a fragment's first parameter
+        (
+            f"https://app.example.com/cb#access_token={SECRET}&x=1",
+            "https://app.example.com/cb#access_token=[REDACTED]&x=1",
+        ),
+        # a URL nested, percent-encoded, in another's query: redacted to the next plain
+        # separator, the rest of the nested URL with it
+        (
+            f"/login?fromURI=https%3A%2F%2Fapp.example.com%2Fcb%3Fcode%3D{SECRET}%26state%3Ds&y=2",
+            "/login?fromURI=https%3A%2F%2Fapp.example.com%2Fcb%3Fcode%3D[REDACTED]&y=2",
+        ),
+        # a nested value holding an encoded & (%2526), and mixed plain/encoded forms
+        (
+            f"x=https%3A%2F%2Fa.example.com%2Fcb%3Fpassword%3Dab%2526{SECRET}",
+            "x=https%3A%2F%2Fa.example.com%2Fcb%3Fpassword%3D[REDACTED]",
+        ),
+        (f"https://a.example.com/cb%3Fcode={SECRET}", "https://a.example.com/cb%3Fcode=[REDACTED]"),
+        (f"https://a.example.com/cb?code%3D{SECRET}", "https://a.example.com/cb?code%3D[REDACTED]"),
+        # an unencoded quote inside the value doesn't end it
+        (f"/login?password=ab'{SECRET}&x=1", "/login?password=[REDACTED]&x=1"),
+        (f'/login?token=ab"{SECRET}', "/login?token=[REDACTED]"),
+        # nested three deep; an encoded `_` in the name; a string that starts with the name
+        (f"/l?fromURI=%25253Fcode%25253D{SECRET}", "/l?fromURI=%25253Fcode%25253D[REDACTED]"),
+        (f"/l?id%5Ftoken={SECRET}&x=1", "/l?id%5Ftoken=[REDACTED]&x=1"),
+        (f"code={SECRET}&x=1", "code=[REDACTED]&x=1"),
+        # an unencoded `;` inside the value; encoded letters in a name
+        (f"/login?password=ab;{SECRET}&x=1", "/login?password=[REDACTED]&x=1"),
+        (f"/cb?%63ode={SECRET}", "/cb?%63ode=[REDACTED]"),
+        (f"/l?fromURI=%3Fto%256Ben%3D{SECRET}", "/l?fromURI=%3Fto%256Ben%3D[REDACTED]"),
+        # an upper-case letter encoded; a name at the start of a later line
+        (f"/cb?%43ode={SECRET}", "/cb?%43ode=[REDACTED]"),
+        (f"/a?%53AMLResponse={SECRET}&x=1", "/a?%53AMLResponse=[REDACTED]&x=1"),
+        (f"/a?state%54oken={SECRET}", "/a?state%54oken=[REDACTED]"),
+        (f"x\ncode={SECRET}", "x\ncode=[REDACTED]"),
+        # after any line break, whitespace or quote, and in prose
+        (f"x\rcode={SECRET}", "x\rcode=[REDACTED]"),
+        (f"x\u2028code={SECRET}", "x\u2028code=[REDACTED]"),
+        (f"x\x85code={SECRET}", "x\x85code=[REDACTED]"),
+        (f"x\tcode={SECRET}", "x\tcode=[REDACTED]"),
+        (f"a=1 code={SECRET} b", "a=1 code=[REDACTED] b"),
+        (f'"token={SECRET}"', '"token=[REDACTED]'),
+        (f"no query, token={SECRET} in prose", "no query, token=[REDACTED] in prose"),
+        # JSON-escaped separators; `==` and an encoded `=`
+        (f"a\\u0026code={SECRET}&x=1", "a\\u0026code=[REDACTED]&x=1"),
+        (f"a\\ncode={SECRET}", "a\\ncode=[REDACTED]"),
+        (f"/a?code=={SECRET}", "/a?code=[REDACTED]"),
+        (f"%2Etoken={SECRET}", "%2Etoken=[REDACTED]"),
+        # after a literal backslash, `\t` read as a tab escape, `\b`, and `==` in prose
+        (f"C:\\code={SECRET}", "C:\\code=[REDACTED]"),
+        (f"\\token={SECRET}", "\\token=[REDACTED]"),
+        (f"a\\bcode={SECRET}", "a\\bcode=[REDACTED]"),
+        (f"a\tcode=={SECRET}", "a\tcode=[REDACTED]"),
+        (f"a/code=={SECRET}", "a/code=[REDACTED]"),
+        # letters that case-fold to ASCII (U+017F, U+0131, U+212A) don't make a longer name
+        (f"\u017fcode={SECRET}", "\u017fcode=[REDACTED]"),
+        (f"\u0131token={SECRET}", "\u0131token=[REDACTED]"),
+        (f"\u212acode={SECRET}", "\u212acode=[REDACTED]"),
+        # still not inside a longer name
+        (f"/a?mytoken={SECRET}&statetoken_x=1", f"/a?mytoken={SECRET}&statetoken_x=1"),
+        # an empty value stays empty
+        ("/cb?code=&state=1", "/cb?code=&state=1"),
+        (f"/x?r=a%3fSTATETOKEN%3d{SECRET}", "/x?r=a%3fSTATETOKEN%3d[REDACTED]"),
+        # a plain parameter's value holding encoded separators is redacted whole
+        (f"/login?password=ab%26cd%23{SECRET}&x=1", "/login?password=[REDACTED]&x=1"),
+        (f"/r?token=abc%3B{SECRET}", "/r?token=[REDACTED]"),
+        # nested twice: an authorize URL inside fromURI
+        (
+            "/login?fromURI=%2Foauth2%2Fv1%2Fauthorize%3Fredirect_uri%3Dhttps%253A%252F%252F"
+            f"a.example.com%252Fcb%253Fcode%253D{SECRET}%2526state%253Ds",
+            "/login?fromURI=%2Foauth2%2Fv1%2Fauthorize%3Fredirect_uri%3Dhttps%253A%252F%252F"
+            "a.example.com%252Fcb%253Fcode%253D[REDACTED]",
+        ),
+    ],
+)
+def test_a_token_in_a_fragment_or_a_nested_url_is_redacted(text: str, want: str) -> None:
+    assert scrub(text, RULES) == want.replace("[REDACTED]", REDACTED)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Okta expressions: names are always qualified (`user.`)
+        'user.code=="EMEA"',
+        'String.substringAfter(user.login, "@") == "x" AND user.token=="y"',
+        "isMemberOfGroupName(\"a\") && user.profile.code == 'b'",
+        "/app?redirectUrl=%2Fhome&tokenless=1",  # a longer name isn't the parameter
+        "https://app.example.com/path",
+        "/app?r=a%3Ftokenless%3D1",  # encoded, a longer name still isn't the parameter
+        "/app#section",
+    ],
+)
+def test_strings_without_a_listed_parameter_are_unchanged(text: str) -> None:
+    assert scrub({"a": [text]}, RULES) == {"a": [text]}
+
+
+def test_query_params_redact_inside_lists_and_at_the_top() -> None:
+    assert scrub(f"/x?token={SECRET}", RULES) == f"/x?token={REDACTED}"
+    assert scrub([f"/x;code={SECRET}#frag"], RULES) == [f"/x;code={REDACTED}#frag"]
+
+
 def test_shipped_scrub_has_design_paths() -> None:
     for path in (
         "protocol.credentials.client.client_secret",
@@ -378,3 +567,139 @@ def test_private_jwk_members_are_redacted_in_every_shape(item: dict[str, Any]) -
     out = json.dumps(render(item, RULES, links=False, cols=None))
     assert "PRIVATE" not in out
     assert "PUBLIC-n" in out or '"oct"' in out
+
+
+def test_query_params_load_lowercased_and_bad_names_are_refused(tmp_path: Path) -> None:
+    text = "paths: [x]\nquery_params: [stateToken]\n"
+    assert load_scrub(scrub_file(tmp_path, text)).query_params == ("statetoken",)
+    for bad in ("a.b", "a b", "a=b", "*"):
+        with pytest.raises(ScrubError):
+            load_scrub(scrub_file(tmp_path, f"paths: [x]\nquery_params: ['{bad}']\n"))
+
+
+# The patterns this rule replaced, each with the name form it used: whatever any of them
+# redacted, the current one redacts. 7ae2eea's matches after a `.` are the one exception, left
+# out on purpose so Okta expressions (`user.code=="x"`) come back intact.
+def _plain_names(names: list[str]) -> str:
+    return "|".join(re.escape(p) for p in names)
+
+
+def _underscore_names(names: list[str]) -> str:
+    return "|".join(re.escape(p).replace("_", "(?:_|%(?:25)*5F)") for p in names)
+
+
+def _encoded_names(names: list[str]) -> str:
+    return "|".join("".join(rf"(?:{re.escape(c)}|%(?:25)*{ord(c):02X})" for c in p) for p in names)
+
+
+def _both_case_names(names: list[str]) -> str:
+    def char(c: str) -> str:
+        codes = "|".join(sorted({f"{ord(c.lower()):02X}", f"{ord(c.upper()):02X}"}))
+        return rf"(?:{re.escape(c)}|%(?:25)*(?:{codes}))"
+
+    return "|".join("".join(char(c) for c in p) for p in names)
+
+
+_EARLIER = [
+    (r"(?i)([?&;](?:{n})=)[^&;#\s\"']*", _plain_names, False),
+    (
+        r"(?i)((?:[?&;#]|%3F|%26|%3B|%23)(?:{n})(?:=|%3D))(?:(?!%26|%3B|%23)[^&;#\s\"'])*",
+        _plain_names,
+        False,
+    ),
+    (
+        r"(?i)([?&;#](?:{n})=)[^&;#\s\"']*"
+        r"|((?:%(?:25)?(?:3F|26|3B|23))(?:{n})%(?:25)?3D)(?:(?!%(?:25)?(?:26|3B|23))[^&;#\s\"'])*",
+        _plain_names,
+        False,
+    ),
+    (
+        r"(?i)((?:[?&;#]|%(?:25)?(?:3F|26|3B|23))(?:{n})(?:=|%(?:25)?3D))[^&;#\s\"']*",
+        _plain_names,
+        False,
+    ),
+    (
+        r"(?i)((?:^|[?&;#]|%(?:25)*(?:3F|26|3B|23))(?:{n})(?:=|%(?:25)*3D))[^&;#\s]*",
+        _underscore_names,
+        False,
+    ),
+    (
+        r"(?i)((?:^|[?&;#]|%(?:25)*(?:3F|26|3B|23))(?:{n})(?:=|%(?:25)*3D))[^&#\s]*",
+        _encoded_names,
+        False,
+    ),
+    (
+        r"(?im)((?:^|[?&;#]|%(?:25)*(?:3F|26|3B|23))(?:{n})(?:=|%(?:25)*3D))[^&#\s]*",
+        _both_case_names,
+        False,
+    ),
+    (
+        r"(?i)((?:%(?:25)*[0-9A-F]{{2}}|(?<![A-Za-z0-9_]))(?:{n})(?:=|%(?:25)*3D))[^&#\s]*",
+        _both_case_names,
+        True,
+    ),
+    (
+        r"(?i)((?:^|(?<=[\r\n\v\f\x85\u2028\u2029])|[?&;#]|%(?:25)*[0-9A-F]{{2}}"
+        r"|\\(?:u[0-9A-F]{{4}}|x[0-9A-F]{{2}}|[nrtfv]))(?:{n})(?:=|%(?:25)*3D)"
+        r"|(?<![A-Za-z0-9_.?&;#\\])(?:{n})(?:=(?!=)|%(?:25)*3D))[^&#\s]*",
+        _both_case_names,
+        False,
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"/login?password=ab%26cd%23{SECRET}&x=1",
+        f"/r?token=abc%3B{SECRET}",
+        f"/a?u=https%3A%2F%2Fa.example.com%2Fcb%3Fcode%3D{SECRET}%26s%3D1",
+        f"x=https%3A%2F%2Fa.example.com%2Fcb%3Fpassword%3Dab%2526{SECRET}",
+        f"https://a.example.com/cb%3Fcode%3D{SECRET}",
+        f"https://a.example.com/cb#id_token={SECRET}&state=1",
+        f"/x?STATETOKEN={SECRET};y",
+        f"/a?r=https%253A%252F%252Fa.example.com%252Fcb%253Fcode%253D{SECRET}%2526s%253D1",
+        f"/a?u=cb%3Fpassword%3Dab%2526{SECRET}%26s%3D1",
+        f"code={SECRET}&x=1",
+        f"/l?id%5Ftoken={SECRET}&x=1",
+        f"/cb?%63ode=ab;{SECRET}",
+        f"/l?fromURI=%25253Fcode%25253D{SECRET}",
+        f"line1\n%43ODE={SECRET}&x=1",
+        f"/a?%53AMLResponse={SECRET}",
+        f"C:\\code={SECRET}",
+        f"a\ttoken=={SECRET}",
+        f'"code={SECRET}" (x)',
+        f"/p/code={SECRET}",
+        f"a\u2028code={SECRET}",
+        f"file.?code={SECRET}",
+        f"a.\\ncode={SECRET}",
+        f"x.%3Fcode={SECRET}",
+        f"a.%253Fcode%253D{SECRET}",
+    ],
+)
+def test_the_rule_redacts_at_least_what_earlier_ones_did(text: str) -> None:
+    def values(pattern: re.Pattern[str]) -> list[tuple[int, int]]:
+        # The value starts where the matched group (name and `=`) ends.
+        return [
+            (max(m.end(g) for g in range(1, len(m.groups()) + 1)), m.end())
+            for m in pattern.finditer(text)
+        ]
+
+    current = RULES.query_pattern
+    assert current is not None
+    names = sorted(RULES.query_params)
+    now = values(current)
+    assert SECRET not in scrub(text, RULES)
+    for earlier, name_form, qualified in _EARLIER:
+        for m in re.compile(earlier.format(n=name_form(names))).finditer(text):
+            # The deliberate exception (7ae2eea only): a qualified name, matched with no
+            # separator consumed; a match that starts with an encoded byte after `.` still counts.
+            if (
+                qualified
+                and m.start() > 0
+                and text[m.start() - 1] == "."
+                and text[m.start()] != "%"
+            ):
+                continue
+            start, end = max(m.end(g) for g in range(1, len(m.groups()) + 1)), m.end()
+            assert any(a <= start and end <= b for a, b in now), (earlier, start, end)

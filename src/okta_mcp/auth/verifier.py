@@ -353,6 +353,11 @@ class JWTVerifier:
         auds = cast(list[object], audiences)
         if not all(isinstance(a, str) for a in auds) or self._audience not in auds:
             raise _Rejected("aud")
+        if "cnf" in claims:
+            # Bound to a DPoP key or a client certificate (RFC 9449, RFC 8705). Without the
+            # proof check accepting it as a bearer token would undo the binding: refused until
+            # the server checks proofs (design §8.5).
+            raise _Rejected("sender-constrained token (cnf)")
 
         now = self._clock()
         exp, iat = _number(claims.get("exp")), _number(claims.get("iat"))

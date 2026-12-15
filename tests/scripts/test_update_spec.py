@@ -195,6 +195,7 @@ def test_first_pin_writes_spec_and_pin(tmp_path: Path) -> None:
     assert update.run([], http=github.client(), spec_dir=tmp_path) == 0
 
     assert (tmp_path / update.SPEC_FILE).read_bytes() == body
+    assert json.loads((tmp_path / update.JSON_FILE).read_bytes()) == OLD_SPEC
     pin = json.loads((tmp_path / update.PIN_FILE).read_text())
     assert (
         pin["url"]
@@ -270,7 +271,9 @@ def test_repin_replaces_spec_that_does_not_match_pin(tmp_path: Path) -> None:
     assert update.run([], http=FakeGitHub(NEW_SHA, new_body).client(), spec_dir=tmp_path) == 0
 
     assert (tmp_path / update.SPEC_FILE).read_bytes() == new_body
-    assert sorted(p.name for p in tmp_path.iterdir()) == [update.PIN_FILE, update.SPEC_FILE]
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+        [update.PIN_FILE, update.SPEC_FILE, update.JSON_FILE]
+    )
 
 
 def test_check_with_nothing_pinned_fails_and_writes_nothing(tmp_path: Path) -> None:
@@ -318,3 +321,32 @@ def test_http_error_writes_nothing(tmp_path: Path) -> None:
     github = FakeGitHub(OLD_SHA, None)
     assert update.run([], http=github.client(), spec_dir=tmp_path) == 2
     assert list(tmp_path.iterdir()) == []
+
+
+def test_an_up_to_date_pin_repairs_a_missing_or_stale_json(tmp_path: Path) -> None:
+    body = _dump(OLD_SPEC)
+    _pin(tmp_path, OLD_SHA, body)
+    good = (tmp_path / update.JSON_FILE).read_bytes()
+    (tmp_path / update.JSON_FILE).write_bytes(b"{}\n")
+
+    github = FakeGitHub(OLD_SHA, body)
+    assert update.run(["--check"], http=github.client(), spec_dir=tmp_path) == 2
+    assert (tmp_path / update.JSON_FILE).read_bytes() == b"{}\n"  # --check writes nothing
+
+    assert update.run([], http=FakeGitHub(OLD_SHA, body).client(), spec_dir=tmp_path) == 0
+    assert (tmp_path / update.JSON_FILE).read_bytes() == good
+    (tmp_path / update.JSON_FILE).unlink()
+    assert update.run([], http=FakeGitHub(OLD_SHA, body).client(), spec_dir=tmp_path) == 0
+    assert (tmp_path / update.JSON_FILE).read_bytes() == good
+
+
+def test_a_spec_json_can_t_hold_writes_nothing(tmp_path: Path) -> None:
+    _pin(tmp_path, OLD_SHA, _dump(OLD_SPEC))
+    before = _snapshot(tmp_path)
+    # An unquoted date parses to a `date`, which JSON can't hold.
+    new_body = _dump(_new_spec()) + b"x-released: 2026-01-01\n"
+
+    rc = update.run([], http=FakeGitHub(NEW_SHA, new_body).client(), spec_dir=tmp_path)
+
+    assert rc == 2
+    assert _snapshot(tmp_path) == before

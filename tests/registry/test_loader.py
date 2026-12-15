@@ -917,8 +917,22 @@ def test_attribute_pattern_matches_the_tokenizer() -> None:
     assert (_ATTRIBUTE.pattern, _ATTRIBUTE.flags) == (ATTRIBUTE.pattern, ATTRIBUTE.flags)
 
 
+LOGS = {
+    "operation": "listLogEvents",
+    "summary": "Logs",
+    "args": {},
+    "paginate": "link",
+    "view": ["uuid"],
+    "data_classes": ["audit-log", "pii", "risk"],
+}
+
+
 def test_handler_command(spec: SpecIndex) -> None:
-    cmd = _build(spec, probe=HANDLER).domains["users"].commands["probe"]
+    cmd = (
+        _build(spec, probe=HANDLER, get=GET, **{"get-groups": GET_GROUPS})
+        .domains["users"]
+        .commands["probe"]
+    )
     assert cmd.operation is None and cmd.handler == "probe"
     assert set(cmd.uses) == {"getUser", "listUserGroups"}
     assert cmd.optional == {"listUserGroups"}
@@ -932,14 +946,80 @@ def test_handler_command(spec: SpecIndex) -> None:
 
 
 def test_handler_scope_sets_cover_every_required_operation(spec: SpecIndex) -> None:
-    both = _with(HANDLER, uses={"required": ["getUser", "listLogEvents"]})
-    cmd = _build(spec, probe=both).domains["users"].commands["probe"]
+    both = _with(
+        HANDLER,
+        uses={"required": ["getUser", "listLogEvents"]},
+        data_classes=["pii", "audit-log", "risk"],
+    )
+    cmd = _build(spec, probe=both, get=GET, logs=LOGS).domains["users"].commands["probe"]
     assert cmd.scope_sets == (frozenset({"okta.users.read", "okta.logs.read"}),)
 
 
 def test_handler_commands_are_left_out_of_the_shared_operation_check(spec: SpecIndex) -> None:
     # Same data classes as `get`, no arg rules: two simple commands so would be an error.
-    _build(spec, get=GET, probe=HANDLER)
+    _build(spec, get=GET, probe=HANDLER, **{"get-groups": GET_GROUPS})
+
+
+def test_a_handler_s_classes_must_cover_what_its_uses_return(spec: SpecIndex) -> None:
+    """Sensitivity is derived, never declared: a composite reading the System Log is sensitive
+    because the command on that operation is, whatever classes its own entry lists."""
+    reads_logs = _with(HANDLER, uses={"required": ["getUser"], "optional": ["listLogEvents"]})
+    with pytest.raises(RegistryError, match=r"uses listLogEvents but lacks data classes "):
+        _build(spec, probe=reads_logs, get=GET, logs=LOGS)
+    covered = _with(reads_logs, data_classes=["pii", "audit-log", "risk"])
+    cmd = _build(spec, probe=covered, get=GET, logs=LOGS).domains["users"].commands["probe"]
+    assert cmd.sensitivity == "sensitive"
+
+
+def test_a_handler_s_optional_uses_count_too(spec: SpecIndex) -> None:
+    with pytest.raises(RegistryError, match=r"uses listUserGroups but lacks data classes"):
+        _build(
+            spec,
+            probe=_with(HANDLER, data_classes=["pii"]),
+            get=GET,
+            **{"get-groups": _with(GET_GROUPS, data_classes=["pii", "mfa-state"])},
+        )
+
+
+OWNERS = {
+    "operation": "listGroupOwners",
+    "summary": "Owners of a group",
+    "args": {
+        "group": {"path_param": "groupId", "pattern": "^00g[A-Za-z0-9]{17}$"},
+        "filter": {"query": "filter", "arg_rule": {"raises_sensitivity_to": "sensitive"}},
+    },
+    "paginate": "link",
+    "view": ["id"],
+    "data_classes": ["pii"],
+}
+
+
+def test_a_handler_on_an_operation_whose_args_raise_sensitivity_must_be_sensitive(
+    spec: SpecIndex,
+) -> None:
+    uses = {"required": ["getUser"], "optional": ["listGroupOwners"]}
+    with pytest.raises(
+        RegistryError, match=r"where an argument raises sensitivity .*owners filter"
+    ):
+        _build(spec, probe=_with(HANDLER, uses=uses), get=GET, owners=OWNERS)
+    # `mfa-state` makes the handler sensitive: then it loads.
+    _build(
+        spec,
+        probe=_with(HANDLER, uses=uses, data_classes=["pii", "mfa-state"]),
+        get=GET,
+        owners=OWNERS,
+    )
+
+
+def test_a_handler_may_not_use_an_operation_nothing_classifies(spec: SpecIndex) -> None:
+    with pytest.raises(RegistryError, match=r"uses listUserGroups, which no simple command"):
+        _build(spec, probe=HANDLER, get=GET)
+
+
+def test_the_shipped_composites_cover_their_uses(spec: SpecIndex) -> None:
+    registry = load_registry(spec)
+    login_failures = registry.domains["diagnostics"].commands["login-failures"]
+    assert login_failures.sensitivity == "sensitive"
 
 
 def test_narrowing_pairs_are_the_ones_the_registry_uses_without_a_rule(spec: SpecIndex) -> None:

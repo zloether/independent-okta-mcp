@@ -5,7 +5,10 @@ permissions, the `release` environment around everything that can publish, the v
 SHA-pinned actions and no expressions in shell; and that the image ships as one index of
 `linux/amd64` and `linux/arm64`, each built and tested on its own native runner."""
 
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -309,3 +312,58 @@ def test_allowed_signers_file() -> None:
         assert options == 'namespaces="git"'
         assert keytype == "ssh-ed25519"
         assert re.fullmatch(r"[A-Za-z0-9+/]+=*", key)
+
+
+def test_every_workflow_s_uv_is_the_image_s() -> None:
+    """The wheel CI tests and releases is built by the same uv as the image's (the Dockerfile
+    says to keep them equal; Dependabot bumps the Dockerfile's on its own)."""
+    image = re.search(
+        r"^FROM ghcr\.io/astral-sh/uv:(\S+)@sha256:", (ROOT / "Dockerfile").read_text(), re.M
+    )
+    assert image is not None
+    found: dict[str, list[str]] = {}
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        doc = yaml.safe_load(path.read_text())
+        for job in doc["jobs"].values():
+            for step in job.get("steps", []):
+                if "astral-sh/setup-uv" in str(step.get("uses", "")):
+                    found.setdefault(str(step.get("with", {}).get("version")), []).append(path.name)
+    assert found and set(found) == {image.group(1)}, found
+
+
+def test_the_release_s_compose_asset_pins_its_own_image(
+    jobs: dict[str, dict[str, Any]], tmp_path: Path
+) -> None:
+    (step,) = [
+        s
+        for s in jobs["github-release"]["steps"]
+        if s.get("name") == "Pin the compose example to this release"
+    ]
+    pinned = "ghcr.io/o/r:9.9.9@sha256:" + "a" * 64
+    (tmp_path / "docker").mkdir()
+    shutil.copy(ROOT / "docker" / "compose.example.yaml", tmp_path / "docker")
+    env = {"PATH": os.environ["PATH"], "PINNED": pinned, "RUNNER_TEMP": str(tmp_path)}
+    bash = shutil.which("bash")
+    assert bash is not None
+    subprocess.run(  # noqa: S603  # the workflow's own step script
+        [bash, "-eo", "pipefail", "-c", step["run"]], cwd=tmp_path, env=env, check=True
+    )
+    out = (tmp_path / "compose.example.yaml").read_text()
+    src = (ROOT / "docker" / "compose.example.yaml").read_text()
+    assert f"    image: {pinned}\n" in out
+    # Only the image line changes.
+    assert [a for a, b in zip(out.splitlines(), src.splitlines(), strict=True) if a != b] == [
+        f"    image: {pinned}"
+    ]
+    release = " ".join(s.get("run", "") for s in jobs["github-release"]["steps"])
+    assert '"$RUNNER_TEMP/compose.example.yaml"' in release.split("gh release create", 1)[1]
+
+
+def test_no_checkout_after_a_download(jobs: dict[str, dict[str, Any]]) -> None:
+    # actions/checkout empties a workspace that isn't a repository, downloads included.
+    for name, job in jobs.items():
+        uses = [s.get("uses", "") for s in job.get("steps", [])]
+        downloads = [i for i, u in enumerate(uses) if u.startswith("actions/download-artifact@")]
+        checkouts = [i for i, u in enumerate(uses) if u.startswith("actions/checkout@")]
+        if downloads and checkouts:
+            assert max(checkouts) < min(downloads), name

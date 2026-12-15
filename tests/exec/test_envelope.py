@@ -7,7 +7,13 @@ import httpx2
 import pytest
 
 from okta_mcp.exec import envelope
-from okta_mcp.exec.envelope import ResultTooLarge, dumps, item_result, list_result
+from okta_mcp.exec.envelope import (
+    PAGE_FAILED_WARNING,
+    ResultTooLarge,
+    dumps,
+    item_result,
+    list_result,
+)
 from okta_mcp.exec.output import REDACTED, load_scrub
 from okta_mcp.okta.client import OktaClient, UpstreamError, new_http_client
 from okta_mcp.okta.paginate import PaginationError, paginate
@@ -212,7 +218,7 @@ async def test_rows_that_fit_exactly_are_all_kept() -> None:
     )
     # The budget reserves the longest `truncated` reason and the last row's cursor: a complete
     # list fits in that much more.
-    reserve = len(',"truncated":"non_resumable"') + len(',"next_cursor":"/api/v1/groups#2"')
+    reserve = len(',"truncated":"upstream_error"') + len(',"next_cursor":"/api/v1/groups#2"')
     got = await result(items, limit=3, max_bytes=len(full) + reserve)
     assert got["count"] == 3 and "truncated" not in got
     got = await result(items, limit=3, max_bytes=len(full) + reserve - 1)
@@ -226,7 +232,7 @@ async def test_non_resumable_rows_are_not_charged_for_a_cursor() -> None:
     full = await list_result(
         gen(items), RULES, links=False, cols=COLS, limit=3, max_bytes=65536, next_cursor=None
     )
-    reserve = len(',"truncated":"non_resumable"')
+    reserve = len(',"truncated":"upstream_error"')
     got = await result(items, limit=3, max_bytes=len(full) + reserve, next_cursor=None)
     assert got["count"] == 3 and "truncated" not in got
 
@@ -430,15 +436,110 @@ async def test_generator_is_closed_when_cut() -> None:
 
 
 @pytest.mark.anyio
-async def test_error_mid_list_propagates() -> None:
+def _failing(error: Exception, n: int = 1) -> AsyncGenerator[tuple[Any, str, int]]:
     async def items() -> AsyncGenerator[tuple[Any, str, int]]:
-        yield group(1), "/p", 0
-        raise UpstreamError(500, "boom")
+        for i in range(n):
+            yield group(i), "/p", i
+        raise error
 
+    return items()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("error", [UpstreamError(500, "boom"), RateLimited(30.0)])
+async def test_a_failed_later_page_returns_the_rows_read_with_a_cursor(error: Exception) -> None:
+    text = await list_result(
+        _failing(error, 3),
+        RULES,
+        links=False,
+        cols=COLS,
+        limit=50,
+        max_bytes=65536,
+        next_cursor=cursor,
+    )
+    out = json.loads(text)
+    assert len(out["rows"]) == 3
+    assert out["truncated"] == "upstream_error"
+    assert out["next_cursor"] == cursor("/p", 2)
+    (warning,) = out["warnings"]
+    assert warning.startswith(PAGE_FAILED_WARNING) and str(error)[:20] in warning
+
+
+@pytest.mark.anyio
+async def test_a_failed_page_with_no_rows_or_no_cursor_still_fails() -> None:
     with pytest.raises(UpstreamError):
         await list_result(
-            items(), RULES, links=False, cols=COLS, limit=50, max_bytes=65536, next_cursor=cursor
+            _failing(UpstreamError(500, "boom"), 0),
+            RULES,
+            links=False,
+            cols=COLS,
+            limit=50,
+            max_bytes=65536,
+            next_cursor=cursor,
         )
+    with pytest.raises(UpstreamError):  # not resumable: no cursor to go on from
+        await list_result(
+            _failing(UpstreamError(500, "boom")),
+            RULES,
+            links=False,
+            cols=COLS,
+            limit=50,
+            max_bytes=65536,
+            next_cursor=None,
+        )
+
+
+@pytest.mark.anyio
+async def test_a_bad_next_link_mid_list_still_fails() -> None:
+    with pytest.raises(PaginationError):
+        await list_result(
+            _failing(PaginationError("Okta's next link is not on the operation's path")),
+            RULES,
+            links=False,
+            cols=COLS,
+            limit=50,
+            max_bytes=65536,
+            next_cursor=cursor,
+        )
+
+
+@pytest.mark.anyio
+async def test_the_failed_page_warning_never_breaks_the_byte_cap() -> None:
+    probe = await list_result(
+        _failing(UpstreamError(500, "x" * 400), 1),
+        RULES,
+        links=False,
+        cols=COLS,
+        limit=50,
+        max_bytes=65536,
+        next_cursor=cursor,
+    )
+    one_row = len(probe)
+    trimmed = False
+    for max_bytes in range(one_row - 5, one_row + 400, 7):
+        seen: list[Any] = []
+        try:
+            text = await list_result(
+                _failing(UpstreamError(500, "x" * 400), 20),
+                RULES,
+                links=False,
+                cols=COLS,
+                limit=50,
+                max_bytes=max_bytes,
+                next_cursor=cursor,
+                on_row=seen.append,
+            )
+        except UpstreamError:
+            assert max_bytes < one_row
+            assert seen == []  # nothing reached the caller
+            continue
+        assert len(text) <= max_bytes
+        out = json.loads(text)
+        assert out["next_cursor"] == cursor("/p", len(out["rows"]) - 1)
+        # Rows dropped to fit the warning aren't reported as returned (audit `result_ids`).
+        assert [g["id"] for g in seen] == [row[0] for row in out["rows"]]
+        trimmed = trimmed or len(out["rows"]) < 20
+    assert trimmed
 
 
 @pytest.mark.anyio

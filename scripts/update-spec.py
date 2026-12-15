@@ -6,10 +6,13 @@
 
 Resolves REF (default: the upstream default branch) to the last commit that touched the spec,
 downloads the file at that commit, and writes it with `PINNED.json` (URL, commit, version,
-sha256, dates) under src/okta_mcp/data/specs/. Prints the GET operations added (+), removed (-)
-or changed (~) against the current pin; a change to a component an operation uses counts.
+sha256, dates) under src/okta_mcp/data/specs/, plus the same document as compact JSON, which
+the server loads (about 40 times faster to parse than the YAML). Prints the GET operations
+added (+), removed (-) or changed (~) against the current pin; a change to a component an
+operation uses counts.
 Exit status: 0 when pinned or up to date, 1 when `--check` finds a newer spec, 2 on errors
-(including, with `--check`, a local spec that doesn't match its pin; a re-pin replaces it).
+(including, with `--check`, a local spec that doesn't match its pin, or a JSON copy that is
+missing or doesn't match the YAML; a run without `--check` repairs either).
 """
 
 import argparse
@@ -28,6 +31,7 @@ from okta_mcp.registry.spec import SpecError, ref_target
 REPO = "okta/okta-management-openapi-spec"
 SPEC_PATH = "dist/current/management-minimal.yaml"
 SPEC_FILE = "management-minimal.yaml"
+JSON_FILE = "management-minimal.json"
 PIN_FILE = "PINNED.json"
 SPEC_DIR = Path(__file__).parents[1] / "src" / "okta_mcp" / "data" / "specs"
 
@@ -140,6 +144,11 @@ def fetch(http: httpx2.Client, ref: str | None) -> tuple[dict[str, Any], bytes, 
     return pin, body, spec
 
 
+def to_json(spec: dict[str, Any]) -> bytes:
+    """The parsed spec as the server loads it: compact, key order kept, one trailing newline."""
+    return (json.dumps(spec, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+
+
 def _write(path: Path, data: bytes) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(data)
@@ -162,7 +171,18 @@ def run(argv: list[str], http: httpx2.Client, spec_dir: Path = SPEC_DIR) -> int:
         if args.check and pinned is None:
             raise SpecError(f"nothing pinned in {spec_dir}; run without --check first")
         pin, body, spec = fetch(http, args.ref)
+        # Before any write: a spec JSON can't hold (a YAML date, say) leaves the pin untouched.
+        as_json = to_json(spec)
         if pinned and pinned[0]["sha256"] == pin["sha256"]:
+            json_path = spec_dir / JSON_FILE
+            if not json_path.is_file() or json_path.read_bytes() != as_json:
+                if args.check:
+                    raise SpecError(
+                        f"{JSON_FILE} is missing or doesn't match the pinned spec; "
+                        "run without --check to rewrite it"
+                    )
+                _write(json_path, as_json)
+                print(f"Rewrote {JSON_FILE}")
             print(f"Up to date: {pinned[0]['version']} ({pinned[0]['commit']})")
             return 0
         print(f"{'Newer spec' if args.check else 'Pinning'}: {pin['version']} ({pin['commit']})")
@@ -172,6 +192,7 @@ def run(argv: list[str], http: httpx2.Client, spec_dir: Path = SPEC_DIR) -> int:
         spec_dir.mkdir(parents=True, exist_ok=True)
         # Spec first, pin last: an interrupted run leaves a mismatch that a re-pin repairs.
         _write(spec_dir / SPEC_FILE, body)
+        _write(spec_dir / JSON_FILE, as_json)
         _write(spec_dir / PIN_FILE, (json.dumps(pin, indent=2) + "\n").encode())
     except (SpecError, OSError, httpx2.HTTPError, KeyError, TypeError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)

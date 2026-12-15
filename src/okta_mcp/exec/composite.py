@@ -11,17 +11,24 @@ scopes for raises `Unavailable`, which the handler reports as skipped instead of
 The paging token (`after`) is the paginator's; a handler can't set it.
 """
 
+import logging
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from okta_mcp.attribution import record_target
 from okta_mcp.exec.params import build_url, path_segment
 from okta_mcp.exec.resolve import UserResolver
+from okta_mcp.logs import log_internal
 from okta_mcp.okta.client import OktaClient, UpstreamError, json_body
-from okta_mcp.okta.paginate import Mode, paginate
+from okta_mcp.okta.paginate import Mode, PaginationError, paginate
+from okta_mcp.okta.ratelimit import RateLimited
 from okta_mcp.policy.engine import Engine
 from okta_mcp.registry.loader import Command
+from okta_mcp.registry.schema import InvalidArguments
 from okta_mcp.registry.spec import Operation
+
+INTERNAL = "internal error; the server log has the details"
 
 _SERVER_PARAMS = frozenset({"after"})
 
@@ -34,6 +41,44 @@ class Unavailable(Exception):
     def __init__(self, operation_id: str, needs: str) -> None:
         super().__init__(f"{operation_id} needs {needs}")
         self.needs = needs
+
+
+@dataclass(frozen=True)
+class Skipped:
+    """Why a best-effort lookup was left out; `reason` is safe to return to the caller."""
+
+    reason: str
+
+
+async def best_effort[T](
+    what: str,
+    job: Callable[[], Awaitable[T]],
+    log: logging.Logger,
+    *,
+    invalid: str | None = None,
+) -> T | Skipped:
+    """`job()`, or why it was skipped, so one failed lookup leaves the rest of a result
+    standing: missing scopes, an Okta or paging error, a rate limit, and (with `invalid`, its
+    reason) an argument the server wouldn't send. A contract bug (`RuntimeError`: an operation
+    or query param the command doesn't declare) is raised, so it fails the call as design §5.6
+    says; anything else is logged (type and frames only) and skipped as internal."""
+    try:
+        return await job()
+    except Unavailable as e:
+        return Skipped(f"the service app needs {e.needs}")
+    except (UpstreamError, PaginationError, RateLimited) as e:
+        # The message is safe to return (it never holds Okta's text for 401/403).
+        return Skipped(str(e))
+    except InvalidArguments as e:
+        if invalid is not None:
+            return Skipped(invalid)
+        log_internal(log, what, e)
+        return Skipped(INTERNAL)
+    except RuntimeError:
+        raise
+    except Exception as e:
+        log_internal(log, what, e)
+        return Skipped(INTERNAL)
 
 
 class Context:

@@ -4,12 +4,13 @@ around the same validation, Okta client and output path."""
 import base64
 import importlib.util
 import json
+import logging
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 import anyio
 import httpx2
@@ -799,14 +800,33 @@ async def test_users_get_answers_an_id_only_with_that_user(tmp_path: Path) -> No
 
 
 @pytest.mark.anyio
-async def test_an_id_is_not_looked_up_or_decided_twice(tmp_path: Path) -> None:
+async def test_an_id_is_not_decided_twice(tmp_path: Path) -> None:
     okta = Okta()
     rules = Rules({"alice": [GET_GROUPS]}, Allow())
     app = app_for(tmp_path, okta, rules)
     async with serving(app), client_for(app, x_test_user="alice") as client:
         await client.call_tool("okta_users", {"command": "get-groups", "args": {"user": USER}})
     assert [dict(r.resolved) for r in rules.requests] == [{}]
-    assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{USER}/groups"]
+    # get-groups' endpoint also reads a login shortname: the ID is checked to be a user first.
+    assert [r.url.path for r in okta.gets] == [
+        f"/api/v1/users/{USER}",
+        f"/api/v1/users/{USER}/groups",
+    ]
+
+
+@pytest.mark.anyio
+async def test_a_sub_endpoint_answers_an_id_only_for_that_user(tmp_path: Path) -> None:
+    """listUserGroups, like getUser, reads an ID-shaped value as a login shortname too: a user
+    whose login merely looks like the ID the provider decided on must not answer for it."""
+    okta = Okta()
+    rules = Rules({"alice": [GET_GROUPS]}, Allow())
+    app = app_for(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool(
+            "okta_users", {"command": "get-groups", "args": {"user": LOOKALIKE}}
+        )
+    assert envelope(result)["error"]["code"] == "not_found"
+    assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOOKALIKE}"]
 
 
 @pytest.mark.anyio
@@ -1191,3 +1211,71 @@ async def test_labels_changed_after_construction_are_401(tmp_path: Path) -> None
 def test_allow_fields_must_be_a_tuple() -> None:
     with pytest.raises(ValueError, match="tuple"):
         Allow(fields=["id"])  # type: ignore[arg-type]
+
+
+class ValueVisible(Rules):
+    value: Any = None
+
+    async def visible(self, caller: Caller) -> Any:
+        return self.value
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "value",
+    [
+        "groups get",  # a str is iterable: one grant per character if not refused
+        {"groups": "get"},
+        [(1, 2)],
+        [("groups",)],
+        [("groups", "get", "x")],
+        [["groups", "get"]],
+        42,
+    ],
+)
+async def test_a_malformed_visible_grants_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, value: Any
+) -> None:
+    okta = Okta()
+    rules = ValueVisible({"alice": [GET]}, Allow())
+    rules.value = value
+    app = app_for(tmp_path, okta, rules)
+    with caplog.at_level(logging.WARNING, logger="okta_mcp"):
+        async with serving(app), client_for(app, x_test_user="alice") as client:
+            tools = await client.list_tools()
+    assert [t.name for t in tools.tools] == ["okta_status"]
+    assert "visible" in caplog.text
+
+
+@pytest.mark.anyio
+async def test_authorize_refuses_a_principal_that_isn_t_the_caller() -> None:
+    """The call-time grant is asked only for the caller the identity gate set; a principal
+    that drifted from it (a task started outside the gate) gets no grant, not the caller's."""
+    from okta_mcp.auth.principal import Principal
+    from okta_mcp.embed import (
+        _Authorize,  # pyright: ignore[reportPrivateUsage]
+        _Bounded,  # pyright: ignore[reportPrivateUsage]
+        _caller,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    asked: list[AuthorizationRequest] = []
+
+    class Everything:
+        async def authorize(self, request: AuthorizationRequest) -> Allow | None:
+            asked.append(request)
+            return Allow()
+
+    authorize = _Authorize(cast(Any, Everything()), _Bounded(5))
+    principal = Principal(uid=USER, sub=LOGIN, groups=frozenset())
+    token = _caller.set(Caller(id="00u1mallory000000000"))
+    try:
+        refused = await authorize(principal, "groups", "get", {}, resumed=False, resolved={})
+    finally:
+        _caller.reset(token)
+    assert refused is None and asked == []
+    token = _caller.set(Caller(id=USER))
+    try:
+        granted = await authorize(principal, "groups", "get", {}, resumed=False, resolved={})
+    finally:
+        _caller.reset(token)
+    assert granted is not None and len(asked) == 1

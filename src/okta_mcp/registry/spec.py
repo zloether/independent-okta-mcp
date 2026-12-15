@@ -8,6 +8,7 @@ The index is frozen dataclasses over read-only mappings, but `Param.schema` hold
 lists: copy a schema before changing it.
 """
 
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -15,9 +16,11 @@ from importlib.resources import files
 from types import MappingProxyType
 from typing import Any, Literal, cast
 
-import yaml
-
 SPEC = files("okta_mcp") / "data" / "specs" / "management-minimal.yaml"
+"""The pinned upstream file, byte for byte (its sha256 is in `PINNED.json`)."""
+SPEC_JSON = files("okta_mcp") / "data" / "specs" / "management-minimal.json"
+"""The same document as JSON, written by `scripts/update-spec.py`; `tests/test_spec_pin.py`
+checks the two are equal. Parsing it takes milliseconds, the YAML about a second."""
 _METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 
 
@@ -329,4 +332,4 @@ def _build_index(spec: Mapping[str, Any]) -> SpecIndex:
 
 
 def load_spec() -> SpecIndex:
-    return build_index(yaml.load(SPEC.read_bytes(), Loader=yaml.CSafeLoader))
+    return build_index(json.loads(SPEC_JSON.read_bytes()))

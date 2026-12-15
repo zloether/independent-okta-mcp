@@ -274,6 +274,11 @@ def test_wildcard_client_ids_warns(env: dict[str, str], caplog: pytest.LogCaptur
     assert "MCP_ALLOWED_CLIENT_IDS is '*'" in caplog.text
 
 
+def test_wildcard_client_ids_refused_in_production(env: dict[str, str]) -> None:
+    env |= {"MCP_ALLOWED_CLIENT_IDS": "*", "MCP_ENV": "production"}
+    assert _errors(env) == ["MCP_ALLOWED_CLIENT_IDS: '*' refused when MCP_ENV=production"]
+
+
 def test_no_warning_for_listed_client_ids(
     env: dict[str, str], caplog: pytest.LogCaptureFixture
 ) -> None:

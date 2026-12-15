@@ -1,6 +1,6 @@
 # Contributing
 
-Issues and pull requests are welcome. For a suspected vulnerability, use [SECURITY.md](SECURITY.md) instead of a public issue.
+Issues and pull requests are welcome. For a suspected vulnerability, use [SECURITY.md](SECURITY.md) instead of a public issue. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Before you start
 

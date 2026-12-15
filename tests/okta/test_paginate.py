@@ -330,3 +330,30 @@ async def test_first_url_off_org_is_refused_by_client() -> None:
 )
 def test_normalise_path(raw: str, expected: str) -> None:
     assert normalise_path(raw) == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("response", "items_key", "told"),
+    [
+        (page([{"id": "a"}], PAGE2), None, True),
+        (httpx2.Response(200, json=wrapped([{"id": "a"}], PAGE2)), "resource-sets", True),
+        (page([{"id": "a"}]), None, False),
+        (page([], PAGE2), None, False),  # an empty page with a next link is still the end
+    ],
+)
+async def test_none_tells_the_caller_about_a_next_link_it_doesn_t_follow(
+    response: httpx2.Response, items_key: str | None, told: bool
+) -> None:
+    okta = Okta(response)
+    seen: list[bool] = []
+    async for _ in paginate(
+        client(okta),
+        GROUPS,
+        mode="none",
+        items_key=items_key,
+        on_unfollowed=lambda: seen.append(True),
+    ):
+        pass
+    assert bool(seen) is told
+    assert len(okta.requests) == 1

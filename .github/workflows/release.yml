@@ -67,7 +67,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.7"
+          version: "0.13.14"
           python-version: "3.12"
       # The wheel is built from the sdist, as an installer from source would.
       - run: uv build --out-dir dist
@@ -218,7 +218,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.7"
+          version: "0.13.14"
           python-version: "3.12"
       - name: Pull the image
         env:
@@ -288,6 +288,15 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The tag's compose file pins the previous release (it can't name its own digest), so the
+      # release carries a copy pinned to this one. Checked out first: checkout empties a workspace
+      # that isn't a repository, which would take the downloaded dist/ and lock/ with it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: docker/compose.example.yaml
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
@@ -296,6 +305,14 @@ jobs:
         with:
           name: lock
           path: lock/
+      - name: Pin the compose example to this release
+        env:
+          PINNED: ghcr.io/${{ github.repository }}:${{ needs.verify.outputs.version }}@${{ needs.image.outputs.digest }}
+        run: |
+          src=docker/compose.example.yaml
+          test "$(grep -cE '^    image: ghcr\.io/' "$src")" -eq 1
+          sed -E "s#^    image: ghcr\.io/.*#    image: $PINNED#" "$src" > "$RUNNER_TEMP/compose.example.yaml"
+          grep -qxF "    image: $PINNED" "$RUNNER_TEMP/compose.example.yaml"
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -310,10 +327,12 @@ jobs:
             echo
             echo "Install from the hashed lock (\`requirements.lock\`), then the wheel; see docs/runbook.md. A plain \`pip install\` takes ranges, not the lock, and is not supported for production."
             echo
+            echo "Compose: the attached \`compose.example.yaml\` pins this image; the tag's copy pins the previous release."
+            echo
             echo "See CHANGELOG.md for changes and, under **Security**, what to check after upgrading."
           } > "$RUNNER_TEMP/notes.md"
           flag=()
           if [ "$PRERELEASE" = "true" ]; then flag=(--prerelease); fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" "${flag[@]}" \
-            dist/* lock/requirements.lock lock/SHA256SUMS
+            dist/* lock/requirements.lock lock/SHA256SUMS "$RUNNER_TEMP/compose.example.yaml"

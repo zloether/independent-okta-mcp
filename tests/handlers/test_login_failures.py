@@ -5,7 +5,7 @@ cause calls for them, optional scopes skipped, and no raw event in the result.""
 import copy
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, unquote
 
@@ -13,6 +13,7 @@ import httpx2
 import pytest
 
 from okta_mcp.auth.principal import Principal
+from okta_mcp.exec.composite import INTERNAL
 from okta_mcp.exec.cursor import Cursors
 from okta_mcp.exec.executor import ARGS_ONLY, FORBIDDEN, Call, Code, Executor, Failure, Success
 from okta_mcp.exec.resolve import NOT_FOUND, UserResolver
@@ -425,7 +426,7 @@ async def test_a_failed_shortname_read_keeps_the_user_s_causes(ex: Executor, org
     out = await diagnose(ex)
     assert cause(out, "invalid_credentials")["count"] == 1
     (row,) = [x for x in out["skipped"] if x["check"] == "ambiguous_shortname"]
-    assert row["reason"] != lf.INTERNAL and "rate limit" in row["reason"].lower()
+    assert row["reason"] != INTERNAL and "rate limit" in row["reason"].lower()
     # The cut-free start wasn't later than the window's: no shortname_since.
     assert "shortname_since" not in out["window"]
 
@@ -1625,7 +1626,7 @@ async def test_a_bug_in_one_check_costs_only_that_check(
     org.events = [event("policy.evaluate_sign_on", "DENY", "x")]
     out = await diagnose(ex)
     follow_ups = [x for x in out["skipped"] if not x["check"].startswith("policy evaluation")]
-    assert follow_ups == [{"check": "sign_in_blocks", "reason": lf.INTERNAL}]
+    assert follow_ups == [{"check": "sign_in_blocks", "reason": INTERNAL}]
     assert [c["check"] for c in out["checks"]] == ["user_status", "authenticator_enrollment"]
 
 
@@ -2436,3 +2437,75 @@ async def test_a_failed_user_log_read_keeps_its_error(
     )
     out = await diagnose(ex)
     failed(out, code)
+
+
+def _verify_at(minutes_before_ten: int) -> dict[str, Any]:
+    at = datetime(2026, 11, 14, 10, 0, tzinfo=UTC) - timedelta(minutes=minutes_before_ten)
+    return {"published": at.isoformat().replace("+00:00", "Z")}
+
+
+def test_a_cut_verify_read_covers_only_windows_after_its_oldest_event() -> None:
+    from okta_mcp.handlers import policy_eval as pe
+    from okta_mcp.handlers.policy_fetch import _window
+
+    read = [_verify_at(m) for m in range(50)]  # 10:00 back to 09:11, newest first
+    newest = datetime(2026, 11, 14, 10, 0, tzinfo=UTC)
+    older = datetime(2026, 11, 14, 8, 0, tzinfo=UTC)
+    assert len(_window(read, newest, cut=True)) == 31
+    missing = _window(read, older, cut=True)
+    assert isinstance(missing, pe.Missing) and "more verify events" in missing.reason
+    assert _window(read, older, cut=False) == []
+    assert isinstance(_window([], newest, cut=True), pe.Missing)
+
+
+@pytest.mark.anyio
+async def test_older_denials_past_the_verify_cap_say_so(
+    registry: Registry, spec: SpecIndex, org: Org, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from okta_mcp.handlers import policy_fetch
+
+    ex = make(registry, spec, org, scopes=POLICY_SCOPES)
+    access_policy(org)
+    other = catch_all_deny(at="2026-11-14T08:00:00.000Z")
+    other["target"][1]["id"] = "0oa2emaKYZTWRYYRRTSK"
+    org.events = [catch_all_deny(), other]
+    cap = policy_fetch._VERIFY_EVENTS
+    org.verify_events = [
+        event("user.authentication.verify", "SUCCESS", at=_verify_at(m)["published"])
+        for m in range(cap + 5)
+    ]
+    seen: list[Any] = []
+    real = policy_fetch._match_verify
+
+    def spy(e: Any, found: Any) -> Any:
+        seen.append(found)
+        return real(e, found)
+
+    monkeypatch.setattr(policy_fetch, "_match_verify", spy)
+    await diagnose(ex)
+    newest, older = seen
+    assert isinstance(newest, list)
+    assert "more verify events" in older.reason
+
+
+@pytest.mark.parametrize("operation", ["getPolicy", "listUserBlocks"])
+@pytest.mark.anyio
+async def test_a_contract_bug_in_a_best_effort_lookup_fails_the_call(
+    registry: Registry, spec: SpecIndex, org: Org, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    # Design §5.6: an operation the command doesn't declare is a bug, never a skipped row.
+    from okta_mcp.exec.composite import Context
+
+    real = Context._declared
+
+    def declared(self: Context, operation_id: str) -> Any:
+        if operation_id == operation:
+            raise RuntimeError(f"{operation_id} is not in the command's uses")
+        return real(self, operation_id)
+
+    monkeypatch.setattr(Context, "_declared", declared)
+    ex = make(registry, spec, org, scopes=POLICY_SCOPES)
+    access_policy(org)
+    org.user["status"] = "LOCKED_OUT"
+    org.events = [catch_all_deny()]
+    failed(await diagnose(ex), Code.INTERNAL_ERROR)

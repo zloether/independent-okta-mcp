@@ -47,6 +47,9 @@ roles:
     groups: ["00g1secanalyst000000"]      # mcp-okta-security
     allow:
       logs:              ["*"]
+      # get-risk needs okta.userRisk.read, which scripts/okta-setup.py and
+      # terraform/okta don't grant (docs/okta-setup.md): until you add it, the
+      # command is hidden, not an error.
       users:             [get, list, get-groups, get-devices, get-risk]
       policies:          ["*"]
       network-zones:     ["*"]

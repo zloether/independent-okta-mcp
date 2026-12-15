@@ -16,7 +16,7 @@ import yaml
 from okta_mcp.auth.principal import Principal
 from okta_mcp.exec.authorize import Granted
 from okta_mcp.exec.cursor import RESUMED_WARNING, Cursors
-from okta_mcp.exec.envelope import UNPAGED_WARNING
+from okta_mcp.exec.envelope import UNFOLLOWED_WARNING, UNPAGED_WARNING
 from okta_mcp.exec.executor import (  # pyright: ignore[reportPrivateUsage]
     CURSOR_MAX,
     EXPRESSION,
@@ -145,7 +145,8 @@ def registry(spec: SpecIndex) -> Registry:
     docs: dict[str, Any] = {
         f.name: yaml.load(f.read_bytes(), Loader=UniqueKeyLoader)  # noqa: S506
         for f in REGISTRY.iterdir()
-        if f.name.endswith(".yaml")
+        # The shipped composite reads user operations this test's USERS doesn't classify.
+        if f.name.endswith(".yaml") and f.name != "diagnostics.yaml"
     }
     return build_registry(docs | {"users.yaml": USERS}, spec)
 
@@ -1492,3 +1493,56 @@ async def test_an_empty_limit_allows_no_expression(
     assert out.message == f"{FORBIDDEN}; your roles allow no search or sort_by on this command"
     out = await run(ex, who(READERS), "groups", "list", limit=1)
     assert out["rows"] == [[None, None, None]]
+
+
+def test_the_commands_whose_endpoint_also_reads_a_login_shortname() -> None:
+    from okta_mcp.exec.executor import _reads_logins  # pyright: ignore[reportPrivateUsage]
+
+    shipped = load_registry(load_spec())
+    found = {
+        f"{c.domain} {c.name}"
+        for d in shipped.domains.values()
+        for c in d.commands.values()
+        if _reads_logins(c)
+    }
+    assert found == {
+        "users get-groups",
+        "users get-apps",
+        "users get-blocks",
+        "users get-idps",
+        "users get-linked-objects",
+    }
+
+
+@pytest.mark.anyio
+async def test_an_unpaged_command_with_a_next_link_is_reported_cut(
+    ex: Executor, okta: Okta
+) -> None:
+    """`paginate: none` (the pinned spec gives no `after`): if Okta pages it anyway, the
+    result says it is incomplete instead of looking whole."""
+    url = f"{ORG}/api/v1/users/{ALICE}/authenticator-enrollments"
+
+    def paged(request: httpx2.Request) -> httpx2.Response | None:
+        if request.url.path.endswith("/authenticator-enrollments"):
+            return httpx2.Response(
+                200,
+                json=[{"id": "e1", "type": "email", "status": "x"}],
+                headers={"Link": f'<{url}?after=e1>; rel="next"'},
+            )
+        return None
+
+    okta.override = paged
+    out = await run(ex, who(ANALYSTS), "users", "get-enrollments", args={"user": ALICE})
+    assert out["rows"] == [["e1", "email", "x", None]]
+    assert out["truncated"] == "non_resumable"
+    assert "next_cursor" not in out
+    assert out["warnings"] == [UNFOLLOWED_WARNING]
+    assert [r.url.path for r in okta.requests] == [
+        f"/api/v1/users/{ALICE}/authenticator-enrollments"
+    ]
+
+
+@pytest.mark.anyio
+async def test_an_unpaged_command_without_a_next_link_is_complete(ex: Executor, okta: Okta) -> None:
+    out = await run(ex, who(ANALYSTS), "users", "get-enrollments", args={"user": ALICE})
+    assert "truncated" not in out and "warnings" not in out

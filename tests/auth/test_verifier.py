@@ -436,6 +436,12 @@ async def test_kid_required(make: Make, issuer: Issuer, kid: str | None) -> None
         ({"scp": "okta-mcp"}, "scp"),
         ({"scp": ["okta-mcp", 1]}, "scp"),
         ({"scope": ["okta-mcp"]}, "scope"),
+        ({"cnf": {"jkt": "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I"}}, "sender-constrained"),
+        (
+            {"cnf": {"x5t#S256": "bwcK0esc3ACC3DB2Y5_lESsXE8o9ltc05O89jdN-dg2"}},
+            "sender-constrained",
+        ),
+        ({"cnf": {}}, "sender-constrained"),
     ],
 )
 async def test_rejected_claims(
@@ -721,6 +727,7 @@ def test_parse_jwks_keeps_only_usable_signing_keys() -> None:
                 rsa_jwk(RSA_KEY, "no-alg", alg=DROP),
                 rsa_jwk(small, "small"),
                 ec_jwk(p384, "p384"),
+                ec_jwk(p384, "p384-as-es256", alg="ES256"),
                 rsa_jwk(RSA_KEY, "enc", use="enc"),
                 rsa_jwk(RSA_KEY, "rs384", alg="RS384"),
                 rsa_jwk(RSA_KEY, "dup"),
@@ -995,3 +1002,23 @@ async def test_compressed_documents_are_decoded_and_capped(
     assert seen == ["identity", "identity"]
     if pad:
         assert "JWKS fetch from the issuer failed: response too large" in caplog.text
+
+
+@pytest.mark.anyio
+async def test_a_stalled_jwks_fetch_times_out_as_a_fetch_failure(
+    make: Make, issuer: Issuer, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A timeout is the issuer's problem (`jwks_fetch_failed`), not logged as a server bug."""
+    monkeypatch.setattr(verifier_module, "FETCH_TIMEOUT", 0.05)
+
+    async def stall(request: httpx2.Request) -> httpx2.Response:
+        await anyio.sleep(10)
+        return issuer(request)
+
+    v = make(handler=stall)
+    with caplog.at_level(logging.WARNING, logger="okta_mcp"):
+        assert not await v.refresh()
+    (record,) = [r for r in caplog.records if "JWKS fetch" in r.getMessage()]
+    assert record.getMessage().endswith("timed out")
+    assert record.__dict__["okta_mcp_event"][0] == "jwks_fetch_failed"
+    assert not v.ready()

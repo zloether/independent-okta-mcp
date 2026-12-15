@@ -374,9 +374,9 @@ async def test_result_ids_survive_select_without_id(tmp_path: Path, select: str)
 
 
 @pytest.mark.anyio
-async def test_failed_calls_log_no_result_ids(tmp_path: Path) -> None:
-    """Nothing reached the caller, so nothing is named: not for a lookup that missed, nor for a
-    list whose later page failed after earlier rows were built."""
+async def test_result_ids_name_only_what_reached_the_caller(tmp_path: Path) -> None:
+    """A lookup that missed names nothing. A list whose later page failed returns the rows
+    already read (cut, with a cursor), so those, and only those, are named."""
     missing, broken = await calls(
         tmp_path,
         [
@@ -386,8 +386,8 @@ async def test_failed_calls_log_no_result_ids(tmp_path: Path) -> None:
         MCP_AUDIT_RESULT_IDS="true",
     )
     assert missing["outcome"] == "not_found" and "result_ids" not in missing
-    assert broken["outcome"] == "upstream_error" and broken["okta_requests"] == 2
-    assert "result_ids" not in broken
+    assert broken["outcome"] == "ok" and broken["okta_requests"] == 2
+    assert broken["result_ids"] == [m["id"] for m in MEMBERS[:2]]
 
 
 @pytest.mark.anyio
@@ -468,7 +468,7 @@ async def test_a_line_at_every_cap_stays_under_16_kb(tmp_path: Path, mode: str) 
 
 @pytest.mark.anyio
 async def test_resumed_pages_name_the_first_call(tmp_path: Path) -> None:
-    """Standalone cursors (signed, readable); embedded mode's sealed ones are in test_embed."""
+    """Standalone cursors; embedded mode's are in test_embed. Both are sealed."""
     (tmp_path / "audit.log").unlink(missing_ok=True)
     sent = {"command": "get-members", "args": {"group": GROUP}, "limit": 2}
     async with server(tmp_path) as client:
@@ -497,6 +497,10 @@ async def test_resumed_user_list_targets_the_id_its_cursor_holds(tmp_path: Path)
         assert first.structured_content is not None
         cursor = first.structured_content["next_cursor"]
         await client.call_tool("okta_users", sent | {"cursor": cursor})
+    # Sealed: the resolved user ID the cursor carries isn't readable to its holder.
+    body = cursor.partition(".")[0]
+    raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+    assert USER.encode() not in raw and b'"p"' not in raw
     one, two = lines(tmp_path)
     assert one["targets"] == two["targets"] == {"user": USER}
     assert two["okta_requests"] == 1  # no lookup on a resumed page

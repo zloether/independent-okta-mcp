@@ -209,8 +209,12 @@ def _network(cond: Mapping[str, Any], d: Denial, facts: Facts) -> list[Row]:
         )
         if v not in (None, "")
     }
-    if cond.get("connection") in (None, "ANYWHERE"):
+    connection = cond.get("connection")
+    if connection in (None, "ANYWHERE"):
         return [row("network", "ANYWHERE", actual, True)]
+    if connection != "ZONE" or not (str_ids(cond.get("include")) or str_ids(cond.get("exclude"))):
+        # ON_NETWORK, OFF_NETWORK, a value Okta adds later, or ZONE naming no zone: never a pass.
+        return [row("network", cond, actual, None, "connection type isn't evaluated")]
     zones = facts.zones
     rows: list[Row] = []
     for side in ("include", "exclude"):
@@ -868,11 +872,56 @@ def _methods_enabled(
     return any(results), note
 
 
+# Factor class of each enrollment `type`; an unlisted type (federated, cert, ...) is undecided.
+_FACTOR_CLASS = {
+    "password": "knowledge",
+    "security_question": "knowledge",
+    "email": "possession",
+    "phone": "possession",
+    "app": "possession",
+    "security_key": "possession",
+}
+# Can also give inherence (biometrics or a PIN with user verification), so one may be enough.
+_MAY_VERIFY_USER = frozenset({"app", "security_key"})
+
+
+def _factor_mode_rows(method: Mapping[str, Any], d: Denial, facts: Facts) -> list[Row]:
+    """`factorMode: 2FA` needs two factor classes, whatever the constraints name."""
+    mode = method.get("factorMode")
+    if method.get("type") != "ASSURANCE" or mode in (None, "1FA"):
+        return []
+    check, required = "factorMode", "2FA: two factor types"
+    if mode != "2FA":
+        return [row(check, mode, None, None, "factor mode isn't evaluated")]
+    enrollments = facts.enrollments
+    if isinstance(enrollments, Missing):
+        return [row(check, required, None, None, enrollments.reason)]
+    types = sorted(
+        {
+            str_of(e.get("type"))
+            for e in enrollments
+            if e.get("status") == "ACTIVE" and _enrolled_before(e, d)
+        }
+        - {""}
+    )
+    classes = {_FACTOR_CLASS[t] for t in types if t in _FACTOR_CLASS}
+    ok: bool | None = len(classes) >= 2
+    note = None
+    if not ok and any(t in _MAY_VERIFY_USER or t not in _FACTOR_CLASS for t in types):
+        ok = None
+        note = (
+            "only one factor class is certain; an authenticator with user verification "
+            "or one whose class isn't known here may count as a second"
+        )
+    return [row(check, required, {"enrolled_types": types or "none"}, ok, note)]
+
+
 def gate(rule: Mapping[str, Any], d: Denial, facts: Facts) -> list[Row]:
     """Could this user satisfy the rule's verification method?"""
     method = as_dict(at(rule, "actions.appSignOn.verificationMethod"))
     if not method:
         return []
+    mode_rows = _factor_mode_rows(method, d, facts)
     options = _options(method)
     if options is None:
         return [
@@ -887,7 +936,7 @@ def gate(rule: Mapping[str, Any], d: Denial, facts: Facts) -> list[Row]:
     groups: list[tuple[str, list[Row]]] = []
     for n, slots in enumerate(options, 1):
         tag = f"option {n}: " if len(options) > 1 else ""
-        rows = [r for slot in slots for r in _slot_rows(slot, d, facts)]
+        rows = [r for slot in slots for r in _slot_rows(slot, d, facts)] + mode_rows
         groups.append((f"option {n}", [{**r, "check": tag + r["check"]} for r in rows]))
     return (
         groups[0][1] if len(groups) == 1 else either(groups, "verificationMethod", "any one option")

@@ -4,7 +4,7 @@ fetched, one denial, tri-state rows and the helpers that read untrusted Okta dat
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 
 Row = dict[str, Any]
@@ -150,12 +150,20 @@ def clip(value: Any) -> Any:
 
 
 def time_of(value: object) -> datetime | None:
+    """An Okta timestamp, always timezone-aware (one without an offset is UTC), so any two
+    compare without a `TypeError`."""
     if not isinstance(value, str) or not value:
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        t = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    return t if t.tzinfo is not None else t.replace(tzinfo=UTC)
+
+
+def iso(t: datetime) -> str:
+    """The System Log's `since`/`until` form: UTC, milliseconds, `Z`."""
+    return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def either(groups: list[tuple[str, list[Row]]], check: str, required: str) -> list[Row]:

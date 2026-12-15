@@ -1,7 +1,8 @@
 # okta-mcp container image (design §11.2). Build: docker build -t okta-mcp .
 # Both stages use the same base (BASE_IMAGE, below): the venv's interpreter is a symlink into it.
 # Dependabot (docker ecosystem) bumps the pinned digests; it reads FROM lines only, hence the
-# uv stage. Keep uv's version equal to setup-uv's in .github/workflows/ci.yml.
+# uv stage. Keep uv's version equal to setup-uv's in every workflow (a test checks it; a
+# Dependabot bump here fails it until the workflows follow).
 # HEALTHCHECK --start-interval needs Docker Engine 25 or later.
 #
 # BASE_IMAGE replaces the Python base of both stages (they must match: see above), for example
