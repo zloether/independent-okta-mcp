@@ -14,8 +14,8 @@ Versions are `MAJOR.MINOR.PATCH` ([PEP 440](https://peps.python.org/pep-0440/)).
 
 Two exceptions, in any release:
 
-- **Security fixes.** A fix may refuse what was allowed: a command, an argument value or a field a role could reach and shouldn't have. `0.1.0`'s `expand` fix was one. It is listed under **Security** with what to check.
-- **Okta.** The server reads Okta's API as it is. When Okta changes or retires an endpoint, a field or an error, the matching command changes with it, and the changelog says so.
+- **Security fixes.** A fix may refuse what was allowed (a command, an argument value or a field a role could reach and shouldn't have, as `0.1.0`'s `expand` fix did), and may change any other part of the interface the fix needs, such as an error code that would otherwise tell a refused case apart (as `0.3.0`'s `users get` fix did: an unknown ID answers `not_found`, like the refused shortname match). It is listed under **Security**, starts with **Breaking:** if it breaks something, and says what to check.
+- **Okta.** The server reads Okta's API as Okta publishes it: the schemas of the OpenAPI spec pinned in this repository (not its examples, which sometimes disagree with them), and Okta's documentation where the spec is silent. Not every command can be run against a real org that has the data. When Okta changes or retires an endpoint, a field or an error, or answers differently from what it published, the matching command changes to match what Okta returns, and the changelog says so, marked **Breaking:** if it breaks something.
 
 From `1.0`, anything to be removed or changed in a breaking way is first listed under **Deprecated** in a minor release, and keeps working until the next major release.
 
@@ -27,7 +27,7 @@ The interface is what an operator configures and what a user, client or log pipe
 |---|---|---|
 | Tools and commands: `okta_<domain>`, `okta_help`, `okta_status`, command names | Removing or renaming one | Adding one (but see [New commands and `"*"`](#new-commands-and-)) |
 | Arguments | Removing or renaming one; making one required; accepting fewer values or types; changing a default's meaning | Adding an optional one; accepting more values |
-| Results ([design §7.1](design/mcp-server.md#71-response-envelope)) | Removing or renaming an envelope field, or a field of a command's default view; changing its type | Adding a field; changing result text, ordering or table layout the envelope already describes |
+| Results ([design §7.1](design/mcp-server.md#71-response-envelope)) | Removing or renaming an envelope field, or a field of a simple command's default view; changing its type | Adding a field; changing result text, ordering or table layout the envelope already describes; changing the fields inside a [composite command's result](#composite-command-results) |
 | Error codes ([design §5.5](design/mcp-server.md#55-error-model)) | Removing or renaming a `code`; returning a different `code` for the same failure | A new `code` for a new failure; changing `message` text |
 | Policy file ([design §9.3](design/mcp-server.md#93-policy-file)) | A policy that loads today failing to load; the same policy granting less | A new optional key; a new `version` the server also accepts alongside the old one |
 | Config ([design §11.3](design/mcp-server.md#113-configuration-reference)): environment variables, CLI flags (`--check`, `--stdio`), exit codes | Removing or renaming one; changing a default so the same config behaves differently | Adding one with a default that keeps today's behavior |
@@ -38,6 +38,14 @@ The interface is what an operator configures and what a user, client or log pipe
 | Okta side: `OKTA_SCOPES`, the service app's admin roles, `okta-setup.py` and `terraform/okta/` inputs | An existing command needing a new scope or a broader role; removing or renaming an input | A new command or domain needing a new scope (it shows as `unavailable` until granted) |
 
 **Not part of the interface:** every Python module but `okta_mcp.embed`, the MCP guides under `okta://guide/`, tool descriptions and help text, log message wording, and byte budgets and truncation points.
+
+## Composite command results
+
+A composite command (a registry entry with a `handler:`; today only `diagnostics login-failures`) returns a result the server builds for the model that called it, which reads it afresh on every call. A simple command returns Okta's objects, whose fields Okta decides. So the fields inside a composite's result (its keys, their nesting, what each holds) are not part of the interface, before or from `1.0`:
+
+- They can be renamed, moved or removed in a minor release, never a patch. Each change is listed under **Changed** with the old and new paths, and is not marked **Breaking:**.
+- Still covered as everywhere else: the command's name, its arguments, the envelope and the error codes.
+- **Check after upgrading** if you rely on those fields outside the model: a field limit (per-role `fields` in `policy.yaml`, embedded mode's `Allow(fields=...)`) that names paths in a composite's result drops a renamed field without an error (it never lets more through); code that reads the result's structured content; prompts or instructions that name a field.
 
 ## New commands and `"*"`
 
@@ -55,6 +63,7 @@ The [changelog](../CHANGELOG.md), per release:
 
 - **Added**, **Changed**, **Deprecated**, **Removed**, **Security** ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/)).
 - Every breaking entry starts with **Breaking:** and says what to change.
+- A change to a [composite command's result](#composite-command-results) is listed under **Changed** with the old and new paths, unmarked.
 - A release with no breaking change says so in its first line.
 
 `okta-mcp --check` against your live policy, with the new image, catches a renamed or removed command, or a policy the new loader refuses, before the new server takes traffic ([runbook §4.1](runbook.md#41-upgrade)). It does not catch a `"*"` widening, a changed default or a changed result.
