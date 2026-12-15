@@ -120,13 +120,15 @@ def build_runtime(
     stdio: bool = False,
     sink: Sink | None = None,
     authorizer: Authorizer | None = None,
+    show_org_url: bool = True,
 ) -> Runtime:
     """Everything a call needs, from `config`. `http` is the one Okta client
     (`new_http_client`), shared with the token provider; `stdio` keeps the audit log off
     stdout, the transport. `sink` replaces the one `MCP_AUDIT_LOG` names (`okta-mcp --check`
     passes one, so no file is created). An embedded `config` (`okta_mcp.embed`) takes the
     `embedded_policy` ceiling instead of the policy file and needs an `authorizer`; any other
-    refuses one. The policy's warnings are in `Runtime.warnings`, for
+    refuses one. `show_org_url=False` leaves the org URL out of `okta_status` (embedded mode
+    only offers it). The policy's warnings are in `Runtime.warnings`, for
     the caller to log (`log_warnings`) or print. Raises what the loaders
     raise (`RegistryError`, `ScrubError`, `PolicyError`, `ResourceError`, `ConfigError` for the
     private key or an audit file that can't be opened). `Executor`'s `ValueError` for limits no
@@ -181,6 +183,7 @@ def build_runtime(
         registry=registry,
         engine=engine,
         executor=executor,
+        org_url=config.okta_org_url if show_org_url else None,
         max_items=config.max_items,
         guides=resources.guides,
     )

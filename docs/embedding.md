@@ -34,6 +34,8 @@ Each provider call, and reading what it returns, is bounded by `provider_timeout
 
 `build_app` reads the environment as `okta-mcp` does ([runbook](runbook.md), design §11.3), or the `environ` mapping you pass. The Okta variables, `MCP_CURSOR_KEY`, the limits, the `MCP_AUDIT_*` variables and `MCP_ALLOWED_ORIGINS` apply as documented. These are refused if set at all, since your providers or your ASGI server replace them: `MCP_POLICY_FILE`, `MCP_PUBLIC_URL`, `MCP_ISSUER`, `MCP_AUDIENCE`, `MCP_REQUIRED_SCOPE`, `MCP_ALLOWED_CLIENT_IDS`, `MCP_GROUPS_CLAIM`, `MCP_MAX_TOKEN_AGE`, `MCP_HOST`, `MCP_PORT`, `MCP_TRUST_PROXY`, `MCP_DEV_MODE`, `MCP_DEV_PRINCIPAL_FILE`. A bad configuration raises `ConfigError` (its `errors` lists every problem) from `build_app`, before anything is served.
 
+`okta_status` shows callers `org_url`, the `OKTA_ORG_URL` the server reads. Pass `show_org_url=False` to `build_app` to leave it out of `okta_status` and its tool description. Only those two change: the org's URL can still reach a caller in results, such as in `_links` with `links: true` or in a link column, unless your `Allow(fields=...)` leaves those out.
+
 The app serves `/mcp`, `/healthz` and `/readyz` (ready once the service token is in hand). Put TLS in front of it, as for the standalone server.
 
 ## Searches under a field limit

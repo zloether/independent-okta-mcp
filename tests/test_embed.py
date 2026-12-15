@@ -887,6 +887,26 @@ async def test_without_labels_status_shows_the_internal_role(tmp_path: Path) -> 
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("show", [True, False])
+async def test_show_org_url(tmp_path: Path, show: bool) -> None:
+    """On by default; `show_org_url=False` leaves the org out of `okta_status` and its
+    description, and the org URL appears nowhere in either."""
+    app = app_for(tmp_path, Okta(), Rules({"alice": [GET]}, Allow()), show_org_url=show)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        tools = await client.list_tools()
+        result = await client.call_tool("okta_status", {})
+    (tool,) = [t for t in tools.tools if t.name == "okta_status"]
+    status = envelope(result)
+    assert ("org_url" in status) is show
+    assert ("Okta org" in (tool.description or "")) is show
+    if show:
+        assert status["org_url"] == ORG
+    else:
+        assert "example.okta.com" not in json.dumps(status)
+    assert status["roles"] == ["embedded"]  # nothing else changes
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("labels", ["embedded", "readonly,admin,*", "00g1approved00000000"])
 async def test_labels_never_grant_anything(tmp_path: Path, labels: str) -> None:
     """A label equal to the internal role or group, a policy-looking name or a group ID:

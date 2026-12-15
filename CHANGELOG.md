@@ -4,6 +4,10 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+### Added
+
+- `okta_status` includes `org_url`, the Okta org the server reads (`OKTA_ORG_URL`), so a caller can tell which org a deployment answers for. Embedded mode: `build_app(show_org_url=False)` leaves it out ([`docs/embedding.md`](docs/embedding.md#configuration)).
+
 ### Changed
 
 - `docker/compose.example.yaml` and runbook §1 run `0.5.0`, `ghcr.io/zloether/independent-okta-mcp:0.5.0`, pinned by its index digest; runbook §2 checks out the `v0.5.0` tag.

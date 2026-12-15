@@ -97,6 +97,7 @@ def build(
     scopes: frozenset[str] = ALL_SCOPES,
     guides: frozenset[str] = frozenset(),
     roles: dict[str, Any] | None = None,
+    org_url: str | None = ORG,
 ) -> Tools:
     client = OktaClient(
         new_http_client(httpx2.MockTransport(okta)),
@@ -120,7 +121,14 @@ def build(
         max_bytes=65536,
         call_timeout=30,
     )
-    return Tools(registry=registry, engine=engine, executor=executor, max_items=1000, guides=guides)
+    return Tools(
+        registry=registry,
+        engine=engine,
+        executor=executor,
+        org_url=org_url,
+        max_items=1000,
+        guides=guides,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -275,6 +283,7 @@ def test_no_roles(tools: Tools) -> None:
     status = tools.status(p)
     assert json.loads(status.text) == {
         "user": "caller@example.com",
+        "org_url": ORG,
         "roles": [],
         "tools": {},
         "note": NO_ROLES,
@@ -340,6 +349,7 @@ async def test_help_call_argument_shapes(tools: Tools) -> None:
 def test_status_reveals_only_caller(tools: Tools) -> None:
     text = tools.status(who(READERS)).text
     data = json.loads(text)
+    assert data["org_url"] == ORG
     assert data["roles"] == ["reader"]
     assert data["tools"] == {
         "okta_groups": {"commands": ["list", "get", "get-members"]},
@@ -357,6 +367,16 @@ def test_status_same_roles_same_output(tools: Tools) -> None:
     assert da.pop("user") == "a@example.com"
     assert db.pop("user") == "b@example.com"
     assert da == db
+
+
+def test_status_without_org_url(registry: Registry, okta: Okta) -> None:
+    t = build(registry, okta, org_url=None)
+    p = who(READERS)
+    with_org = json.loads(build(registry, okta).status(p).text)
+    assert with_org.pop("org_url") == ORG
+    assert json.loads(t.status(p).text) == with_org
+    (status,) = [x for x in t.list_tools(p) if x.name == "okta_status"]
+    assert "org" not in (status.description or "")
 
 
 @pytest.mark.anyio

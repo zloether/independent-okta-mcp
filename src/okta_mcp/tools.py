@@ -72,7 +72,9 @@ ToolOutcome = Success | Text | Failure
 
 class Tools:
     """One per process, built at startup. `guides` are the domains with an
-    `okta://guide/{domain}` resource (3.4), named in their tool's description."""
+    `okta://guide/{domain}` resource (3.4), named in their tool's description. `org_url` is
+    the org every command reads (`OKTA_ORG_URL`), shown by `okta_status`; None leaves it out
+    (embedded mode's `show_org_url=False`)."""
 
     def __init__(
         self,
@@ -80,10 +82,12 @@ class Tools:
         registry: Registry,
         engine: Engine,
         executor: Executor,
+        org_url: str | None,
         max_items: int,
         guides: frozenset[str] = frozenset(),
     ) -> None:
         self._registry = registry
+        self._org_url = org_url
         self._engine = engine
         self._executor = executor
         self._max_items = max_items
@@ -113,7 +117,7 @@ class Tools:
                 tools.append(self._domain_tool(domain.name, domain.description, runnable))
         if permitted:
             tools.append(self._help_tool(permitted))
-        tools.append(_status_tool())
+        tools.append(_status_tool(org=self._org_url is not None))
         return tools
 
     def _domain_tool(self, domain: str, description: str, commands: list[Command]) -> types.Tool:
@@ -264,7 +268,8 @@ class Tools:
         return Text("\n".join(lines))
 
     def status(self, principal: Principal) -> Success:
-        """`okta_status` (§5.1): who the server thinks the caller is, their own roles, and per
+        """`okta_status` (§5.1): who the server thinks the caller is, the Okta org it reads,
+        their own roles, and per
         tool the commands they may run and those their roles permit that the service app
         can't, with the scopes it lacks. Nothing about other users, roles or commands."""
         permitted = self._engine.permitted(principal)
@@ -285,8 +290,10 @@ class Tools:
                 if unavailable:
                     entry["unavailable"] = unavailable
                 tools[tool_name(domain.name)] = entry
-        status: dict[str, Any] = {
-            "user": principal.sub,
+        status: dict[str, Any] = {"user": principal.sub}
+        if self._org_url is not None:
+            status["org_url"] = self._org_url
+        status |= {
             # Embedded mode: the embedder's labels, display only, in place of the one internal
             # role; `permitted` above, and so every grant, never reads them.
             "roles": sorted(principal.labels or self._engine.roles(principal)),
@@ -302,12 +309,15 @@ def _domains(permitted: frozenset[Grant]) -> frozenset[str]:
     return frozenset(domain for domain, _ in permitted)
 
 
-def _status_tool() -> types.Tool:
+def _status_tool(*, org: bool) -> types.Tool:
+    """`org`: whether `okta_status` shows the org URL, so the description names only what it
+    returns."""
+    lead = "The Okta org this server reads, your roles" if org else "Your roles"
     return types.Tool(
         name=STATUS,
         description=(
-            "Your roles, the commands you may run per tool, and why any your roles permit "
-            "can't run here. Nothing about other users."
+            f"{lead}, the commands you may run per tool, and why any your roles permit can't "
+            "run here. Nothing about other users."
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         annotations=ANNOTATIONS,

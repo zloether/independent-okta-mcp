@@ -1576,7 +1576,12 @@ def test_a_helpdesk_principal_sees_only_the_diagnosis(
     engine = ex._engine  # pyright: ignore[reportPrivateUsage]
     resources = Resources(registry, engine)
     tools = Tools(
-        registry=registry, engine=engine, executor=ex, max_items=1000, guides=resources.guides
+        registry=registry,
+        engine=engine,
+        executor=ex,
+        org_url=ORG,
+        max_items=1000,
+        guides=resources.guides,
     )
     listed = {t.name: t for t in tools.list_tools(helpdesk())}
     assert set(listed) == {"okta_diagnostics", "okta_help", "okta_status"}
