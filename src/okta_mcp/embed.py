@@ -415,6 +415,7 @@ def build_app(
     environ: Mapping[str, str] | None = None,
     provider_timeout: float = 5.0,
     okta_transport: httpx2.AsyncBaseTransport | None = None,
+    show_org_url: bool = True,
 ) -> Starlette:
     """The ASGI app: `/mcp`, `/healthz` and `/readyz` (ready once the service token is in
     hand). Serve it with any ASGI server, lifespan on; the lifespan keeps the service token
@@ -426,14 +427,19 @@ def build_app(
     `MCP_ALLOWED_ORIGINS` still applies. Raises `ConfigError` (its `errors` lists every
     problem) for a bad configuration, before anything is served.
 
-    `provider_timeout` bounds each provider call, in seconds. `okta_transport` is for tests:
-    an `httpx2` transport that stands in for Okta."""
+    `provider_timeout` bounds each provider call, in seconds. `show_org_url=False` leaves
+    `OKTA_ORG_URL` out of `okta_status` (and its tool description), for a deployment whose
+    callers shouldn't learn which Okta org it reads; it hides nothing else, such as an Okta
+    URL in a result's links. `okta_transport` is for tests: an `httpx2` transport that stands
+    in for Okta."""
     if not 0 < provider_timeout <= 60:
         raise ValueError("provider_timeout must be over 0 and at most 60 seconds")
     config = load_config(environ, embedded=True)
     bounded = _Bounded(provider_timeout)
     http = new_http_client(okta_transport)
-    runtime = build_runtime(config, http, authorizer=_Authorize(authorization, bounded))
+    runtime = build_runtime(
+        config, http, authorizer=_Authorize(authorization, bounded), show_org_url=show_org_url
+    )
     server = mcp_server(runtime, _current)
     mcp = server.streamable_http_app(
         streamable_http_path=MCP_PATH,

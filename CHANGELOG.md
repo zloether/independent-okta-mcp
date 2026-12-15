@@ -6,7 +6,7 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ### Added
 
-- `okta_status` includes `org_url`, the Okta org the server reads (`OKTA_ORG_URL`), so a caller can tell which org a deployment answers for.
+- `okta_status` includes `org_url`, the Okta org the server reads (`OKTA_ORG_URL`), so a caller can tell which org a deployment answers for. Embedded mode: `build_app(show_org_url=False)` leaves it out ([`docs/embedding.md`](docs/embedding.md#configuration)).
 
 ### Changed
 
