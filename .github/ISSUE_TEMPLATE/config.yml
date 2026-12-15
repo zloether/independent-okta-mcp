@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/zloether/independent-okta-mcp/security/advisories/new
+    about: Report privately (SECURITY.md). Don't open a public issue for a suspected vulnerability.

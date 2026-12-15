@@ -6,7 +6,7 @@ How an MCP client connects to independent-okta-mcp, and which clients have been 
 
 independent-okta-mcp is an OAuth resource server; Okta is the authorization server (design §8.3). A client connects if it can do all of these:
 
-- **Streamable HTTP** to `MCP_PUBLIC_URL`, with `Authorization: Bearer`.
+- **Streamable HTTP** to `MCP_PUBLIC_URL`, with `Authorization: Bearer`. The token must be a plain bearer token: one bound to the client (a `cnf` claim, as DPoP gives) is refused with 401, since the server doesn't check the proof (design §8.5).
 - **Discovery from the 401.** The server answers an unauthenticated request with `WWW-Authenticate: Bearer resource_metadata=…`; the client reads that document, then Okta's metadata (OIDC discovery or RFC 8414; Okta serves both).
 - **Authorization code with PKCE (S256)**, as a public client.
 - **A client ID you set.** Okta has no open dynamic client registration, so each client is an app an admin registered (`clients:` in the setup config), and the client must let you enter that app's client ID.
@@ -51,3 +51,7 @@ Like the Claude connector, it connects from the vendor's servers, so `MCP_PUBLIC
 | ChatGPT (developer mode, web) | Not shown (2026-11-29) | The server's metadata (resource, authorization server) and Okta's metadata, shown under Advanced OAuth settings | User-Defined OAuth Client, no secret, token endpoint auth `none` (default `client_secret_jwt` changed) | `https://chatgpt.com/connector/oauth/<id>`, one per connector | `openid email offline_access okta-mcp` (OIDC on, the default, adds `openid email`); granted `okta-mcp email openid` under option A. PKCE S256, `resource` | ✅ The helpdesk user signed in and called tools | As the Claude connector row, same day, through the Claude connector's client app (a separate app, as advised above, wasn't tried) (plan 0.6, 4.6) |
 
 No other client has been tried. A row is added when one is ([plan](implementation-plan.md) steps 0.6, 4.6 and 8.2); if you try one, an issue with the result is welcome.
+
+## TLS
+
+With the TLS 1.3 settings in [runbook §3.3](runbook.md#33-proxy-and-exposure) (X25519MLKEM768, then X25519). Run in front of this server on 2026-12-07 (Caddy 2.11.9): the claude.ai and ChatGPT connectors connect; X25519MLKEM768 is negotiated by Node 24 (Claude Code), curl on Ubuntu 26.04 and `openssl s_client` 3.5 (OpenSSL 3.5); X25519 by Node 20 and curl on OpenSSL 3.0 (Ubuntu 24.04); Python 3.12 and 3.13 (official images, OpenSSL 3.5) and Node 22 connect too. TLS 1.2 and P-256-only clients are refused. macOS's built-in curl (LibreSSL) is untested.

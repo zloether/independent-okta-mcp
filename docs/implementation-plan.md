@@ -29,7 +29,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 5. Registry authoring (all domains) | 5.0–5.7 | ◐ |
 | 6. Audit, limits, logging | 6.1–6.2 | ☑ |
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
-| 8. Hardening & release | 8.1–8.6 (8.5 done: `0.2.0` Beta released; next 8.6 Stable) | ◐ |
+| 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.5.0`; 8.7 whole-repo review fixes; next 8.6 Stable) | ◐ |
 | 9. Composite commands (before 8.4) | 9.1 | ☑ |
 | 10. Post-v1 enhancements (not release-blocking) | 10.1–10.6 (10.4's first milestone released in `0.3.0`, `Caller.labels`, `Allow.basis` and the Cognito reference in `0.5.0`; 10.5 and 10.6 released in `0.4.0`) | ◐ |
 
@@ -519,7 +519,7 @@ Review of 2026-11-15 before making the repository public (see the [decisions log
 - [x] `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `NOTICE` (Okta spec attribution, non-affiliation); README status says what has and hasn't run live, and that there is no independent audit
 - [x] `docs/compatibility-matrix.md` with how a client connects; runbook: what redaction doesn't cover (custom profile attributes, System Log string values), a proxy example and limits; design §12.1 and R8 for the same; request body limit pinned by a test
 - [x] Pull request text read before publication (62 pull requests: bodies, comments, reviews, review comments; delegated, spot-checked; see the decisions log): no secrets, org identifiers, real IDs, personal data or pasted responses. Repeated 2026-11-23 for #63–#84 and issues #68 and #85 (bodies, comments, reviews, review comments; none had a comment or review besides the issues' bot links): clean. #86 and #87 read 2026-11-23: clean. Final read before the visibility change (2026-11-23): #88, #82's post-merge body edit, and the edit history of every pull request, issue, comment and review: clean
-- [x] **Repository settings, right after it is public (user):** done 2026-11-23, public the same day, each setting checked through the API within the hour (see the [decisions log](decisions-log.md)): private vulnerability reporting, secret scanning with push protection, first-time-contributor approval for fork workflows; a `main` ruleset (no deletion or force push; a pull request with one code-owner approval, `.github/CODEOWNERS`; the five CI checks required; admins bypass only through a pull request) and a `v*` tag ruleset; the maintainer as `release`'s required reviewer; also SHA-pinned actions required, CodeQL default setup, the read-only deploy key deleted; `zeta-logic-bot` keeps write (user decision). The private-period trims are back in the same pull request: `ci.yml`'s full matrix (3.12–3.15) and no `paths` filter (`tests/test_ci_workflow.py` deleted), `live.yml` nightly, the README's "Checked nightly" row, AGENTS.md's "Push less often" note removed. Before the change, live runs 18–27 were deleted (15–17 checked, their logs hold only `***` and no Okta IDs; 1–14's logs were already deleted; see the decisions log)
+- [x] **Repository settings, right after it is public (user):** done 2026-11-23, public the same day, each setting checked through the API within the hour (see the [decisions log](decisions-log.md)): private vulnerability reporting, secret scanning with push protection, first-time-contributor approval for fork workflows; a `main` ruleset (no deletion or force push; a pull request with one code-owner approval, `.github/CODEOWNERS`; the five CI checks required; admins bypass only through a pull request) and a `v*` tag ruleset; the maintainer as `release`'s required reviewer; also SHA-pinned actions required, CodeQL default setup, the read-only deploy key deleted; the automation account keeps write (user decision). The private-period trims are back in the same pull request: `ci.yml`'s full matrix (3.12–3.15) and no `paths` filter (`tests/test_ci_workflow.py` deleted), `live.yml` nightly, the README's "Checked nightly" row, AGENTS.md's "Push less often" note removed. Before the change, live runs 18–27 were deleted (15–17 checked, their logs hold only `***` and no Okta IDs; 1–14's logs were already deleted; see the decisions log)
 - [x] **Independent security review: not a release gate** (user decision, 2026-11-29: an independent human review isn't expected to happen). The README and `SECURITY.md` keep saying there has been none, for as long as that is true. History: 2026-11-28: an adversarial review of `c998b36` by another vendor's model (4 findings, all fixed; see the decisions log). User decision: model reviews don't close this item; the README and `SECURITY.md` say there have been security reviews by models from more than one vendor and no independent human review
 - [x] Relicensing (user decision, 2026-11-15: the license must stay changeable): `CONTRIBUTING.md` has contributors grant the licensor the right to relicense their contribution. It is a statement in a file, not a signed CLA; if outside contributions become frequent, a CLA check on pull requests makes the agreement explicit per contributor
 - [x] Delete `spikes/` (2026-11-23, ahead of 0.6 and 4.6, whose client checks now run against the server): the service probe kept as `scripts/okta-probe.py` with tests, the rest dropped (see the [decisions log](decisions-log.md))
@@ -601,6 +601,22 @@ Depends: 8.5
 - [ ] At the `1.0` release: drop "provisional" from `versioning.md` and `embedding.md`, and say in the changelog that `okta_mcp.embed` is now covered like the rest of the interface
 
 Verify: CI green on the tag.
+
+### 8.7 Whole-repo review fixes 🔒 ☑
+Depends: 8.5 · Design: §5.5, §5.6, §7.1, §7.2, §8.5, §9.2, §11.3 · A review of the whole repository by seven parallel read-only reviewers (security of auth, of policy and exec, of credentials and supply chain; logic; architecture and performance; docs; tests and CI), each finding checked by hand before it was fixed ([decisions log](decisions-log.md)).
+- [x] `diagnostics login-failures`: an ASSURANCE rule's `factorMode: 2FA` is evaluated against the user's factor classes; network conditions on connection type, and zone conditions with no zones, say they aren't evaluated; a denial older than the verify events read says so instead of reporting none; best-effort lookups share `composite.best_effort`, so a contract bug fails the call
+- [x] A composite command's data classes must cover every command that classifies an operation it `uses` (loader); the spec loads from a JSON copy of the pinned YAML (about twice as fast a startup and test run)
+- [x] Embedded mode: an ID passed to a command whose endpoint also takes a login is checked as that user's ID before the call-time grant
+- [x] Auth: tokens with `cnf` (sender-constrained) refused; `MCP_ALLOWED_CLIENT_IDS=*` refused in production
+- [x] Cursors always sealed (AES-GCM), so a role whose field limit hides `id` can't read IDs out of a cursor
+- [x] Lists: a `paginate: none` command whose response has a next link is reported cut (`non_resumable`, with a warning); an Okta error on a later page returns the rows read so far with `truncated: upstream_error` and a cursor to retry from
+- [x] `scrub.yaml` `query_params`: token-like query parameters in string values (System Log URLs) redacted
+- [x] Every workflow's `uv` matches the image's; the release attaches a `compose.example.yaml` pinned to its own digest
+- [x] Setup examples use Claude Code's localhost redirect; the scopes the setup tools don't grant are documented
+- [x] Docs: runbook quick path and variable table, `MCP_ENV=production` for package and embedded installs, `main`'s ruleset with no bypass, README reorder, issue templates, code of conduct, PR template split, account names redacted from the decisions log
+- [x] `/code-review` (high: 10 findings, 9 fixed, 1 no change) and `/security-review` (no findings) of the branch, logged
+
+Verify: the done checks in AGENTS.md; `tests/registry/test_loader.py::test_the_shipped_composites_cover_their_uses`; `tests/test_release_workflow.py::test_the_release_s_compose_asset_pins_its_own_image`.
 
 ---
 

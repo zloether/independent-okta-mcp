@@ -1,6 +1,7 @@
 # Example deployment (design §11.4, plan 7.2). It runs the published image, pinned by digest, so
-# this directory can live anywhere: copy this file and policy.example.yaml from the release's
-# tag (for 0.5.0, from main: the v0.5.0 tag's copy still pins 0.4.0), fill in the values marked
+# this directory can live anywhere: take this file from the release's assets (a tag's own copy
+# pins the previous release; for 0.5.0, take it from main) and policy.example.yaml from the
+# tag (runbook §1), fill in the values marked
 # CHANGE, copy policy.example.yaml to policy.yaml and edit it, put the secrets in ./secrets/
 # (policy.yaml and secrets/ are git-ignored in the checkout), then:
 #

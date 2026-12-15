@@ -33,11 +33,12 @@ groups:
 # reviewed_groups:
 #   - 00g1helpdsk000000000
 
-# One public (PKCE) OIDC app per approved MCP client, with its exact redirect URIs.
+# One public (PKCE) OIDC app per approved MCP client, with its exact redirect URIs (Okta
+# matches host and port exactly). This one is Claude Code's (docs/compatibility-matrix.md).
 clients:
   - name: Example MCP Client
     redirect_uris:
-      - http://127.0.0.1:8765/callback
+      - http://localhost:8765/callback
 
 # The server's own Okta credential.
 service_app:

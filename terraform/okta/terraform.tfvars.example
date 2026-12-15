@@ -18,7 +18,8 @@ mcp_public_url = "https://mcp.example.com/mcp"
 groups = ["mcp-okta-helpdesk", "mcp-okta-readers"]
 
 clients = {
-  "Example MCP Client" = ["http://127.0.0.1:8765/callback"]
+  # Claude Code's redirect URI (docs/compatibility-matrix.md); Okta matches it exactly.
+  "Example MCP Client" = ["http://localhost:8765/callback"]
 }
 
 service_public_jwk_file = "okta-mcp-service.jwk.json"

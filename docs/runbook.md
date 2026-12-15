@@ -4,6 +4,15 @@ How to stand up, run and shut down an independent-okta-mcp deployment. The Okta 
 
 Every step has been tried against a real org except running `okta-setup.py check` under a custom admin role ([plan](implementation-plan.md) 7.3).
 
+**The steps, in order:**
+
+1. Make the decisions in §1 and get the files it lists.
+2. Set up Okta with `scripts/okta-setup.py` or Terraform, and run `check` (§2).
+3. Write `policy.yaml`, the secrets and the compose values (§3.1).
+4. Run `--check`, then `up`, and wait for `/readyz` (§3.2).
+5. Put TLS in front, and keep the port off every network but the proxy's (§3.3).
+6. Smoke-test from a client (§3.4), then tell your users how to connect (§3.5).
+
 ## 1. Before you start
 
 Decide these first. Each is hard to change later. Where to host it (one host or replicated, internal or internet-facing) is in [`deployment-scenarios.md`](deployment-scenarios.md).
@@ -23,7 +32,7 @@ Decide these first. Each is hard to change later. Where to host it (one host or 
 The server redacts known secret fields in every result (`scrub.yaml`), by key name. It can't know what your org put where:
 
 - **Custom profile attributes.** User commands are normal, not sensitive, so `users: ["*"]` returns each user's whole profile. If your org keeps national ID numbers, salary bands, or anything secret in profile attributes, a role with user commands reads them, unless the attribute's name is one the rules redact (`secret`, `apiKey`, `token`, …). Check your user schema before granting user commands widely. There is no per-role field redaction yet (§12.4).
-- **System Log values.** `logs list` returns events as Okta recorded them. Redaction sees key names, not the inside of a string, so a secret in a value, such as a token in a request URL under `debugContext.debugData`, is returned. Grant `logs` only to roles you would let read the System Log in the admin console. `diagnostics login-failures` returns derived attributes, never the events.
+- **System Log values.** `logs list` returns events as Okta recorded them. Redaction goes by key name, plus one rule inside strings: wherever a name in `scrub.yaml`'s `query_params` (`token`, `code`, `SAMLResponse`, `password`, …) is followed by `=`, the value after it is replaced up to the next plain (unencoded) `&`, `#` or whitespace. The name counts wherever it isn't part of a longer or qualified name: not after an ASCII letter, digit, `_` or `.`, so expressions like `user.code=="x"` come back intact. It also counts after any percent-encoded byte or a JSON (`\uXXXX`, `\n`, …) or `\xXX` escape, so URL parameters encoded or nested at any depth are covered, and the rest of a nested URL goes with them. Not covered: a name or `=` written as a JSON `\u00XX` escape (`code\u003d…`). A secret under a name not on the list, or not written as `name=value`, is returned. Grant `logs` only to roles you would let read the System Log in the admin console. `diagnostics login-failures` returns derived attributes, never the events.
 
 You need:
 
@@ -38,16 +47,14 @@ You need:
     --signer-workflow zloether/independent-okta-mcp/.github/workflows/release.yml \
     --source-ref refs/tags/v0.5.0 --deny-self-hosted-runners
   ```
-- `docker/compose.example.yaml` and `docker/policy.example.yaml` from the release's tag: a checkout of the tag, or the two files downloaded to an empty directory on the host. For `0.5.0` take them from `main` instead: the switch to `0.5.0` landed after its tag, whose compose file still pins `0.4.0`.
-
-  For a later release, set `REF` to its tag (`vX.Y.Z`):
+- `compose.example.yaml` and `policy.example.yaml`. A tag's own `docker/compose.example.yaml` pins the *previous* release (a commit can't name the digest of an image built from it), so take the compose file from the release's assets: releases after `0.5.0` attach one pinned to their own image. For `0.5.0`, which has no such asset, take both files from `main`. The policy example comes from the tag:
 
   ```sh
   mkdir okta-mcp && cd okta-mcp
-  REF=main
-  for f in compose.example.yaml policy.example.yaml; do
-    curl -fsSLO "https://raw.githubusercontent.com/zloether/independent-okta-mcp/$REF/docker/$f"
-  done
+  VERSION=X.Y.Z
+  gh release download "v$VERSION" --repo zloether/independent-okta-mcp --pattern compose.example.yaml
+  curl -fsSLO "https://raw.githubusercontent.com/zloether/independent-okta-mcp/v$VERSION/docker/policy.example.yaml"
+  grep -n 'image:' compose.example.yaml   # must show the digest from the release notes
   ```
 
 ## 2. Okta setup
@@ -70,7 +77,7 @@ In short:
    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out okta-mcp-service.pem
    openssl pkey -in okta-mcp-service.pem -pubout -out okta-mcp-service.pub.pem
    ```
-2. Fill `okta-setup.yaml`, including `mcp_public_url` (what clients will connect to, ending in `/mcp`; `https`, since the image runs with `MCP_ENV=production`, which refuses `http` even on `localhost`, though the setup tool accepts it for dev mode), each MCP client's exact redirect URI (from the client's section in [`compatibility-matrix.md`](compatibility-matrix.md); for Claude Code `http://localhost:8765/callback`, not the example's `127.0.0.1`), and `refresh_tokens` if you chose B (§1). On an org set up before, use the existing objects' names and token lifetimes: the tool finds objects by name, creates any it doesn't find, and never changes an existing client's grant types or the rule's lifetimes, so a mismatch shows as `manual`.
+2. Fill `okta-setup.yaml`, including `mcp_public_url` (what clients will connect to, ending in `/mcp`; `https`, since the image runs with `MCP_ENV=production`, which refuses `http` even on `localhost`, though the setup tool accepts it for dev mode), each MCP client's exact redirect URI (from the client's section in [`compatibility-matrix.md`](compatibility-matrix.md); for Claude Code `http://localhost:8765/callback`, as in the example), and `refresh_tokens` if you chose B (§1). On an org set up before, use the existing objects' names and token lifetimes: the tool finds objects by name, creates any it doesn't find, and never changes an existing client's grant types or the rule's lifetimes, so a mismatch shows as `manual`.
 3. `uv run --frozen --no-dev python scripts/okta-setup.py check --config okta-setup.yaml`, then the same with `apply` (or `terraform plan` / `apply`). `apply` adds the key only to a service app it creates. For an existing one, `check` reports `the configured public key is not registered`: print the JWK as in §4.4 step 2 and paste it as there (step 3), then remove any other key the app has.
 4. If the scopes need Org or Super Administrator, assign it by hand ([why](okta-setup.md#what-apply-will-and-wont-change)).
 5. Re-run `check` until it exits `0`. Save the values it prints: `MCP_ISSUER`, `MCP_ALLOWED_CLIENT_IDS`, `OKTA_CLIENT_ID`, `OKTA_KEY_ID`, `OKTA_SCOPES` and the group IDs.
@@ -87,7 +94,7 @@ Then make the Okta-side controls the server can't check (§8.2, §10, R7). Neith
 
 ### 3.1 Files
 
-From the directory holding `compose.example.yaml` and `policy.example.yaml` (§1; not the §2 setup checkout of the `v0.5.0` tag, whose compose file pins `0.4.0`):
+From the directory holding `compose.example.yaml` and `policy.example.yaml` (§1; not the compose file in the §2 setup checkout of the tag, which pins the previous release):
 
 ```sh
 cp policy.example.yaml policy.yaml
@@ -115,7 +122,20 @@ sudo install -o 10001 -g 10001 -m 0400 policy.new.yaml policy.yaml
 docker compose -f compose.example.yaml up -d --force-recreate --wait
 ```
 
-Edit the `CHANGE` values in [`compose.example.yaml`](../docker/compose.example.yaml) with what `check` printed. `OKTA_SCOPES` must be exactly the scopes the service app was granted. Leave `MCP_TRUST_PROXY` at `"false"` for now. If browser-based clients will connect, set `MCP_ALLOWED_ORIGINS`; other clients send no `Origin` and don't need it. The full variable list is design §11.3.
+Edit the `CHANGE` values in [`compose.example.yaml`](../docker/compose.example.yaml) with what `check` printed. `OKTA_SCOPES` must be exactly the scopes the service app was granted. Leave `MCP_TRUST_PROXY` at `"false"` for now. If browser-based clients will connect, set `MCP_ALLOWED_ORIGINS`; other clients send no `Origin` and don't need it.
+
+| Variable | Where the value comes from |
+|---|---|
+| `MCP_PUBLIC_URL` | `mcp_public_url` in the setup config: the proxy's URL, ending in `/mcp` |
+| `MCP_ISSUER` | `check`: the custom authorization server's issuer |
+| `MCP_ALLOWED_CLIENT_IDS` | `check`: the MCP client apps' client IDs, comma-separated (`*` is refused in production) |
+| `OKTA_ORG_URL` | Your org, `https://<org>.okta.com` |
+| `OKTA_CLIENT_ID`, `OKTA_KEY_ID` | `check` / the setup run: the service app's client ID and the key's `kid` |
+| `OKTA_SCOPES` | Exactly the scopes granted to the service app |
+| `MCP_AUDIT_ARGS`, `MCP_AUDIT_HASH_KEY_FILE` | Your §1 audit decision (not in the example: add them under `environment:`) |
+| `OKTA_DPOP` | Your §1 DPoP decision (not in the example; the default `true` is right unless you need `sessions get`) |
+
+The image sets `MCP_ENV=production` and the bind address; the example sets the policy, cursor-key and private-key paths. Limits, timeouts and the other optional variables, with their defaults, are in the [configuration reference](design/mcp-server.md#113-configuration-reference).
 
 ### 3.2 Start
 
@@ -207,7 +227,7 @@ The first prints `{"status":"ok"}`; the other two must fail to connect. In §3.4
 
 **TLS 1.3 with the post-quantum key exchange preferred (recommended).** The `tls` block in the server example accepts only TLS 1.3, with the hybrid post-quantum key exchange X25519MLKEM768 or, as the one fallback, classical X25519. Okta result bodies pass through this connection; a session made with a classical key exchange can be recorded now and decrypted once a quantum computer exists ([design §12.5](design/mcp-server.md#125-key-strength-and-post-quantum-limits)). Caddy 2.10 and later pick X25519MLKEM768 for every client that offers it, and TLS 1.3's signed handshake stops an attacker stripping it from such a client's offer; the block refuses TLS 1.2 and every other group. With another proxy, set the same: TLS 1.3 only, groups `X25519MLKEM768` then `X25519`.
 
-Run in front of this server on 2026-12-07 (Caddy 2.11.9): the claude.ai and ChatGPT connectors connect; X25519MLKEM768 is negotiated by Node 24 (Claude Code), curl on Ubuntu 26.04 and `openssl s_client` 3.5 (OpenSSL 3.5); X25519 by Node 20 and curl on OpenSSL 3.0 (Ubuntu 24.04); Python 3.12 and 3.13 (official images, OpenSSL 3.5) and Node 22 connect too. TLS 1.2 and P-256-only clients are refused. macOS's built-in curl (LibreSSL) is untested.
+Which clients negotiate which group: [compatibility matrix, TLS](compatibility-matrix.md#tls).
 
 **Post-quantum only (optional).** `curves x25519mlkem768` alone closes the fallback: a client without X25519MLKEM768 fails the handshake instead of getting a session that can be recorded. **It locks out the claude.ai connector:** on 2026-12-07 the connector reported it couldn't reach a server set this way and connected once X25519 was added (it had connected on 2026-12-05). Also refused: Node 20, curl on OpenSSL 3.0 (also GitHub's `ubuntu-24.04` runners) and macOS's built-in curl. Use it only if every MCP client, uptime monitor and script that calls the server offers X25519MLKEM768, and check again when one changes.
 
@@ -271,7 +291,7 @@ That drops `actor.displayName`, `client.userAgent`, `debugContext` and `displayM
 
 The image is the supported way to run the server. To install the package yourself (to build your own image, or on a host without Docker), use a release's assets, never a bare `pip install`: the wheel's dependency metadata holds version ranges, so a plain `pip install independent-okta-mcp` resolves whatever versions are newest that day, not the ones CI tested. That is **not supported for production**. Each release carries `requirements.lock` (every dependency pinned with its hashes, exported from `uv.lock`), the wheel and sdist, and `SHA256SUMS`.
 
-Set `VERSION` to the release, without the `v`. `--repo` alone accepts any workflow or branch in the repository; the other flags pin the attestation to the release run. Run `okta-mcp --check` with the server's environment set. Python 3.12 or later:
+Set `VERSION` to the release, without the `v`. `--repo` alone accepts any workflow or branch in the repository; the other flags pin the attestation to the release run. Run `okta-mcp --check` with the server's environment set, including `MCP_ENV=production`: the image sets it, a package install doesn't, and without it the server runs in `development`, which accepts dev mode, an `OKTA_API_TOKEN` and `http` URLs. Python 3.12 or later:
 
 ```sh
 VERSION=X.Y.Z
@@ -310,7 +330,7 @@ If the check fails, the running server is untouched: fix the policy (§4.2) or p
 ### 4.2 Policy change
 
 1. Edit `policy.yaml` in version control, and get it reviewed. The policy decides who reads what, so treat a change like an access grant.
-2. Check it before it goes live. From the `docker/` directory, put the new file beside the live one as `policy.new.yaml`, readable by uid 10001, pull if the image changed since the last `up`, and run `okta-mcp --check` in a one-off container of the same service, so it sees the same variables, secrets and user as the server:
+2. Check it before it goes live. From the deployment directory (§3.1, the one holding `compose.example.yaml`), put the new file beside the live one as `policy.new.yaml`, readable by uid 10001, pull if the image changed since the last `up`, and run `okta-mcp --check` in a one-off container of the same service, so it sees the same variables, secrets and user as the server:
 
    ```sh
    sudo install -o 10001 -g 10001 -m 0400 /path/to/reviewed/policy.yaml policy.new.yaml
