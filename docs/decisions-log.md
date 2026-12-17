@@ -4,3 +4,4 @@ Append-only record for [`implementation-plan.md`](implementation-plan.md): one r
 
 | Date | Step | Decision | Why |
 |---|---|---|---|
+| 2026-12-16 | — | **`/code-review` (low) of the `0.6.0` bump (`4b1525e`): no findings.** Version, lockfile version line, changelog and log archive only; no trust-boundary file touched, so no `/security-review` | — |
