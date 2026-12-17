@@ -29,7 +29,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 5. Registry authoring (all domains) | 5.0–5.7 | ◐ |
 | 6. Audit, limits, logging | 6.1–6.2 | ☑ |
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
-| 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.5.0`; 8.7 whole-repo review fixes; next 8.6 Stable) | ◐ |
+| 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.6.0`; 8.7 whole-repo review fixes released in `0.6.0`; next 8.6 Stable) | ◐ |
 | 9. Composite commands (before 8.4) | 9.1 | ☑ |
 | 10. Post-v1 enhancements (not release-blocking) | 10.1–10.6 (10.4's first milestone released in `0.3.0`, `Caller.labels`, `Allow.basis` and the Cognito reference in `0.5.0`; 10.5 and 10.6 released in `0.4.0`) | ◐ |
 
@@ -616,7 +616,7 @@ Depends: 8.5 · Design: §5.5, §5.6, §7.1, §7.2, §8.5, §9.2, §11.3 · A re
 - [x] Docs: runbook quick path and variable table, `MCP_ENV=production` for package and embedded installs, `main`'s ruleset with no bypass, README reorder, issue templates, code of conduct, PR template split, account names redacted from the decisions log
 - [x] `/code-review` (high: 10 findings, 9 fixed, 1 no change) and `/security-review` (no findings) of the branch, logged
 
-Verify: the done checks in AGENTS.md; `tests/registry/test_loader.py::test_the_shipped_composites_cover_their_uses`; `tests/test_release_workflow.py::test_the_release_s_compose_asset_pins_its_own_image`.
+Verify: the done checks in AGENTS.md; `tests/registry/test_loader.py::test_the_shipped_composites_cover_their_uses`; `tests/test_release_workflow.py::test_the_release_s_compose_asset_pins_its_own_image`. **Shipped in `0.6.0`** (2026-12-16): run `49953905648` on the `v0.6.0` tag (`1a48771`, #135's merge), index `sha256:2d5cd92f…107c` ([decisions log](decisions-log.md)).
 
 ---
 

@@ -38,14 +38,14 @@ You need:
 
 - An Okta org with API Access Management ([prerequisites](okta-setup.md#prerequisites)) and a Super Administrator to run setup.
 - A Linux host with Docker Engine ≥ 25 and Compose v2, and a reverse proxy with a certificate for the public hostname.
-- The image the [compose example](../docker/compose.example.yaml) pins: `ghcr.io/zloether/independent-okta-mcp:0.5.0@sha256:7e1c482477c0fecce12740cf27b5c37154537d1e9fcee54af5ca7c18e3d53af0`, the digest in the release notes. It is one index of `linux/amd64` and `linux/arm64`, so an ARM host runs it natively. Check its attestation before the first `up` and after each bump, with the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). The flags pin it to `release.yml` run for that tag on a GitHub-hosted runner; `--repo` alone accepts any workflow or branch in the repository ([Checking a release](releasing.md#checking-a-release)):
+- The image the [compose example](../docker/compose.example.yaml) pins: `ghcr.io/zloether/independent-okta-mcp:0.6.0@sha256:2d5cd92fd6aa8eed28b641b0e61ebff96bffe142f7f64007349c0564ebc7107c`, the digest in the release notes. It is one index of `linux/amd64` and `linux/arm64`, so an ARM host runs it natively. Check its attestation before the first `up` and after each bump, with the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). The flags pin it to `release.yml` run for that tag on a GitHub-hosted runner; `--repo` alone accepts any workflow or branch in the repository ([Checking a release](releasing.md#checking-a-release)):
 
   ```sh
   gh attestation verify \
-    oci://ghcr.io/zloether/independent-okta-mcp@sha256:7e1c482477c0fecce12740cf27b5c37154537d1e9fcee54af5ca7c18e3d53af0 \
+    oci://ghcr.io/zloether/independent-okta-mcp@sha256:2d5cd92fd6aa8eed28b641b0e61ebff96bffe142f7f64007349c0564ebc7107c \
     --repo zloether/independent-okta-mcp \
     --signer-workflow zloether/independent-okta-mcp/.github/workflows/release.yml \
-    --source-ref refs/tags/v0.5.0 --deny-self-hosted-runners
+    --source-ref refs/tags/v0.6.0 --deny-self-hosted-runners
   ```
 - `compose.example.yaml` and `policy.example.yaml`. A tag's own `docker/compose.example.yaml` pins the *previous* release (a commit can't name the digest of an image built from it), so take the compose file from the release's assets: releases after `0.5.0` attach one pinned to their own image. For `0.5.0`, which has no such asset, take both files from `main`. The policy example comes from the tag:
 
@@ -62,7 +62,7 @@ You need:
 Follow [`okta-setup.md`](okta-setup.md) with either `scripts/okta-setup.py` or `terraform/okta/`, not both. Both run on a trusted machine (not the server) from a checkout of the release's tag, with [uv](https://docs.astral.sh/uv/) for the script; the server host needs neither. The checkout pins the script's dependencies to `uv.lock`, which matters for a tool that holds a Super Administrator token:
 
 ```sh
-git clone --branch v0.5.0 https://github.com/zloether/independent-okta-mcp
+git clone --branch v0.6.0 https://github.com/zloether/independent-okta-mcp
 cd independent-okta-mcp && uv sync --frozen --no-dev
 cp scripts/okta-setup.example.yaml okta-setup.yaml
 ```
