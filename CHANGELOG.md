@@ -4,6 +4,10 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-16
+
+Four breaking changes. Access tokens carrying `cnf` (such as DPoP-bound) are refused with 401; `MCP_ALLOWED_CLIENT_IDS=*` is refused when `MCP_ENV=production`; cursors are always sealed, so cursors issued before the upgrade are refused (run the command again without one); and an Okta error or 429 on a later page of a list now returns the rows read with `truncated: upstream_error` instead of failing the call. The policy file and the other environment variables are unchanged from `0.5.0`. Also: `scrub.yaml` redacts named URL parameters (`token`, `code`, `SAMLResponse`, …) inside any string; `okta_status` shows the org it reads; a list cut by a stray next link says so; `diagnostics login-failures` evaluation fixes and a guide section on who wrote each field; and the release attaches a digest-pinned `compose.example.yaml`.
+
 ### Added
 
 - Lists: `truncated` has a new value, `upstream_error`: an Okta error or 429 on a later page; the rows already read are returned with a `next_cursor` that retries the failed page (see the **Breaking:** entry under Changed).
