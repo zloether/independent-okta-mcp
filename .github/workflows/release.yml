@@ -65,6 +65,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      # uv at the Dockerfile's uv-stage version (see the action's header)
       - uses: ./.github/actions/setup-uv
         with:
           python-version: "3.12"
@@ -215,6 +216,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      # uv at the Dockerfile's uv-stage version (see the action's header)
       - uses: ./.github/actions/setup-uv
         with:
           python-version: "3.12"

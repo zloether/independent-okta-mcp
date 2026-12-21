@@ -14,7 +14,9 @@ updates:
         exclude-patterns: [mcp]
 
   - package-ecosystem: github-actions
-    # "/" covers .github/workflows only; local composite actions are listed on their own.
+    # "/" covers .github/workflows only; local composite actions are listed on their own. Without
+    # `/.github/actions/*`, the astral-sh/setup-uv pin inside .github/actions/setup-uv (which every
+    # workflow uses) would never be bumped.
     directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
@@ -25,8 +27,10 @@ updates:
         update-types: [minor, patch]
 
   # Dockerfile base and uv image digests. A Python minor (3.12 -> 3.13) is a deliberate change
-  # with CI's matrix, not a digest bump. Every workflow's uv follows the uv stage's version
-  # (.github/actions/setup-uv reads it), so a uv bump here needs nothing else.
+  # with CI's matrix, not a digest bump. The uv stage's version is also every workflow's uv:
+  # .github/actions/setup-uv reads it from the Dockerfile, so a uv bump here moves CI and the
+  # release with it and needs no other edit. Review a uv bump as a change to the release
+  # toolchain, not only the image.
   - package-ecosystem: docker
     directory: /
     schedule:
