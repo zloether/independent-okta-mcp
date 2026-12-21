@@ -1,8 +1,7 @@
 # okta-mcp container image (design §11.2). Build: docker build -t okta-mcp .
 # Both stages use the same base (BASE_IMAGE, below): the venv's interpreter is a symlink into it.
 # Dependabot (docker ecosystem) bumps the pinned digests; it reads FROM lines only, hence the
-# uv stage. Keep uv's version equal to setup-uv's in every workflow (a test checks it; a
-# Dependabot bump here fails it until the workflows follow).
+# uv stage, whose version every workflow also uses (see the comment above it).
 # HEALTHCHECK --start-interval needs Docker Engine 25 or later.
 #
 # BASE_IMAGE replaces the Python base of both stages (they must match: see above), for example
@@ -14,6 +13,14 @@
 # outside /usr/local, for one, fails test_no_pip. The default is the pinned stage below.
 ARG BASE_IMAGE=python-base
 
+# The uv stage. This line is also the single source of uv's version for every workflow:
+# .github/actions/setup-uv reads X.Y.Z from it and installs that uv in CI, live and release
+# jobs, so the wheel is built and tested by the image's uv. Keep the line's exact form,
+#   FROM ghcr.io/astral-sh/uv:X.Y.Z@sha256:<64 hex> AS uv
+# (no ARG, no tag without digest, no second uv stage): anything else stops every job using the
+# action, rather than letting setup-uv fall back to the latest uv. Dependabot bumps patches
+# and digests here; a uv minor is moved by hand (.github/dependabot.yml). Tests:
+# tests/test_release_workflow.py::test_setup_uv_*.
 FROM ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 AS uv
 
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS python-base

@@ -1,0 +1,41 @@
+# setup-uv at the uv version the Dockerfile's uv stage pins.
+#
+# Why: uv's version used to be written in the Dockerfile and in six setup-uv steps. Dependabot
+# bumps only the Dockerfile, so every uv bump failed CI until the workflows were edited by hand
+# (#139). Now the Dockerfile's `FROM ghcr.io/astral-sh/uv:X.Y.Z@sha256:… AS uv` line is the
+# only place the version lives; the wheel CI tests and releases is built by the image's uv.
+#
+# How: step `uv` reads X.Y.Z from that line and hands it to the SHA-pinned setup-uv. It fails
+# the job unless it reads exactly one X.Y.Z: setup-uv given an empty version installs the
+# latest uv, which must never build a release.
+#
+# Trust: a local action runs from the job's checkout, so callers must check out first, and
+# release.yml's copy (and Dockerfile) are the tagged commit's. The `run:` takes no `${{ }}`
+# expressions; the version reaches setup-uv only as a `with:` input. Dependabot bumps the
+# setup-uv pin below (github-actions ecosystem, `/.github/actions/*`).
+#
+# Rules, checked by tests/test_release_workflow.py: workflows call this, never
+# astral-sh/setup-uv directly, and never pass `version:`; actions used here are SHA-pinned.
+name: Set up uv
+description: astral-sh/setup-uv at the Dockerfile's uv version
+inputs:
+  python-version:
+    description: Python version for setup-uv to install
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: uv
+      shell: bash
+      run: |
+        v=$(sed -nE 's#^FROM ghcr\.io/astral-sh/uv:([0-9]+\.[0-9]+\.[0-9]+)@sha256:[0-9a-f]{64} AS uv$#\1#p' "$GITHUB_WORKSPACE/Dockerfile")
+        # One exact version or stop: setup-uv given no version installs the latest uv.
+        if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error file=Dockerfile::expected one 'FROM ghcr.io/astral-sh/uv:X.Y.Z@sha256:<digest> AS uv' line"
+          exit 1
+        fi
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: ${{ steps.uv.outputs.version }}
+        python-version: ${{ inputs.python-version }}
