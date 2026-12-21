@@ -65,9 +65,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: ./.github/actions/setup-uv
         with:
-          version: "0.13.14"
           python-version: "3.12"
       # The wheel is built from the sdist, as an installer from source would.
       - run: uv build --out-dir dist
@@ -216,9 +215,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: ./.github/actions/setup-uv
         with:
-          version: "0.13.14"
           python-version: "3.12"
       - name: Pull the image
         env:

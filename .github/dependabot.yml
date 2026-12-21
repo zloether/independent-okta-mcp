@@ -14,7 +14,8 @@ updates:
         exclude-patterns: [mcp]
 
   - package-ecosystem: github-actions
-    directory: /
+    # "/" covers .github/workflows only; local composite actions are listed on their own.
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
     cooldown:
@@ -24,7 +25,8 @@ updates:
         update-types: [minor, patch]
 
   # Dockerfile base and uv image digests. A Python minor (3.12 -> 3.13) is a deliberate change
-  # with CI's matrix, not a digest bump; a uv bump must also move setup-uv in ci.yml.
+  # with CI's matrix, not a digest bump. Every workflow's uv follows the uv stage's version
+  # (.github/actions/setup-uv reads it), so a uv bump here needs nothing else.
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -34,7 +36,7 @@ updates:
     ignore:
       - dependency-name: python
         update-types: [version-update:semver-major, version-update:semver-minor]
-      # uv's version must equal setup-uv's in ci.yml, which no ecosystem tracks: digest
-      # and patch bumps only; move both by hand for a minor.
+      # Digest and patch bumps only: a uv minor (lockfile format, the uv_build range in
+      # pyproject.toml) is moved by hand, deliberately, like a Python minor.
       - dependency-name: "*astral-sh/uv" # with or without the ghcr.io prefix
         update-types: [version-update:semver-major, version-update:semver-minor]

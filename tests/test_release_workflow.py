@@ -19,6 +19,7 @@ ROOT = Path(__file__).parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 SIGNERS = ROOT / ".github" / "allowed_signers"
+SETUP_UV = ROOT / ".github" / "actions" / "setup-uv" / "action.yml"
 
 # Permissions that can publish or sign, and so need the protected environment.
 PUBLISHING = {"id-token", "packages", "attestations"}
@@ -111,17 +112,37 @@ def test_publish_happens_after_image_tests(jobs: dict[str, dict[str, Any]]) -> N
     assert {"image-test", "pypi"} <= set(_needs(jobs["github-release"]))
 
 
+LOCAL_ACTION = re.compile(r"\./\.github/actions/[\w-]+")
+SHA_PINNED = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
+
+
+def _local_action_steps(uses: str) -> list[dict[str, Any]]:
+    return yaml.safe_load((ROOT / uses / "action.yml").read_text())["runs"]["steps"]
+
+
 def test_actions_pinned_by_sha(jobs: dict[str, dict[str, Any]]) -> None:
+    """Remote actions by SHA; a local one (checked out with the tagged commit) only if every
+    action it uses is pinned by SHA itself."""
     for name, step in _steps(jobs):
-        if "uses" in step:
-            assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", step["uses"]), (name, step)
+        if "uses" not in step:
+            continue
+        if LOCAL_ACTION.fullmatch(step["uses"]):
+            for inner in _local_action_steps(step["uses"]):
+                if "uses" in inner:
+                    assert SHA_PINNED.fullmatch(inner["uses"]), (name, step["uses"], inner)
+        else:
+            assert SHA_PINNED.fullmatch(step["uses"]), (name, step)
 
 
 def test_no_expressions_in_shell(jobs: dict[str, dict[str, Any]]) -> None:
-    """Values reach `run:` through `env:` only, so none is spliced into a script."""
+    """Values reach `run:` through `env:` only, so none is spliced into a script; the same
+    holds inside the local actions the release uses."""
     for name, step in _steps(jobs):
         if "run" in step:
             assert "${{" not in step["run"], (name, step.get("name"))
+        if LOCAL_ACTION.fullmatch(step.get("uses", "")):
+            for inner in _local_action_steps(step["uses"]):
+                assert "${{" not in inner.get("run", ""), (name, step["uses"])
 
 
 def test_no_secrets_but_the_job_token(jobs: dict[str, dict[str, Any]]) -> None:
@@ -314,21 +335,74 @@ def test_allowed_signers_file() -> None:
         assert re.fullmatch(r"[A-Za-z0-9+/]+=*", key)
 
 
-def test_every_workflow_s_uv_is_the_image_s() -> None:
-    """The wheel CI tests and releases is built by the same uv as the image's (the Dockerfile
-    says to keep them equal; Dependabot bumps the Dockerfile's on its own)."""
-    image = re.search(
-        r"^FROM ghcr\.io/astral-sh/uv:(\S+)@sha256:", (ROOT / "Dockerfile").read_text(), re.M
+def _setup_uv_script() -> str:
+    (step,) = [s for s in yaml.safe_load(SETUP_UV.read_text())["runs"]["steps"] if "run" in s]
+    return step["run"]
+
+
+def _run_setup_uv(tmp_path: Path, dockerfile: str) -> tuple[int, str]:
+    """Run the action's version step against `dockerfile`; return its exit code and output."""
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash")
+    (tmp_path / "Dockerfile").write_text(dockerfile)
+    out = tmp_path / "output"
+    out.write_text("")
+    env = {"PATH": os.environ["PATH"], "GITHUB_WORKSPACE": str(tmp_path), "GITHUB_OUTPUT": str(out)}
+    done = subprocess.run(  # noqa: S603  # the action's own step script
+        [bash, "-e", "-c", _setup_uv_script()], env=env, capture_output=True, text=True, check=False
     )
-    assert image is not None
-    found: dict[str, list[str]] = {}
+    return done.returncode, out.read_text()
+
+
+def test_every_workflow_s_uv_is_the_image_s() -> None:
+    """The wheel CI tests and releases is built by the same uv as the image's: every workflow
+    installs uv through the local action, which reads the version from the Dockerfile's uv
+    stage, so a Dependabot bump there moves them all."""
+    direct: list[str] = []
+    local = 0
     for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
-        doc = yaml.safe_load(path.read_text())
-        for job in doc["jobs"].values():
+        for job in yaml.safe_load(path.read_text())["jobs"].values():
             for step in job.get("steps", []):
-                if "astral-sh/setup-uv" in str(step.get("uses", "")):
-                    found.setdefault(str(step.get("with", {}).get("version")), []).append(path.name)
-    assert found and set(found) == {image.group(1)}, found
+                uses = str(step.get("uses", ""))
+                if "astral-sh/setup-uv" in uses:
+                    direct.append(path.name)
+                if uses == "./.github/actions/setup-uv":
+                    assert "version" not in step.get("with", {}), path.name
+                    local += 1
+    assert not direct, direct
+    assert local
+    (setup,) = [s for s in yaml.safe_load(SETUP_UV.read_text())["runs"]["steps"] if "uses" in s]
+    assert setup["uses"].startswith("astral-sh/setup-uv@")
+    assert setup["with"]["version"] == "${{ steps.uv.outputs.version }}"
+
+
+def test_setup_uv_reads_the_image_s_uv(tmp_path: Path) -> None:
+    text = (ROOT / "Dockerfile").read_text()
+    image = re.search(r"^FROM ghcr\.io/astral-sh/uv:(\S+)@sha256:[0-9a-f]{64} AS uv$", text, re.M)
+    assert image is not None
+    assert _run_setup_uv(tmp_path, text) == (0, f"version={image.group(1)}\n")
+
+
+DIGEST = "0" * 64
+
+
+@pytest.mark.parametrize(
+    "dockerfile",
+    [
+        "FROM python:3.12-slim\n",  # no uv stage
+        "FROM ghcr.io/astral-sh/uv:0.13.17 AS uv\n",  # a tag, no digest
+        "FROM ghcr.io/astral-sh/uv:latest@sha256:" + DIGEST + " AS uv\n",
+        "FROM ghcr.io/astral-sh/uv:0.13@sha256:" + DIGEST + " AS uv\n",
+        ("FROM ghcr.io/astral-sh/uv:0.13.17@sha256:" + DIGEST + " AS uv\n") * 2,
+        "ARG UV=0.13.17\nFROM ghcr.io/astral-sh/uv:${UV}@sha256:" + DIGEST + " AS uv\n",
+    ],
+)
+def test_setup_uv_fails_without_one_exact_version(tmp_path: Path, dockerfile: str) -> None:
+    """setup-uv given an empty version installs the latest uv: the job must stop instead."""
+    code, output = _run_setup_uv(tmp_path, dockerfile)
+    assert code != 0
+    assert output == ""
 
 
 def test_the_release_s_compose_asset_pins_its_own_image(
