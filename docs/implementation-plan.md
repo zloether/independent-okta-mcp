@@ -30,7 +30,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 6. Audit, limits, logging | 6.1–6.2 | ☑ |
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.6.0`; 8.7 whole-repo review fixes released in `0.6.0`; next 8.6 Stable) | ◐ |
-| 9. Composite commands (9.1 before 8.4) | 9.1–9.2 | ◐ |
+| 9. Composite commands (9.1 before 8.4) | 9.1–9.2 | ☑ |
 | 10. Post-v1 enhancements (not release-blocking) | 10.1–10.6 (10.4's first milestone released in `0.3.0`, `Caller.labels`, `Allow.basis` and the Cognito reference in `0.5.0`; 10.5 and 10.6 released in `0.4.0`) | ◐ |
 
 **Ordering note vs design §15:** the MCP server (Phase 4) comes *before* bulk registry authoring (Phase 5), so two pilot domains run end to end early and every later registry entry can be smoke-tested through the real server.
@@ -640,7 +640,7 @@ Helpdesk-style roles diagnose a user's failed sign-ins without read access to lo
 
 Verify: `uv run pytest tests/handlers tests/exec/test_composite.py tests/registry/test_loader.py`; through stdio dev mode, a helpdesk principal with only `diagnostics: [login-failures]` gets a diagnosis and nothing from `okta_logs`, `okta_policies` or `okta_users`.
 
-### 9.2 `diagnostics app-access` 🔒 ◐
+### 9.2 `diagnostics app-access` 🔒 ☑
 Design: §5.6 (composite commands, `diagnostics`) · Depends: 9.1 · Not release-blocking
 
 Why one user has one app, or doesn't, for help desk, access reviews and offboarding. Assignments, groups and group rules only: no System Log (it would make the command sensitive), no expression evaluation, no hypothetical sign-on policy evaluation.
@@ -649,8 +649,8 @@ Why one user has one app, or doesn't, for help desk, access reviews and offboard
 - [x] **Assigned:** direct, or each group in both lists, with what manages the membership (rule, import, built-in, no rule found); user, app and assignment status; hidden icon; sign-on policy name
 - [x] **Not assigned:** the app's groups with the rules that fill them, rules that exclude the user, implicit assignment, a group that should have granted it
 - [x] Caps, `complete: false` and `skipped` when a list was cut or failed; result trimmed to `MCP_MAX_BYTES`
-- [ ] Live check on the deploy org: each `membership` kind it can produce, `_embedded.group` shape, whether `listGroupRulesForUserInGroup` answers as the spec says
-- [ ] `/code-review` and `/security-review`: done for `559d71c` (2026-12-22, decisions log); re-run on what the live check changes
+- [x] Live check on the deploy org (2026-12-22, decisions log). Not seen live, the org has none: `imported` and `built_in` memberships, a would-grant group filled by a rule, a leftover app user record
+- [x] `/code-review` and `/security-review`, re-run on each round of fixes (2026-12-22, decisions log)
 
 Verify: `uv run pytest tests/handlers/test_app_access.py tests/registry tests/test_resources.py`.
 

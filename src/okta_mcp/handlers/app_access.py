@@ -81,7 +81,8 @@ _USER_NOTES: Mapping[str, str] = {
     "DEPROVISIONED": "deactivated: Okta removes a deactivated user's app assignments",
 }
 _NO_ACCESS = frozenset({"DEPROVISIONED", "REVOKED", "UNASSIGNED"})
-"""App user records left by a removal or an unmatched import: not an assignment."""
+"""App user records left by a removal or an unmatched import: not an assignment, and nothing that
+blocks a new one, so never a failing check."""
 # App user status → (usable, meaning). None: can't be told from the status alone.
 _ASSIGNMENT: Mapping[str, tuple[bool | None, str]] = {
     "ACTIVE": (True, ""),
@@ -92,11 +93,11 @@ _ASSIGNMENT: Mapping[str, tuple[bool | None, str]] = {
     "IMPORTED": (None, "created by an import from the app"),
     "MATCHED": (None, "an imported account matched to this user; may need confirming"),
     "PENDING": (False, "provisioning is pending: the user can't use the app yet"),
-    "UNASSIGNED": (False, "imported from the app, but not matched to the user"),
+    "UNASSIGNED": (None, "imported from the app, but not matched to the user"),
     "SUSPENDED": (False, "suspended in the app"),
     "INACTIVE": (False, "not enabled to use the app"),
-    "REVOKED": (False, "disabled, waiting for deprovisioning to be acknowledged"),
-    "DEPROVISIONED": (False, "removed from the app by provisioning"),
+    "REVOKED": (None, "disabled, waiting for deprovisioning to be acknowledged"),
+    "DEPROVISIONED": (None, "removed from the app by provisioning"),
 }
 
 
@@ -106,7 +107,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         # user, so a label would hide which app it is deciding on.
         raise InvalidArguments(APP_ID_ONLY)
     if APP_ID.fullmatch(str(args["app"])):
-        # Before any lookup, so the audit line of a refused or failed call names the app too.
+        # Before any lookup, so the audit line of a call that fails from here on names it.
         record_target("app", str(args["app"]))
     user = await ctx.user("user", args["user"])
     uid = user.get("id")
@@ -198,9 +199,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
                 reason = f"only {_GROUPS_SHOWN} are shown"
                 skipped.append({"check": name, "reason": reason})
                 unread.add("groups_shown")
-    # A leftover record doesn't block access that needs no assignment.
-    optional_record = result["access"] in _CANT_TELL
-    result["checks"] = _checks(user, app, record, leftover_blocks=not optional_record)
+    result["checks"] = _checks(user, app, record)
     if skipped:
         result["skipped"] = skipped
     result["complete"] = not unread
@@ -460,22 +459,21 @@ def _policy_id(app: Mapping[str, Any]) -> str | None:
 
 
 def _checks(
-    user: Mapping[str, Any],
-    app: Mapping[str, Any],
-    assigned: Mapping[str, Any] | None,
-    *,
-    leftover_blocks: bool,
+    user: Mapping[str, Any], app: Mapping[str, Any], assigned: Mapping[str, Any] | None
 ) -> list[dict[str, Any]]:
     status = str_of(user.get("status"))
-    rows = [_check("user_status", status, status in _USER_OK, _USER_NOTES.get(status))]
+    if status in _USER_OK:
+        rows = [_check("user_status", status, True, None)]
+    elif status in _USER_NOTES:
+        rows = [_check("user_status", status, False, _USER_NOTES[status])]
+    else:
+        rows = [_check("user_status", status, None, "a status this server doesn't know")]
     status = str_of(app.get("status"))
     note = None if status == "ACTIVE" else "the app isn't active: nobody can open it"
     rows.append(_check("app_status", status, status == "ACTIVE", note))
     if assigned is not None:
         status = str_of(assigned.get("status"))
         ok, meaning = _ASSIGNMENT.get(status, (None, "a status this server doesn't know"))
-        if status in _NO_ACCESS and not leftover_blocks:
-            ok = None
         rows.append(_check("assignment_status", status, ok, meaning))
     if assigned is not None and at(app, "visibility.hide.web") is True:
         rows.append(

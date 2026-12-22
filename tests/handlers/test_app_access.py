@@ -350,6 +350,15 @@ async def test_an_inactive_app_is_found_by_label(ex: Executor, org: Org) -> None
     assert check(out, "app_status")["result"] == "fail"
 
 
+@pytest.mark.anyio
+async def test_an_unknown_user_status_is_undecided(ex: Executor, org: Org) -> None:
+    org.assign("USER")
+    org.user["status"] = "ACTIVATING"
+    out = await call(ex)
+    assert check(out, "user_status")["result"] == "undecided"
+    assert out["headline"] == "Assigned directly to the user."
+
+
 # --- not assigned ------------------------------------------------------------------------
 
 
@@ -362,6 +371,9 @@ async def test_a_leftover_record_is_not_an_assignment(ex: Executor, org: Org, st
     assert out["access"] == "not_assigned" and "paths" not in out
     assert out["assignment"]["status"] == status
     assert "gives no access" in out["headline"]
+    # The missing assignment is the reason, not the old record.
+    assert check(out, "assignment_status")["result"] == "undecided"
+    assert "Blocked" not in out["headline"]
     assert [w["group"]["id"] for w in out["would_grant"]] == [gid(1)]
 
 
