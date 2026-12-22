@@ -392,6 +392,12 @@ async def test_not_assigned_in_a_granting_group(ex: Executor, org: Org) -> None:
     out = await call(ex)
     assert out["headline"].startswith("Not assigned, though the user is in 1 group")
     assert [g["id"] for g in out["in_granting_groups"]] == [gid(1)]
+    assert "still be processing" in out["headline"]
+    # A deactivated user's assignments are removed: not a provisioning problem.
+    org.user["status"] = "DEPROVISIONED"
+    out = await call(ex)
+    assert "account isn't active" in out["headline"]
+    assert "processing" not in out["headline"]
 
 
 @pytest.mark.anyio

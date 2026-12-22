@@ -518,6 +518,11 @@ def _headline(
             "Not assigned, but the app uses implicit assignment, which Okta bases on role or "
             "group membership: whether it covers this user can't be told"
         )
+    elif n and at(result, "user.status") in ("DEPROVISIONED", "STAGED"):
+        head = (
+            f"Not assigned: the user is in {groups} assigned to the app, but the account isn't "
+            "active"
+        )
     elif n:
         head = (
             f"Not assigned, though the user is in {groups} assigned to the app: the assignment "
