@@ -400,7 +400,7 @@ Design: §5.1, §6.2, §9.2 · Depends: 5.1–5.6 · Not release-blocking
 - [x] Secrets: `scrub.yaml` `urls`, `channel.config.authScheme.value`; registry `redact` for integration `properties`; the Splunk token
 - [x] Fixtures, guides, catalogue, coverage report, okta-setup, changelog
 - [x] `/code-review` and `/security-review` (decisions log)
-- [ ] **V6, open:** the admin role for `okta.trustedOrigins.read`, `okta.eventHooks.read`, `okta.inlineHooks.read`, `okta.agentPools.read`, `okta.oauthIntegrations.read`, `okta.breachedCredentialProtection.read`, `okta.features.read`. Until checked they aren't in `SCOPE_ROLES` and `tests/live/test_commands.py` doesn't run their commands. Super Admin is enough for all but breached credentials (2026-12-22); whether less is isn't known
+- [ ] **V6, open:** whether a role below Super Admin is enough for `okta.trustedOrigins.read`, `okta.eventHooks.read`, `okta.inlineHooks.read`, `okta.agentPools.read`, `okta.oauthIntegrations.read` and `okta.features.read`, recorded as `SUPER_ADMIN` in `SCOPE_ROLES`; and any role for `okta.breachedCredentialProtection.read`, which stays out. The CI org doesn't grant the six yet, so `tests/live/test_commands.py` doesn't run their commands
 - [ ] **Open, live:** `okta.breachedCredentialProtection.read` isn't offered by the deploy org (2026-12-22), so its command can't be checked there; policy history and branches need an Early Access feature that is off there; `agent-pools` `list-updates`, `get-update` and `get-update-settings`, and whether Okta sends a next link when `limitPerPoolType` cuts the list (no agents there); V14 on real integrations, trusted origins and log streams (none there). Hooks and features are done (decisions log)
 
 **Verify:** the batch checks above, plus `uv run pytest tests/registry/test_hooks_agents_features.py tests/exec/test_output.py`. No secret put in a hook's URL, header, authentication value or client secret, in an integration's `properties` or in a Splunk `token` leaves the server.
@@ -850,7 +850,7 @@ Verify: `uv run pytest tests/policy/ tests/exec/ tests/test_tools.py tests/test_
 | V3 | Client registration: pre-registered vs DCR vs CIMD | 0.6 | 0.6 ☑ (pre-registered public clients: Claude Code, the Claude connector, ChatGPT) |
 | V4 | `.manage ⇒ .read` implication | 3.2 | 3.2 ☑ (not needed: `OKTA_SCOPES` is `.read` only) |
 | V5 | SDK v2 / 2026-07-28: stateless per-request principal, `cacheScope`, back-compat, auth helpers, `httpx` vs `httpx2` | 0.1 deps, 2.3, 4.2 | 0.4 ☑ (see [decisions log](decisions-log.md)) |
-| V6 | Read-only Admin sufficiency per domain | 5.x | 5.x ◐ (2026-11-13: role known for the 27 scopes in `SCOPE_ROLES`, 7 of which need more than Read-only Admin; 6 still unverified; 2026-11-23: 28 scopes, 8 above Read-only Admin, after `okta.profileMappings.read` → `ORG_ADMIN`) |
+| V6 | Read-only Admin sufficiency per domain | 5.x | 5.x ◐ (2026-11-13: role known for the 27 scopes in `SCOPE_ROLES`, 7 of which need more than Read-only Admin; 6 still unverified; 2026-11-23: 28 scopes, 8 above Read-only Admin, after `okta.profileMappings.read` → `ORG_ADMIN`; 2026-12-22: 34 scopes, 6 of them checked under Super Admin only) |
 | V8 | Spec accuracy (scopes, operationIds, params) | 1.3, 5.x | 1.5 ◐ (5 gotchas catalogued) / 5.x |
 | V9–V11 | `resource` param, discovery, loopback, static client IDs | 4.4, 4.6 | 0.5 ☑; per-client results in 4.6 |
 | V13 | `uid` vs `sub`; ID-emitting groups expression | 4.3 | 0.5 ☑ |

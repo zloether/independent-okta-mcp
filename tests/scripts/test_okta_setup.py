@@ -354,7 +354,7 @@ def test_terraform_zones_may_be_created_in_the_same_apply() -> None:
     assert "for_each" not in block[1]
 
 
-# Scopes the registry uses whose narrowest admin role hasn't been checked against an org yet
+# Scopes the registry uses for which no admin role has been checked against an org yet
 # (plans 5.1 to 5.8). The setup script refuses them, so their commands stay unavailable
 # until a live check adds each to SCOPE_ROLES and is removed from here.
 UNVERIFIED_SCOPES = {
@@ -364,14 +364,8 @@ UNVERIFIED_SCOPES = {
     "okta.realms.read",
     "okta.realmAssignments.read",
     "okta.deviceIntegrations.read",
-    # Added 2026-12-22 (plan 5.8), not checked on any org.
-    "okta.trustedOrigins.read",
-    "okta.eventHooks.read",
-    "okta.inlineHooks.read",
-    "okta.agentPools.read",
-    "okta.oauthIntegrations.read",
+    # Added 2026-12-22 (plan 5.8), not offered by the deploy org.
     "okta.breachedCredentialProtection.read",
-    "okta.features.read",
 }
 
 
@@ -392,7 +386,9 @@ def test_scope_roles_cover_the_registry() -> None:
 
 def test_docs_table_matches_scope_roles() -> None:
     text = (SCRIPTS.parent / "docs" / "okta-setup.md").read_text()
-    rows = re.findall(r"^\| `(okta\.[A-Za-z.]+\.read)` \| `([A-Z_]+)` \|", text, re.MULTILINE)
+    rows = re.findall(
+        r"^\| `(okta\.[A-Za-z.]+\.read)` \| `([A-Z_]+)`(?: †)? \|", text, re.MULTILINE
+    )
     assert dict(rows) == setup.SCOPE_ROLES
     assert len(rows) == len(setup.SCOPE_ROLES)
 
@@ -410,6 +406,20 @@ def test_scope_roles_are_ordered_as_terraform_assumes() -> None:
     # another role must change both derivations.
     assert setup.ROLE_ORDER == [setup.READ_ONLY_ADMIN, setup.ORG_ADMIN, setup.SUPER_ADMIN]
     assert set(setup.SCOPE_ROLES.values()) <= set(setup.ROLE_ORDER)
+
+
+def test_scopes_checked_only_under_super_admin_are_marked() -> None:
+    # A role known to work, not known to be the narrowest: the docs table says which.
+    text = (SCRIPTS.parent / "docs" / "okta-setup.md").read_text()
+    marked = set(re.findall(r"^\| `(okta\.\S+)` \| `SUPER_ADMIN` † \|", text, re.MULTILINE))
+    assert marked == {
+        "okta.agentPools.read",
+        "okta.eventHooks.read",
+        "okta.features.read",
+        "okta.inlineHooks.read",
+        "okta.oauthIntegrations.read",
+        "okta.trustedOrigins.read",
+    }
 
 
 def use_scopes(config: Path, scopes: str) -> None:

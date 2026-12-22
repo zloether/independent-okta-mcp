@@ -105,6 +105,13 @@ SCOPE_ROLES = {
     "okta.appGrants.read": SUPER_ADMIN,
     "okta.securityEventsProviders.read": SUPER_ADMIN,
     "okta.roles.read": SUPER_ADMIN,  # role assignments are visible to Super Admins only
+    # Checked under Super Admin only (2026-12-22), so a narrower role may do (plan 5.8, V6).
+    "okta.agentPools.read": SUPER_ADMIN,
+    "okta.eventHooks.read": SUPER_ADMIN,
+    "okta.features.read": SUPER_ADMIN,
+    "okta.inlineHooks.read": SUPER_ADMIN,
+    "okta.oauthIntegrations.read": SUPER_ADMIN,
+    "okta.trustedOrigins.read": SUPER_ADMIN,
 }
 ROLE_ORDER = [READ_ONLY_ADMIN, ORG_ADMIN, SUPER_ADMIN]
 DESCRIPTION = "Managed by okta-mcp scripts/okta-setup.py"

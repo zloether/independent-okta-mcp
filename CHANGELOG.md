@@ -6,7 +6,7 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ### Added
 
-- New commands for parts of Okta the server couldn't read. **Roles with `"*"` for a domain get its new normal commands on upgrade.** Except for `policies`, whose scope you may already grant, and `logs`, each needs a scope that is new to the server and stays hidden until you grant it. The setup tools don't grant these yet ([okta-setup](docs/okta-setup.md)).
+- New commands for parts of Okta the server couldn't read. **Roles with `"*"` for a domain get its new normal commands on upgrade.** Except for `policies`, whose scope you may already grant, and `logs`, each needs a scope that is new to the server and stays hidden until you grant it. The setup tools can grant all but `okta.breachedCredentialProtection.read`, and ask for Super Administrator for the rest, the only role they were checked under ([okta-setup](docs/okta-setup.md#service-app-scopes-and-admin-roles)).
   - `policies` (normal): `list-history`, `get-history`, `get-history-rules`, `list-branches`, `get-branch`, `get-branch-rules`, `get-branch-rule`. They show past, staged and draft versions of app sign-in policies, **and the live one**: a role with `policies: ["*"]` that denies or limits `get`, `get-rules` or `get-rule` needs the same on these, or it can read the live rules through them.
   - `security` (normal): `list-trusted-origins`, `get-trusted-origin` (`okta.trustedOrigins.read`), `get-breached-credential-config` (`okta.breachedCredentialProtection.read`).
   - `org-settings` (normal): `list-features`, `get-feature`, `list-feature-dependencies`, `list-feature-dependents` (`okta.features.read`).

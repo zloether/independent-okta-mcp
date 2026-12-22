@@ -40,6 +40,13 @@ locals {
     "okta.appGrants.read"               = "SUPER_ADMIN"
     "okta.securityEventsProviders.read" = "SUPER_ADMIN"
     "okta.roles.read"                   = "SUPER_ADMIN"
+    # Checked under Super Admin only, so a narrower role may do (docs/okta-setup.md).
+    "okta.agentPools.read"              = "SUPER_ADMIN"
+    "okta.eventHooks.read"              = "SUPER_ADMIN"
+    "okta.features.read"                = "SUPER_ADMIN"
+    "okta.inlineHooks.read"             = "SUPER_ADMIN"
+    "okta.oauthIntegrations.read"       = "SUPER_ADMIN"
+    "okta.trustedOrigins.read"          = "SUPER_ADMIN"
   }
   needed_roles = [for s in var.service_scopes : lookup(local.scope_roles, s, "")]
   service_role = contains(local.needed_roles, "SUPER_ADMIN") ? "SUPER_ADMIN" : contains(local.needed_roles, "ORG_ADMIN") ? "ORG_ADMIN" : "READ_ONLY_ADMIN"
