@@ -687,7 +687,7 @@ async def test_a_login_is_decided_again_by_the_id_it_names(tmp_path: Path) -> No
     [
         ("okta_users", "get-groups", {}),
         ("okta_diagnostics", "login-failures", {}),
-        ("okta_diagnostics", "app-access", {"app": "Payroll"}),
+        ("okta_diagnostics", "app-access", {"app": "0oa1payroll000000000"}),
     ],
 )
 async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
@@ -722,6 +722,19 @@ async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
     # login nobody has names no one.
     assert lines[0]["targets"] == {"user": USER}
     assert "targets" not in lines[1]
+
+
+@pytest.mark.anyio
+async def test_app_access_takes_no_label_under_a_per_user_grant(tmp_path: Path) -> None:
+    """The authorizer sees the arg as sent: a label would hide an app it refuses by ID."""
+    okta = Okta()
+    app = app_for(tmp_path, okta, Rules({"alice": [("diagnostics", "app-access")]}, Allow()))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool(
+            "okta_diagnostics", {"command": "app-access", "args": {"user": LOGIN, "app": "Payroll"}}
+        )
+    assert envelope(result)["error"]["code"] == "invalid_arguments"
+    assert not okta.gets
 
 
 @pytest.mark.anyio

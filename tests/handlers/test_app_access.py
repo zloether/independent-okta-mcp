@@ -120,10 +120,12 @@ class Org:
                 body = self.user_groups
             case ["apps"]:
                 q = query["q"][0].lower()
+                live = query.get("includeNonDeleted") != ["true"]
                 body = [
                     a
                     for a in self.apps
-                    if any(a[k].lower().startswith(q) for k in ("name", "label"))
+                    if (a["status"] == "ACTIVE" or not live)
+                    and any(a[k].lower().startswith(q) for k in ("name", "label"))
                 ]
             case ["apps", key]:
                 body = next((a for a in self.apps if a["id"] == key), None)
@@ -340,7 +342,27 @@ async def test_blockers_beside_the_assignment(ex: Executor, org: Org) -> None:
     assert check(out, "dashboard_icon")["result"] == "undecided"
 
 
+@pytest.mark.anyio
+async def test_an_inactive_app_is_found_by_label(ex: Executor, org: Org) -> None:
+    org.assign("USER")
+    org.apps[0]["status"] = "INACTIVE"
+    out = await call(ex, app="Payroll")
+    assert check(out, "app_status")["result"] == "fail"
+
+
 # --- not assigned ------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status", ["DEPROVISIONED", "REVOKED", "UNASSIGNED"])
+async def test_a_leftover_record_is_not_an_assignment(ex: Executor, org: Org, status: str) -> None:
+    org.assign("USER", status)
+    org.app_groups = [group(1)]
+    out = await call(ex)
+    assert out["access"] == "not_assigned" and "paths" not in out
+    assert out["assignment"]["status"] == status
+    assert "gives no access" in out["headline"]
+    assert [w["group"]["id"] for w in out["would_grant"]] == [gid(1)]
 
 
 @pytest.mark.anyio
@@ -354,7 +376,7 @@ async def test_not_assigned_lists_the_groups_that_would_grant_it(ex: Executor, o
         rule(4, [9]),
     ]
     out = await call(ex)
-    assert out["headline"] == "Not assigned: the user is in none of the app's 3 groups."
+    assert out["headline"] == "Not assigned: the user isn't in the app's 3 groups."
     assert out["complete"] is True
     assert "assignment" not in out and "paths" not in out
     # A group an active rule fills comes first.
@@ -386,22 +408,38 @@ async def test_an_app_without_groups(ex: Executor) -> None:
 @pytest.mark.anyio
 async def test_implicit_assignment_is_not_read_as_no_access(ex: Executor, org: Org) -> None:
     org.apps[0]["settings"] = {"implicitAssignment": True}
+    org.app_groups = [group(1)]
     out = await call(ex)
+    # Okta bases it on role or group membership, so it isn't "everyone has it" either.
     assert out["access"] == "implicit"
-    assert "without being assigned" in out["headline"]
+    assert "can't be told" in out["headline"]
+    assert [w["group"]["id"] for w in out["would_grant"]] == [gid(1)]
 
 
 # --- what couldn't be read ---------------------------------------------------------------
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("part", [f"/users/{UID}/groups", f"/apps/{APP}/groups", "/groups/rules"])
+@pytest.mark.parametrize("part", [f"/users/{UID}/groups", f"/apps/{APP}/groups"])
 async def test_a_failed_list_is_never_no_path(ex: Executor, org: Org, part: str) -> None:
     org.app_groups = [group(1)]
     org.override = refuse(part)
     out = await call(ex)
     assert out["complete"] is False and out["skipped"]
-    assert "is in none of" not in out["headline"] and "no groups" not in out["headline"]
+    assert "couldn't be fully read" in out["headline"]
+    # A group the user may already be in is never offered as one to join.
+    assert not out.get("would_grant")
+    assert ("app_groups" in out) is part.startswith("/users")
+
+
+@pytest.mark.anyio
+async def test_unread_rules_don_t_blur_the_groups(ex: Executor, org: Org) -> None:
+    org.app_groups = [group(1)]
+    org.override = refuse("/groups/rules")
+    out = await call(ex)
+    assert out["headline"] == "Not assigned: the user isn't in the app's 1 group."
+    assert out["complete"] is False
+    assert [w["group"]["id"] for w in out["would_grant"]] == [gid(1)]
 
 
 @pytest.mark.anyio
