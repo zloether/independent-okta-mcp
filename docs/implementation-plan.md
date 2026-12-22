@@ -674,7 +674,7 @@ Design: §5.6 (`fields_of`, `logs count`), §9.2, §9.3 · Depends: 9.1, 10.6 ·
 - [x] Caps on events, time and rows; `window` (asked, covered, complete, why not); a partial count leads the headline; a failure before the first event fails the call
 
 **Verify:** `uv run pytest tests/handlers/test_log_composites.py tests/registry/test_loader.py tests/test_embed.py`. Counting or filtering by an attribute the role can't search or see, standalone and embedded, is refused with no Okta request; a cut, failed or timed-out read is partial or an error, never zero.
-Live: after a deploy, `logs count` by `outcome.reason` for a week against `logs list` over the same window.
+Live: after a deploy, `logs count` by `outcome.reason` for a week against `logs list` over the same window. Done 2026-12-22 (decisions log); a PARTIAL count and a narrower role not seen live.
 
 ### 9.5 `logs timeline` 🔒 ☑
 Design: §5.6 (`logs timeline`) · Depends: 9.4 · Not release-blocking
@@ -684,7 +684,7 @@ Design: §5.6 (`logs timeline`) · Depends: 9.4 · Not release-blocking
 - [ ] Follow-up, on demand: `--member-of` (backlog)
 
 **Verify:** `uv run pytest tests/handlers/test_log_composites.py tests/test_embed.py`. A limit without `actor.id`, `target.id` or `published` refuses it; a limit narrowed by the second decision holds; a trimmed timeline's `covered` starts at its oldest shown row.
-Live: after a deploy, one user's day against `logs list`.
+Live: after a deploy, one user's day against `logs list`. Done 2026-12-22 (decisions log).
 
 ---
 
