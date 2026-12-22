@@ -55,7 +55,7 @@ Tool list: the okta-skills catalogue has ~324 commands outside ai-agents. Droppi
 - Filtering per principal already bounds the cost for real roles. Only full-access admins pay ~8k tokens, and a client with deferred tool loading pays less.
 - Domain tools let clients allow or deny tools per domain and give better tool selection than a single `okta_call`. B saves tokens up front but costs a discovery round trip in most sessions and pushes argument shapes out of the schema.
 - Trims: one-sentence descriptions on the shared output parameters (they repeat on all 23 tools); synopsis lines ≤ 60 characters; no examples in tool descriptions (they go in `okta_help`).
-- **Guard with a budget test** (3.3): for a full-access principal on the real registries, assert `tools/list` stays under a fixed byte budget (start at 40 KB ≈ 10k tokens and ratchet down). If the full registry (Phase 5) exceeds it, switch to C rather than raising the budget.
+- **Guard with a budget test** (3.3): for a full-access principal on the real registries, assert `tools/list` stays under a fixed byte budget (start at 40 KB ≈ 10k tokens and ratchet down). If the full registry (Phase 5) exceeds it, switch to C rather than raising the budget. *Amended 2026-12-22 (user decision): the test was only written with plan 5.8, at **50 KB** (50,000 bytes of compact JSON; the list was 47.8 KB). Reassess, or build progressive discovery (plan 10.1), when it is reached.*
 
 **D2 — Merge `okta_status` into `okta_help`.** *Accepted.* `okta_help()` with no arguments returns the caller's roles, domains and unavailable commands (today's `okta_status`). `okta_help(tool, command)` returns command help. One fewer tool, same information, same rule that it reveals nothing about other users or roles.
 

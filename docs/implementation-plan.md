@@ -401,7 +401,7 @@ Design: §5.1, §6.2, §9.2 · Depends: 5.1–5.6 · Not release-blocking
 - [x] Fixtures, guides, catalogue, coverage report, okta-setup, changelog
 - [x] `/code-review` and `/security-review` (decisions log)
 - [ ] **V6, open:** the admin role for `okta.trustedOrigins.read`, `okta.eventHooks.read`, `okta.inlineHooks.read`, `okta.agentPools.read`, `okta.oauthIntegrations.read`, `okta.breachedCredentialProtection.read`, `okta.features.read`. Until checked they aren't in `SCOPE_ROLES` and `tests/live/test_commands.py` doesn't run their commands
-- [ ] **Open, live:** what an org without policy branches or breached-credential protection answers; whether Okta sends a next link when `limitPerPoolType` cuts `agent-pools list`; V14 on real hooks and integrations
+- [ ] **Open, live:** `okta.breachedCredentialProtection.read` isn't offered by the deploy org (2026-12-22), so its command can't be checked there; what an org without policy branches answers; whether Okta sends a next link when `limitPerPoolType` cuts `agent-pools list`; V14 on real hooks and integrations
 
 **Verify:** the batch checks above, plus `uv run pytest tests/registry/test_hooks_agents_features.py tests/exec/test_output.py`. No secret put in a hook's URL, header, authentication value or client secret, in an integration's `properties` or in a Splunk `token` leaves the server.
 
@@ -688,6 +688,8 @@ Verify: `uv run pytest tests/exec/test_composite.py tests/handlers`: a hung look
 Design: §5.1–5.3, [T1](design/t1-tool-surface.md) · Depends: 3.3, 4.2
 
 **Problem.** Today the per-principal tool surface advertises every permitted command (filtered enum + synopsis) up front (3.3). As the registry grows across ~24 domains, that list and its synopses spend model context before any work is done — the T1 token-consciousness goal erodes as coverage grows.
+
+**Trigger.** `tests/test_tools.py` holds the full list to 50 KB (user decision, 2026-12-22; 47.8 KB with 5.8). When it fails, decide on this step before raising the number.
 
 **Idea.** An *optional* mode (config flag, e.g. `MCP_TOOL_SURFACE=eager|progressive`; eager stays the default) where the model discovers commands on demand through a small fixed set of meta-tools (e.g. a catalog tool that lists domains/commands the principal may call, and a describe tool returning one command's synopsis + argument schema) instead of enumerating every command up front. Trades upfront context for a discovery round-trip.
 
