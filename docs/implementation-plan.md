@@ -26,7 +26,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 2. Okta client & executor | 2.1–2.10 | ☑ |
 | 3. Policy & tool surface | 3.1–3.4 | ☑ |
 | 4. MCP server & auth | 4.1–4.6 | ☑ |
-| 5. Registry authoring (all domains) | 5.0–5.7 | ◐ |
+| 5. Registry authoring (all domains) | 5.0–5.8 | ◐ |
 | 6. Audit, limits, logging | 6.1–6.2 | ☑ |
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.6.0`; 8.7 whole-repo review fixes released in `0.6.0`; next 8.6 Stable) | ◐ |

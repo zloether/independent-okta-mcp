@@ -8,9 +8,12 @@ commands:
     args:
       type: {query: poolType}
       # Okta returns 5 pools per type unless this is higher, and whether it then sends a next
-      # link is unverified, so the summary says so: a list of 5 may not be all.
+      # link is unverified, so every result carries the caveat: a list of 5 may not be all.
       limit_per_type: {query: limitPerPoolType}
     paginate: link
+    caveat: >-
+      Okta returns at most limit_per_type pools of each type (5 unless you pass it) and may not
+      say when there are more. If a type has that many here, call again with a higher number
     view: [id, name, type, operationalStatus, disruptedAgents, inactiveAgents]
     data_classes: [org-config]
 

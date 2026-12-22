@@ -521,6 +521,8 @@ def _check_shape(entry: CommandEntry, op: Operation, errors: list[str]) -> bool:
         errors.append(f"{op.operation_id} paginates (after or _links.next); set paginate")
     if not is_list and entry.paginate != "none":
         errors.append("paginate set on a single-resource command")
+    if not is_list and entry.caveat is not None:
+        errors.append("caveat set on a single-resource command")
     if not is_list and entry.unpaged_args:
         errors.append("unpaged_args set on a single-resource command")
 

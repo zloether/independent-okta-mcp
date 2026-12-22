@@ -1546,3 +1546,36 @@ async def test_an_unpaged_command_with_a_next_link_is_reported_cut(
 async def test_an_unpaged_command_without_a_next_link_is_complete(ex: Executor, okta: Okta) -> None:
     out = await run(ex, who(ANALYSTS), "users", "get-enrollments", args={"user": ALICE})
     assert "truncated" not in out and "warnings" not in out
+
+
+@pytest.mark.anyio
+async def test_a_caveat_is_on_every_page(okta: Okta) -> None:
+    """Okta cuts `agent-pools list` at 5 per type and may not say so: the result does."""
+    full = load_registry(load_spec())
+    url = f"{ORG}/api/v1/agentPools"
+
+    def pools(request: httpx2.Request) -> httpx2.Response | None:
+        if request.url.path != "/api/v1/agentPools":
+            return None
+        if "after" in request.url.params:
+            return httpx2.Response(200, json=[{"id": "p3", "type": "AD"}])
+        return httpx2.Response(
+            200,
+            json=[{"id": "p1", "type": "AD"}, {"id": "p2", "type": "AD"}],
+            headers={"Link": f'<{url}?after=p2>; rel="next"'},
+        )
+
+    okta.override = pools
+    ex = make(
+        full,
+        okta,
+        roles={"r": {"groups": [ANALYSTS], "allow": {"agent-pools": ["*"]}}},
+        scopes=frozenset({"okta.agentPools.read"}),
+    )
+    caveat = full.domains["agent-pools"].commands["list"].entry.caveat
+    assert caveat is not None
+    first = await run(ex, who(ANALYSTS), "agent-pools", "list", limit=2)
+    assert first["warnings"] == [caveat]
+    rest = await run(ex, who(ANALYSTS), "agent-pools", "list", limit=2, cursor=first["next_cursor"])
+    assert [r[0] for r in rest["rows"]] == ["p3"]
+    assert rest["warnings"] == [caveat, RESUMED_WARNING]

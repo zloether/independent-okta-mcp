@@ -228,6 +228,9 @@ class CommandEntry(_Model):
     """Args with which Okta doesn't page the list (`listGroups` `q`): no next link, and a result
     cut at `page_size` gives no sign of it. A call that passes one is read as one page, is never
     resumable, and is reported truncated when Okta returns a full page (design §7.2)."""
+    caveat: str | None = Field(default=None, min_length=1, max_length=250)
+    """A warning on every result of a list command: how Okta may cut the list without saying so,
+    where the server can't tell."""
     okta_scopes_override: ScopesOverride | None = None
     response_override: ResponseOverride | None = None
     handler: str | None = Field(default=None, pattern=NAME)
@@ -268,6 +271,7 @@ class CommandEntry(_Model):
             "view": self.view is not None,
             "unpaged_args": bool(self.unpaged_args),
             "redact": bool(self.redact),
+            "caveat": self.caveat is not None,
             "okta_scopes_override": self.okta_scopes_override is not None,
             "response_override": self.response_override is not None,
         }

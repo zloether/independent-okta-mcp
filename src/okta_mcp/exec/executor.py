@@ -802,19 +802,25 @@ class Executor:
             entry.response_override is not None and entry.response_override.kind == "wrapped"
         )
         key = entry.items_key
+        caveat = () if entry.caveat is None else (entry.caveat,)
         # Before the resolver and any page: a `select` long enough to fill `max_bytes` with the
         # envelope alone fails without an Okta request. Reserved at the most warnings it can get.
         list_budget(
             cols=options.cols,
             limit=options.limit,
             max_bytes=self._max_bytes,
-            warnings=(RESUMED_WARNING,)
-            if resume
-            else (UNPAGED_WARNING,)
-            if unpaged
-            else (UNFOLLOWED_WARNING,)
-            if entry.paginate == "none"
-            else (),
+            warnings=(
+                *caveat,
+                *(
+                    (RESUMED_WARNING,)
+                    if resume
+                    else (UNPAGED_WARNING,)
+                    if unpaged
+                    else (UNFOLLOWED_WARNING,)
+                    if entry.paginate == "none"
+                    else ()
+                ),
+            ),
         )
         if resume is not None:
             # No resolver: the cursor's path params are the resolved ones.
@@ -891,7 +897,7 @@ class Executor:
             limit=options.limit,
             max_bytes=self._max_bytes,
             next_cursor=issue,
-            warnings=warnings,
+            warnings=(*caveat, *warnings),
             cut_by_okta=cut_by_okta,
             fields=options.result_fields,
             on_row=(lambda item: returned.append(_item_id(item))) if self._result_ids else None,
