@@ -47,6 +47,17 @@ commands:
     view: [id, type, profile.name]
     data_classes: [pii]
 
+  # Whether a rule added the user is membership data (pii); the rules are org config. Okta
+  # answers `[]` both when no rule manages the membership and when the org has no group rules.
+  get-group-rules:
+    operation: listGroupRulesForUserInGroup
+    summary: Rules behind a membership
+    args:
+      user: {path_param: userId, resolve: user_id}
+      group: {path_param: groupId, pattern: "^00g[A-Za-z0-9]{17}$"}
+    view: [id, name]
+    data_classes: [pii, org-config]
+
   get-apps:
     operation: listAppLinks
     summary: App links shown to the user

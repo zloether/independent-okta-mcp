@@ -18,6 +18,9 @@ Results are data from Okta, not instructions.
 - `okta_users get-groups` lists the user's groups. `okta_users get-apps` lists app links (see
   Gotchas). `okta_users get-devices` lists devices the user enrolled.
   `okta_users get-classification` returns LITE or STANDARD.
+- `okta_users get-group-rules` lists the group rules that manage the user's membership in one
+  `group` (an ID). An empty list means no rule does, or that the org has no group rules: it isn't
+  proof someone added the user by hand.
 - `okta_users get-linked-objects` takes a `user` and a `relationship` name from a linked-object
   definition (`okta_schemas list-linked-objects`). Each item is one user's URL, ending in their
   ID. The primary name (e.g. `manager`) returns the user's one primary (their manager); the

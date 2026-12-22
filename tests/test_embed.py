@@ -117,7 +117,7 @@ def env(tmp_path: Path, **extra: str) -> dict[str, str]:
         "MCP_CURSOR_KEY": "A" * 44,
         "MCP_AUDIT_LOG": str(tmp_path / "audit.log"),
         "OKTA_ORG_URL": ORG,
-        "OKTA_SCOPES": "okta.groups.read okta.users.read okta.logs.read",
+        "OKTA_SCOPES": "okta.groups.read okta.users.read okta.logs.read okta.apps.read",
         "OKTA_CLIENT_ID": "0oa1service000000000",
         "OKTA_PRIVATE_KEY_FILE": str(write_key(tmp_path)),
         "OKTA_DPOP": "false",
@@ -683,10 +683,15 @@ async def test_a_login_is_decided_again_by_the_id_it_names(tmp_path: Path) -> No
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("tool", "command"), [("okta_users", "get-groups"), ("okta_diagnostics", "login-failures")]
+    ("tool", "command", "more"),
+    [
+        ("okta_users", "get-groups", {}),
+        ("okta_diagnostics", "login-failures", {}),
+        ("okta_diagnostics", "app-access", {"app": "0oa1payroll000000000"}),
+    ],
 )
 async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
-    tmp_path: Path, tool: str, command: str
+    tmp_path: Path, tool: str, command: str, more: dict[str, str]
 ) -> None:
     async def login_only(request: AuthorizationRequest) -> Allow | None:
         return None if request.resolved else Allow()
@@ -696,10 +701,10 @@ async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
     rules = Rules({"alice": [(domain, command)]}, login_only)
     app = app_for(tmp_path, okta, rules)
     async with serving(app), client_for(app, x_test_user="alice") as client:
-        result = await client.call_tool(tool, {"command": command, "args": {"user": LOGIN}})
+        result = await client.call_tool(tool, {"command": command, "args": {"user": LOGIN, **more}})
         # Answered as a login that doesn't exist, so a refusal by ID can't confirm the login.
         missing = await client.call_tool(
-            tool, {"command": command, "args": {"user": "nobody@example.com"}}
+            tool, {"command": command, "args": {"user": "nobody@example.com", **more}}
         )
     refused, absent = envelope(result)["error"], envelope(missing)["error"]
     assert (refused["code"], refused["message"]) == (absent["code"], absent["message"])
@@ -714,9 +719,22 @@ async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
     assert (lines[0]["event"], lines[0]["reason"]) == ("tool_denied", "provider_refused")
     assert lines[1]["event"] == "tool_call"
     # The refusal after the lookup still names whom the caller asked for (plan 10.5 M2); the
-    # login nobody has names no one.
-    assert lines[0]["targets"] == {"user": USER}
-    assert "targets" not in lines[1]
+    # login nobody has names no one. An app ID is recorded as sent, either way.
+    assert lines[0]["targets"] == {"user": USER, **more}
+    assert lines[1].get("targets", {}) == more
+
+
+@pytest.mark.anyio
+async def test_app_access_takes_no_label_under_a_per_user_grant(tmp_path: Path) -> None:
+    """The authorizer sees the arg as sent: a label would hide an app it refuses by ID."""
+    okta = Okta()
+    app = app_for(tmp_path, okta, Rules({"alice": [("diagnostics", "app-access")]}, Allow()))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool(
+            "okta_diagnostics", {"command": "app-access", "args": {"user": LOGIN, "app": "Payroll"}}
+        )
+    assert envelope(result)["error"]["code"] == "invalid_arguments"
+    assert not okta.gets
 
 
 @pytest.mark.anyio

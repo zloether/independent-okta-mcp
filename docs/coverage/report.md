@@ -8,10 +8,10 @@ the registry and the pinned spec 2026.42.1. Do not edit; rerun the script.
 | Kind | Commands | Done |
 |---|---|---|
 | simple | 168 | 167 |
-| resolved | 28 | 28 |
+| resolved | 29 | 29 |
 | composite (post-v1) | 4 | — |
 | excluded | 6 | — |
-| **total** | **206** | **195** |
+| **total** | **207** | **196** |
 
 Gotcha endpoints (record a fixture): 6, 1 to do
 
@@ -41,7 +41,7 @@ Gotcha endpoints (record a fixture): 6, 1 to do
 | schemas | 13 | 13 | 0 | 0 | 0 | 13 | 0 |
 | security | 6 | 4 | 0 | 0 | 2 | 4 | 0 |
 | sessions | 1 | 1 | 0 | 0 | 0 | 1 | 0 |
-| users | 34 | 3 | 28 | 0 | 3 | 31 | 0 |
+| users | 35 | 3 | 29 | 0 | 3 | 32 | 0 |
 
 ## To do
 
@@ -51,7 +51,7 @@ Gotcha endpoints (record a fixture): 6, 1 to do
 
 None.
 
-## Spec GET operations not in the catalogue or registry (118 of 319)
+## Spec GET operations not in the catalogue or registry (117 of 319)
 
 | Tag | Operations |
 |---|---|
@@ -78,7 +78,6 @@ None.
 | EmailServer | `getEmailServer`, `listEmailServers` |
 | EventHook | `getEventHook`, `listEventHooks` |
 | Feature | `getFeature`, `listFeatureDependencies`, `listFeatureDependents`, `listFeatures` |
-| Group | `listGroupRulesForUserInGroup` |
 | HookKey | `getHookKey`, `getPublicKey`, `listHookKeys` |
 | IdentitySource | `getIdentitySourceGroup`, `getIdentitySourceGroupMemberships`, `getIdentitySourceSession`, `getIdentitySourceUser`, `listIdentitySourceSessions` |
 | InlineHook | `getInlineHook`, `listInlineHooks` |

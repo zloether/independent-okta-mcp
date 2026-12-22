@@ -9,6 +9,8 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 from okta_mcp.exec.composite import Handler
-from okta_mcp.handlers import login_failures
+from okta_mcp.handlers import app_access, login_failures
 
-HANDLERS: Mapping[str, Handler] = MappingProxyType({"login-failures": login_failures.run})
+HANDLERS: Mapping[str, Handler] = MappingProxyType(
+    {"app-access": app_access.run, "login-failures": login_failures.run}
+)

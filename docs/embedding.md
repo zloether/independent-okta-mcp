@@ -48,6 +48,8 @@ A search can read back a field without returning it (`search: profile.email sw "
 
 **Other args are yours to vet.** An arg without a search rule can still select on a field: `since`/`until` on `logs list` narrow to an event's hidden `published` time, a `status` filter reveals a hidden status. `authorize` sees every arg; under a field limit, refuse any that filters on a field you hide.
 
+**`diagnostics app-access` takes only an app ID in this mode**, not a label, so `authorize` always sees which app it decides on.
+
 **Expressions can name other objects.** Without a field limit, an expression is checked only against redaction, as for the standalone server: `apps list` with `filter: user.id eq "00u…"` (or `group.id`) returns that user's or group's app assignments, and the ID is in the expression, never in `resolved`. If your policy is by user or group ID, read `filter` on `apps list`, or set a field limit (under one, `user.id` is refused: an app has no such field to return). `okta_help`'s search line doesn't know your field limit, so it may list attributes a call will be refused for.
 
 ## Limits of this milestone

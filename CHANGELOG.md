@@ -4,6 +4,12 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+### Added
+
+- `diagnostics app-access` (normal): why one user has one app, or doesn't. For an assigned user, each path that grants the app (direct, or each group with what manages the membership: a group rule, a directory import, or no rule found); otherwise the app's groups and the rules that fill them. Also flags an inactive user or app and an unfinished or failed provisioning. It needs `okta.users.read` and `okta.apps.read`, and uses `okta.groups.read` and `okta.policies.read` if granted. **A role with `diagnostics: ["*"]` gets it on upgrade**, and with it the names of the app's groups, group rules and sign-on policy, whether or not the role has those domains; rule expressions are never returned. List the commands instead of `"*"`, or add a `deny`, if a role shouldn't have it.
+- `users get-group-rules` (normal): the group rules that manage one user's membership in one group; it needs `okta.groups.read`. A role with `users: ["*"]` gets it on upgrade.
+- `docker/policy.example.yaml`: the helpdesk role allows `diagnostics app-access`.
+
 ### Changed
 
 - `docker/compose.example.yaml` and runbook §1 run `0.6.0`, `ghcr.io/zloether/independent-okta-mcp:0.6.0`, pinned by its index digest; runbook §2 checks out the `v0.6.0` tag.

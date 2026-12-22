@@ -18,7 +18,7 @@ Each of Okta's servers has some of these properties. independent-okta-mcp is bui
 | Users need no Okta admin role | Yes: only the server's service app has one (Read-only Administrator for most scopes) | No | No, per Okta's rule for user tokens with Okta API scopes (the managed server's pages don't say) |
 | HTTP, one server for many users | Yes | No: stdio | Yes |
 | Behind your own MCP gateway | Yes: embedded mode, with your identity and permission code | No | Only Okta's Agent Gateway |
-| Okta API coverage | 193 read operations in 24 domains | About 113 tools, reads and writes | 7 Identity Management tool areas, plus Identity Governance |
+| Okta API coverage | 194 read operations in 24 domains | About 113 tools, reads and writes | 7 Identity Management tool areas, plus Identity Governance |
 | Read-only | By construction: no code path writes | Only if granted only `.read` scopes | Only if granted only `.read` scopes |
 
 If you need only one or two of these, one of Okta's servers is probably the simpler choice. The sections below say when.

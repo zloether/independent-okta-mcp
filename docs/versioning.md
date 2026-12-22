@@ -41,7 +41,7 @@ The interface is what an operator configures and what a user, client or log pipe
 
 ## Composite command results
 
-A composite command (a registry entry with a `handler:`; today only `diagnostics login-failures`) returns a result the server builds for the model that called it, which reads it afresh on every call. A simple command returns Okta's objects, whose fields Okta decides. So the fields inside a composite's result (its keys, their nesting, what each holds) are not part of the interface, before or from `1.0`:
+A composite command (a registry entry with a `handler:`; today `diagnostics login-failures` and `app-access`) returns a result the server builds for the model that called it, which reads it afresh on every call. A simple command returns Okta's objects, whose fields Okta decides. So the fields inside a composite's result (its keys, their nesting, what each holds) are not part of the interface, before or from `1.0`:
 
 - They can be renamed, moved or removed in a minor release, never a patch. Each change is listed under **Changed** with the old and new paths, and is not marked **Breaking:**.
 - Still covered as everywhere else: the command's name, its arguments, the envelope and the error codes.

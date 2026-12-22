@@ -1,0 +1,10 @@
+{
+  "source": "generated",
+  "operation": "listGroupRulesForUserInGroup",
+  "body": [
+    {
+      "id": "00xo2JaY88uU5U64ptfS",
+      "name": "name"
+    }
+  ]
+}
