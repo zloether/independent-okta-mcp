@@ -102,7 +102,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     mine = f'actor.id eq "{uid}" or target.id eq "{uid}"'
     if no_grants:
         types = " or ".join(f'eventType eq "{t}"' for t in _TOKEN_GRANTS)
-        # Only `SUCCESS`: a failed or denied grant, or one with no result, stays in.
+        # Only `SUCCESS`: a failed or denied grant stays in.
         mine = f'({mine}) and not (outcome.result eq "SUCCESS" and ({types}))'
     read = await log_events.newest(ctx, mine, since, until or now, MAX_EVENTS, row)
     hidden = [name for i, (name, _) in enumerate(_COLUMNS) if i not in shown]
