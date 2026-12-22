@@ -20,12 +20,14 @@ SEEDS = Seeds(
     rule_id="rule1",
     app_id="app1",
     policy_id="passwordpolicy1",
-    origin_id="origin1",
-    event_hook_id="eventhook1",
-    inline_hook_id="inlinehook1",
-    hook_key_id="hookkey1",
-    hook_key_key_id="hookkey1-key-id",
 )
+# What the new seeds' lists answer: a decoy, then the seed. Rows are [key, name], as `select` asks.
+SEEDED = {
+    "security list-trusted-origins": ("origin", {"id": "origin1"}),
+    "hooks list-event-hooks": ("event-hook", {"id": "eventhook1"}),
+    "hooks list-inline-hooks": ("inline-hook", {"id": "inlinehook1"}),
+    "hooks list-keys": ("hook-key", {"id": "hookkey1", "keyId": "hookkey1-key-id"}),
+}
 
 
 @pytest.fixture(scope="module")
@@ -39,7 +41,10 @@ def sweep() -> Any:
 
 class Org:
     """Answers `call`: `items` by command, else an empty list; `refused` commands as Okta does
-    where a feature is off. Records the args of every call."""
+    where a feature is off; a seed lookup from `SEEDED`, unless its command is in `unseeded`.
+    Records the args of every call."""
+
+    unseeded: frozenset[str] = frozenset()
 
     def __init__(self, refusals: Any, items: dict[str, list[Any]], refused: set[str]) -> None:
         self.refusals = refusals
@@ -47,12 +52,19 @@ class Org:
         self.refused = refused
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    async def __call__(self, domain: str, command: str, args: dict[str, Any], **_: Any) -> Result:
+    async def __call__(self, domain: str, command: str, args: dict[str, Any], **kw: Any) -> Result:
         name = f"{domain} {command}"
         self.calls.append((name, args))
         if name in self.refused:
             self.refusals.codes.append("E0000015")
             return Result(False, "upstream_error", {})
+        key, _, named = str(kw.get("select")).partition(",")
+        if named == "name":
+            rows = [["decoy1", "someone's own object"]]
+            if name not in self.unseeded:
+                suffix, values = SEEDED[name]
+                rows.append([values[key], f"okta-mcp-ci-{suffix}"])
+            return Result(True, None, {"rows": rows})
         return Result(True, None, {"items": self.items.get(name, [])})
 
 
@@ -78,7 +90,6 @@ def _path(sweep: Any, domain: str, command: str) -> str:
 async def test_seeded_ids(sweep: Any, domain: str, command: str, want: str) -> None:
     org = _org(sweep)
     assert await sweep.Ids(org, SEEDS).path_values(_path(sweep, domain, command)) == [want]
-    assert org.calls == []
 
 
 @pytest.mark.parametrize(
@@ -143,6 +154,21 @@ async def test_nothing_to_read_and_a_feature_off_are_reported_not_failed(
         assert skipped[name].startswith("no id under /")
     assert "hooks get-public-key" in got["ok"]
     assert "breachedCredentialProtection" in skipped["security get-breached-credential-config"]
+
+
+async def test_a_missing_seed_fails_the_sweep_by_name_after_the_report(
+    sweep: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = tmp_path / "commands.json"
+    monkeypatch.setenv("OKTA_LIVE_REPORT", str(report))
+    org = _org(sweep)
+    org.unseeded = frozenset({"hooks list-event-hooks"})
+    with pytest.raises(AssertionError, match="seed event-hook: 0 found, expected 1"):
+        await sweep.test_every_command(org, SEEDS, org.refusals)
+    got = json.loads(report.read_text())
+    assert set(got["failed"]) == {"hooks list-event-hooks"}
+    assert "hooks get-event-hook" in got["skipped"]
+    assert "hooks get-public-key" in got["ok"]
 
 
 async def test_a_scope_the_org_does_not_grant_still_fails(sweep: Any) -> None:

@@ -45,13 +45,6 @@ class Seeds:
     rule_id: str
     app_id: str
     policy_id: str
-    origin_id: str
-    event_hook_id: str
-    inline_hook_id: str
-    hook_key_id: str
-    hook_key_key_id: str
-    """The key's `keyId`, not its `id`: `hooks get-public-key` takes this one, and Okta answers 500
-    for one it doesn't know."""
 
 
 @dataclass(frozen=True)

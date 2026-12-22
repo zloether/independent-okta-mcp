@@ -18,7 +18,7 @@ takes a key from `…/credentials/keys`). Policy history and branches exist only
 policies, so their policy is the org's first one, not the seeded password policy. A command whose
 IDs can't be found (an empty list, a list Okta refuses) is skipped and reported, not failed: the
 org has no such object. Likewise a command Okta answers with `E0000015` (the org lacks the
-feature) is reported, not failed.
+feature) is reported, not failed. A missing seed of the last five fails this sweep by name.
 
 The report (`OKTA_LIVE_REPORT`, a JSON file) holds command names, codes, counts and key names.
 Never values.
@@ -33,7 +33,7 @@ from typing import Any
 
 import pytest
 from _hygiene import redact_ids
-from _live import PAGING_SIZE, Call, Refusals, Seeds
+from _live import PAGING_SIZE, PREFIX, Call, Refusals, Seeds
 
 from okta_mcp.exec.output import REDACTED
 from okta_mcp.okta.paginate import paginate
@@ -75,6 +75,18 @@ _NOT_RUN = {
 _FATAL = ("invalid_arguments", "internal_error", "unavailable", "rate_limited", "timeout")
 _ACCESS_POLICY_ONLY = re.compile(r"/api/v1/policies/\{[^}]+\}/(history|branches)(/|$)")
 """Paths whose policy must be an `ACCESS_POLICY` one (spec)."""
+_SEEDED = {
+    "/api/v1/trustedOrigins": ("security", "list-trusted-origins", "origin", "id"),
+    "/api/v1/eventHooks": ("hooks", "list-event-hooks", "event-hook", "id"),
+    "/api/v1/inlineHooks": ("hooks", "list-inline-hooks", "inline-hook", "id"),
+    "/api/v1/hook-keys": ("hooks", "list-keys", "hook-key", "id"),
+    # No list at this path, and it takes a key's `keyId`, not its `id`: Okta answers 500 for a
+    # `keyId` it doesn't know.
+    "/api/v1/hook-keys/public": ("hooks", "list-keys", "hook-key", "keyId"),
+}
+"""Path prefix → where its seed is found: list command, name after the seed prefix, and the key
+that holds the path value. Looked up by the sweep, not by the `seeds` fixture, which stops every
+live test when one is missing: only the sweep needs these."""
 _ID_KEYS = ("id", "kid", "client_id", "type", "label", "name", "contactType")
 """Where a list item keeps the value its child path takes, tried in order after the
 placeholder's own name (`{clientId}` → `clientId`, `client_id`)."""
@@ -130,14 +142,10 @@ class Ids:
             "/api/v1/apps": seeds.app_id,
             "/api/v1/policies": seeds.policy_id,
             "/api/v1/groups/rules": seeds.rule_id,
-            "/api/v1/trustedOrigins": seeds.origin_id,
-            "/api/v1/eventHooks": seeds.event_hook_id,
-            "/api/v1/inlineHooks": seeds.inline_hook_id,
-            "/api/v1/hook-keys": seeds.hook_key_id,
-            # No list at this path, and it takes a key's `keyId`, not its `id`.
-            "/api/v1/hook-keys/public": seeds.hook_key_key_id,
         }
         self.why: str = ""
+        self.missing: dict[str, str] = {}
+        """Seeds not found, by list command: check-2 failures. Fixed text and a count only."""
 
     async def path_values(self, template: str) -> list[str] | None:
         """A value for each placeholder of `template`, in order, or None (`why` says which
@@ -150,7 +158,9 @@ class Ids:
             if not values and _ACCESS_POLICY_ONLY.match(template):
                 extra = {"type": "ACCESS_POLICY"}
                 prefix += "?type=ACCESS_POLICY"
-            if prefix not in self._cache:
+            if prefix not in self._cache and prefix in _SEEDED:
+                self._cache[prefix] = await self._seeded_id(prefix)
+            elif prefix not in self._cache:
                 self._cache[prefix] = await self._first_id(
                     prefix_template, values, m.group(1), extra
                 )
@@ -160,6 +170,18 @@ class Ids:
                 return None
             values.append(value)
         return values
+
+    async def _seeded_id(self, prefix: str) -> str | None:
+        domain, command, suffix, key = _SEEDED[prefix]
+        result = await self._call(domain, command, {}, select=f"{key},name", limit=200)
+        if not result.ok:
+            return None  # the sweep's own call of the list command reports why
+        rows = result.body.get("rows", [])
+        found = [r[0] for r in rows if r[1] == f"{PREFIX}-{suffix}" and isinstance(r[0], str)]
+        if len(found) != 1:
+            self.missing[f"{domain} {command}"] = f"seed {suffix}: {len(found)} found, expected 1"
+            return None
+        return found[0]
 
     async def _first_id(
         self, prefix_template: str, values: list[str], param: str, extra: dict[str, Any]
@@ -332,6 +354,8 @@ async def test_every_command(call: Call, seeds: Seeds, refusals: Refusals) -> No
                     sweep.secret_like.setdefault(name, []).append(path)
         if new:
             sweep.new_keys[name] = sorted(new)
+    for name, why in ids.missing.items():
+        sweep.failed.setdefault(name, why)
     _report(sweep)
     print(
         f"ran {len(sweep.ran)}, answered {len(sweep.ok)}, skipped {len(sweep.skipped)}, "
