@@ -119,6 +119,10 @@ commands:
       until:
         pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$'
         description: End, UTC; default now
+      # The handler refuses it under a field limit that hides eventType or outcome.result.
+      leave_out_token_grants:
+        type: boolean
+        description: Leave out successful OAuth token grants
     uses:
       required: [getUser, listLogEvents]
     data_classes: [audit-log, pii, risk]

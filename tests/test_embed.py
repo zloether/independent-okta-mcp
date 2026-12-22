@@ -813,6 +813,25 @@ async def test_a_timeline_takes_the_limit_decided_by_id(tmp_path: Path, needed: 
 
 
 @pytest.mark.anyio
+async def test_a_limit_decided_by_id_holds_for_leaving_out_token_grants(tmp_path: Path) -> None:
+    """Allowed until the lookup, then narrowed to hide what the option matches on."""
+    base = ("actor.id", "target.id", "published", "eventType")
+
+    async def by_id(request: AuthorizationRequest) -> Allow | None:
+        return Allow(fields=base) if request.resolved else Allow()
+
+    okta = Okta()
+    app = app_for(tmp_path, okta, Rules({"alice": [("logs", "timeline")]}, by_id))
+    args = {"user": LOGIN, "leave_out_token_grants": True}
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool("okta_logs", {"command": "timeline", "args": args})
+    assert envelope(result)["error"]["code"] == "not_found"
+    assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}"]
+    line = json.loads((tmp_path / "audit.log").read_text().splitlines()[0])
+    assert (line["event"], line["reason"]) == ("tool_denied", "provider_refused")
+
+
+@pytest.mark.anyio
 async def test_users_get_decides_a_login_by_its_id(tmp_path: Path) -> None:
     async def by_id(request: AuthorizationRequest) -> Allow | None:
         return None if request.resolved.get("user") == USER else Allow(fields=("id",))
