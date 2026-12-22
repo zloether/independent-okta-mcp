@@ -26,7 +26,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 2. Okta client & executor | 2.1–2.10 | ☑ |
 | 3. Policy & tool surface | 3.1–3.4 | ☑ |
 | 4. MCP server & auth | 4.1–4.6 | ☑ |
-| 5. Registry authoring (all domains) | 5.0–5.7 | ◐ |
+| 5. Registry authoring (all domains) | 5.0–5.8 | ◐ |
 | 6. Audit, limits, logging | 6.1–6.2 | ☑ |
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.6.0`; 8.7 whole-repo review fixes released in `0.6.0`; next 8.6 Stable) | ◐ |
@@ -393,6 +393,18 @@ plus manual dev-org smoke of each new command; V14 review (does any "normal" com
 | 5.5 | identity-providers, schemas, org-settings, realms | IdP `client_secret` scrub. Registry, fixtures, guides done; dev-org smoke and V14 done (2026-11-14; no IdPs, YubiKeys or linked objects in the trial org); **open:** V6 role for `okta.realms.read`, `okta.realmAssignments.read` (not offered by the trial org or the CI integrator org, 2026-11-22), `list-support-cases`'s role and item fields (the `{"supportCases": [...]}` wrapper the registry reads seen by the user on an org with a support contract, 2026-12-15, empty; 403 on the trial org), whether realm `search` takes more than `profile.name co`, whether Read-only Admin reads YubiKey tokens (`okta.users.read`, already in `SCOPE_ROLES`), a view path for fields the spec omits (`list-log-stream-schemas` items carry `$id`, so its view lost `id`, 2026-11-13) | ◐ |
 | 5.6 | devices, device-assurance, device-posture, device-integrations | Registry, fixtures, guides done; dev-org smoke and V14 done (2026-11-14; `get-os-accounts`: E0000015); **open:** V6 role for `okta.deviceIntegrations.read` (not offered by the trial org), the ID prefixes taken from spec examples (`guo`, `dao`, `dae`, `din`), whether Okta pages the six lists the spec declares unpaged (assurance, integrations, posture `list`, `devices get-users`, `get-os-accounts`; posture `list-defaults` does, at 50, 2026-11-13, and now follows next links), a recorded `list-defaults` fixture in place of the spec-generated one (whose built-in check has an `id`) | ◐ |
 
+### 5.8 Coverage gaps: hooks, agents, origins, features, policy history, log streams 🔒 ◐
+Design: §5.1, §6.2, §9.2 · Depends: 5.1–5.6 · Not release-blocking
+
+- [x] 29 GETs of the pinned spec: new domains `hooks` and `agent-pools`; more commands in `policies`, `security`, `org-settings`, `apps` and `logs`. Two operations excluded in the catalogue (integration secrets, branch promotion preview)
+- [x] Secrets: `scrub.yaml` `urls`, `channel.config.authScheme.value`; registry `redact` for integration `properties`; the Splunk token
+- [x] Fixtures, guides, catalogue, coverage report, okta-setup, changelog
+- [x] `/code-review` and `/security-review` (decisions log)
+- [ ] **V6, open:** the admin role for `okta.trustedOrigins.read`, `okta.eventHooks.read`, `okta.inlineHooks.read`, `okta.agentPools.read`, `okta.oauthIntegrations.read`, `okta.breachedCredentialProtection.read`, `okta.features.read`. Until checked they aren't in `SCOPE_ROLES` and `tests/live/test_commands.py` doesn't run their commands. Super Admin is enough for all but breached credentials (2026-12-22); whether less is isn't known
+- [ ] **Open, live:** `okta.breachedCredentialProtection.read` isn't offered by the deploy org (2026-12-22), so its command can't be checked there; policy history and branches need an Early Access feature that is off there; `agent-pools` `list-updates`, `get-update` and `get-update-settings`, and whether Okta sends a next link when `limitPerPoolType` cuts the list (no agents there); V14 on real integrations, trusted origins and log streams (none there). Hooks and features are done (decisions log)
+
+**Verify:** the batch checks above, plus `uv run pytest tests/registry/test_hooks_agents_features.py tests/exec/test_output.py`. No secret put in a hook's URL, header, authentication value or client secret, in an integration's `properties` or in a Splunk `token` leaves the server.
+
 ### 5.7 Full example policy ☑
 Design: §9.3 · Depends: 5.1–5.6
 - [x] `docker/policy.example.yaml` = design §9.3 example; test that it loads clean against the full registry
@@ -697,6 +709,8 @@ Design: §5.1–5.3, [T1](design/t1-tool-surface.md) · Depends: 3.3, 4.2
 
 **Problem.** Today the per-principal tool surface advertises every permitted command (filtered enum + synopsis) up front (3.3). As the registry grows across ~24 domains, that list and its synopses spend model context before any work is done — the T1 token-consciousness goal erodes as coverage grows.
 
+**Trigger.** `tests/test_tools.py` holds the full list to 50 KB (user decision, 2026-12-22; 49.7 KB with 5.8). When it fails, decide on this step before raising the number.
+
 **Idea.** An *optional* mode (config flag, e.g. `MCP_TOOL_SURFACE=eager|progressive`; eager stays the default) where the model discovers commands on demand through a small fixed set of meta-tools (e.g. a catalog tool that lists domains/commands the principal may call, and a describe tool returning one command's synopsis + argument schema) instead of enumerating every command up front. Trades upfront context for a discovery round-trip.
 
 **Invariant — discovery narrows what is *advertised*, never what is *allowed*.** The executor's policy check (2.10 / 3.2) stays the one and only gate. Both meta-tools filter by `engine.permitted(principal)` and fail closed: a command the principal can't call is absent from the catalog, and describing it returns `forbidden_by_policy` — exactly as `okta_help` does today (3.3). No command becomes callable merely because it was discovered, and no discovery path may reveal a command, argument, or value the principal isn't permitted (no cross-role leakage, same as `okta_status`).
@@ -812,6 +826,7 @@ Verify: `uv run pytest tests/policy/ tests/exec/ tests/test_tools.py tests/test_
 | Item | Design | Notes |
 |---|---|---|
 | More composite commands: batch `get-factors`/`get-enrollments` (`ids[]`), `policies get-rules` multi-ID, `--member-of` for `logs count` and `logs timeline` (a group's members: a fan-out over users) | §5.6, §7.2 | The mechanism is 9.1's; each needs its own fan-out caps; okta-skills as behavioral reference only. Login diagnosis is 9.1 |
+| `logs timeline`: an option to leave out OAuth token events (`app.oauth2*`) | §5.6 | Next in line, in a PR of its own (user, 2026-12-22). Seen live: they fill much of the 200-event cap, so an admin's timeline covered 10 days. Filter in Okta's query, so they don't count toward the cap, and say in the headline that they were left out; failed grants may be worth keeping |
 | Path B (Cross App Access / ID-JAG) | §8.4 | V2, V12 |
 | Per-bucket 429 handling, proactive slowdown | §6.5, R6 | Only if logged 429s show starvation |
 | `/metrics` | §13 | |

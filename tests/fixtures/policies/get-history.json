@@ -1,0 +1,30 @@
+{
+  "source": "generated",
+  "operation": "getPolicyHistoryEntry",
+  "body": {
+    "id": "rsb1d7xus97faIAgmti",
+    "policy": {
+      "id": "rst1d7xus97faIAgmti0",
+      "status": "ACTIVE",
+      "name": "Production Branch",
+      "description": "Current live production configuration",
+      "priority": 1,
+      "system": false,
+      "type": "ACCESS_POLICY",
+      "conditions": null,
+      "created": "2026-01-15T08:30:00.000Z",
+      "lastUpdated": "2026-04-01T10:15:30.000Z"
+    },
+    "_links": {
+      "self": {
+        "href": "https://example.okta.com/api/v1/policies/rst1d7xus97faIAgmti0/history/rsb1d7xus97faIAgmti"
+      },
+      "rules": {
+        "href": "https://example.okta.com/api/v1/policies/rst1d7xus97faIAgmti0/history/rsb1d7xus97faIAgmti/rules"
+      },
+      "rollback": {
+        "href": "https://example.okta.com/api/v1/policies/rst1d7xus97faIAgmti0/history/rsb1d7xus97faIAgmti/lifecycle/rollback"
+      }
+    }
+  }
+}

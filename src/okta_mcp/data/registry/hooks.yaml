@@ -1,0 +1,58 @@
+domain: hooks
+description: Read event hooks, inline hooks and hook signing keys (read-only).
+# A hook's channel is where Okta sends requests and how it authenticates them. Okta returns custom
+# header values, which can be credentials, and endpoint URLs, which can be ones themselves. scrub.yaml
+# redacts header values and the authentication value, and cuts `uri` and `tokenUrl` to their host.
+# Scrubbing is the second line (design §9.2), so every hook is `credential-material` too.
+commands:
+  list-event-hooks:
+    operation: listEventHooks
+    summary: List event hooks
+    args:
+      status: {query: status}
+      category: {query: category}
+    view: [id, name, status, verificationStatus, events.items, channel.config.uri]
+    data_classes: [org-config, credential-material]
+
+  get-event-hook:
+    operation: getEventHook
+    summary: Get an event hook by ID
+    args:
+      hook: {path_param: eventHookId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config, credential-material]
+
+  list-inline-hooks:
+    operation: listInlineHooks
+    summary: List inline hooks
+    args:
+      type: {query: type}
+    view: [id, name, type, status, channel.type]
+    data_classes: [org-config, credential-material]
+
+  get-inline-hook:
+    operation: getInlineHook
+    summary: Get an inline hook by ID
+    args:
+      hook: {path_param: inlineHookId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config, credential-material]
+
+  # Public halves only. Classed as every other signing key (`apps get-jwk`).
+  list-keys:
+    operation: listHookKeys
+    summary: List hook keys
+    view: [id, keyId, name, isUsed]
+    data_classes: [credential-material]
+
+  get-key:
+    operation: getHookKey
+    summary: Get a hook key by ID
+    args:
+      key: {path_param: id, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [credential-material]
+
+  get-public-key:
+    operation: getPublicKey
+    summary: The public JWK, by keyId
+    args:
+      key_id: {path_param: keyId, pattern: "^[A-Za-z0-9_-]{1,64}$"}
+    data_classes: [credential-material]

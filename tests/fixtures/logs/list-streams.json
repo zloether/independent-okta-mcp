@@ -1,0 +1,29 @@
+{
+  "source": "generated",
+  "operation": "listLogStreams",
+  "body": [
+    {
+      "id": "0oa1orqUGCIoCGNxf0g4",
+      "type": "aws_eventbridge",
+      "name": "Example AWS EventBridge",
+      "lastUpdated": "2023-03-24T21:02:43.000Z",
+      "created": "2023-03-24T21:02:43.000Z",
+      "status": "ACTIVE",
+      "settings": {
+        "accountId": "123456789012",
+        "eventSourceName": "your-event-source-name",
+        "region": "us-east-2"
+      },
+      "_links": {
+        "self": {
+          "href": "http://example.okta.com/api/v1/logStreams/0oa1orqUGCIoCGNxf0g4",
+          "method": "GET"
+        },
+        "deactivate": {
+          "href": "http://example.okta.com/api/v1/logStreams/0oa1orqUGCIoCGNxf0g4/lifecycle/deactivate",
+          "method": "POST"
+        }
+      }
+    }
+  ]
+}

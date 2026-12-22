@@ -41,11 +41,18 @@ _NARROWING = frozenset(
         ("getAllCrossAppAccessConnections", "resourceAppName"),
         ("getAllCrossAppAccessConnections", "status"),
         ("getRoleTargetsByUserIdAndRoleId", "assignmentType"),
+        ("listAgentPools", "limitPerPoolType"),
+        ("listAgentPools", "poolType"),
+        ("listAgentPoolsUpdates", "scheduled"),
+        ("listApiServiceIntegrationInstances", "type"),
         ("listAssociatedServersByTrustedType", "trusted"),
+        ("listEventHooks", "category"),
+        ("listEventHooks", "status"),
         ("listGroupPushMappings", "lastUpdated"),
         ("listGroupPushMappings", "sourceGroupId"),
         ("listGroupPushMappings", "status"),
         ("listIdentityProviders", "type"),
+        ("listInlineHooks", "type"),
         ("listLogEvents", "since"),
         ("listLogEvents", "until"),
         ("listPolicies", "type"),
@@ -522,8 +529,15 @@ def _check_shape(entry: CommandEntry, op: Operation, errors: list[str]) -> bool:
         errors.append(f"{op.operation_id} paginates (after or _links.next); set paginate")
     if not is_list and entry.paginate != "none":
         errors.append("paginate set on a single-resource command")
+    if not is_list and entry.caveat is not None:
+        errors.append("caveat set on a single-resource command")
     if not is_list and entry.unpaged_args:
         errors.append("unpaged_args set on a single-resource command")
+
+    for path in entry.redact:
+        # A path the response doesn't have would hide nothing, silently.
+        if not any(f == path or f.startswith(f"{path}.") for f in item_fields):
+            errors.append(f"redact path {path} is not in the {op.operation_id} response schema")
 
     # Items with no declared properties have nothing to view.
     if is_list and entry.view is None and item_fields:
@@ -555,6 +569,8 @@ def _check_shared_operations(domains: Mapping[str, Domain]) -> list[str]:
         names = ", ".join(f"{c.domain} {c.name}" for c in cmds)
         if len({c.sensitivity for c in cmds}) > 1:
             errors.append(f"{op_id}: {names} differ in base sensitivity")
+        if len({frozenset(c.entry.redact) for c in cmds}) > 1:
+            errors.append(f"{op_id}: {names} redact different paths")
         classifications = [_classification(c) for c in cmds]
         if len(set(classifications)) < len(classifications):
             errors.append(f"{op_id}: {names} share a classification; make variants arguments")
@@ -590,6 +606,9 @@ def _check_handler_classes(domains: Mapping[str, Domain]) -> list[str]:
                     errors.append(
                         f"{where}: uses {op_id} but lacks data classes {sorted(missing)} of {names}"
                     )
+                # A handler reads the whole object, so it would pass on what `redact` hides.
+                if hiding := [f"{x.domain} {x.name}" for x in classified if x.entry.redact]:
+                    errors.append(f"{where}: uses {op_id}, which {', '.join(hiding)} redacts")
                 # An argument can raise a simple command's sensitivity, and the handler may send
                 # that parameter: a composite on such an operation must be sensitive already.
                 raised = sorted(

@@ -12,7 +12,7 @@ An independent project: not affiliated with, endorsed by or supported by Okta, I
 
 | | |
 |---|---|
-| Done | The server, policy engine, 24 command domains, container and setup tools, tested against mocked Okta in CI |
+| Done | The server, policy engine, 26 command domains, container and setup tools, tested against mocked Okta in CI |
 | Checked against an Okta dev org | The setup script and a [runbook](https://github.com/zloether/independent-okta-mcp/blob/main/docs/runbook.md) deployment on a clean machine; most commands; OAuth sign-in and tool calls from Claude Code, the claude.ai connector and ChatGPT, with and without refresh tokens; access ending on group removal and token revocation; 429 handling; `diagnostics login-failures` on real sign-in failures; the Kubernetes example on a local cluster. Details per client: [compatibility matrix](https://github.com/zloether/independent-okta-mcp/blob/main/docs/compatibility-matrix.md) |
 | Checked nightly in CI against an Okta org | The service token with DPoP; every registry command but eight the CI org can't serve; each example role's allowed and refused calls; paging; path routing; `diagnostics login-failures` on four sign-in failures the job causes ([plan 8.2.1](https://github.com/zloether/independent-okta-mcp/blob/main/docs/implementation-plan.md)) |
 | Not yet done | `diagnostics login-failures` on IdP and threat events; commands whose scopes or features none of the available orgs offer |

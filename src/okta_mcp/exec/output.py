@@ -7,11 +7,11 @@ reason: `select`, `"*"` and `links` only ever choose from what is left.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from importlib.resources import files
 from importlib.resources.abc import Traversable
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -22,6 +22,13 @@ from okta_mcp.registry.schema import InvalidArguments
 SCRUB = files("okta_mcp") / "data" / "scrub.yaml"
 REDACTED = "[redacted]"
 WHOLE = "*"
+_Kind = Literal["any", "string", "url"]
+# Strict, so nothing after the host can be read as part of it (`https://host\\secret`).
+_ORIGIN = re.compile(
+    r"(?P<scheme>(?i:https?))://(?:(?P<user>[^/?#\\@]*)@)?"
+    r"(?P<host>(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?)(?P<rest>(?:[/?#].*)?)",
+    re.DOTALL,
+)
 
 
 class ScrubError(Exception):
@@ -40,6 +47,7 @@ class _ScrubFile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     paths: tuple[_Path, ...] = Field(min_length=1)
     strings: tuple[_Path, ...] = ()
+    urls: tuple[_Path, ...] = ()
     query_params: tuple[_Param, ...] = ()
 
 
@@ -49,6 +57,9 @@ class ScrubRules:
     """Lower-cased key chains; the value is redacted whatever its type."""
     strings: tuple[tuple[str, ...], ...] = ()
     """Lower-cased key chains; the value is redacted only if it is a string."""
+    urls: tuple[tuple[str, ...], ...] = ()
+    """Lower-cased key chains; the value is a URL that may carry a secret anywhere past its host
+    (`url_origin`)."""
     query_params: tuple[str, ...] = ()
     """Lower-cased URL query parameter names whose value is redacted in any string, at any
     key: a URL in a free-form field (System Log `debugData.url`) can carry a one-time token
@@ -87,9 +98,19 @@ class ScrubRules:
         return re.compile(rf"(?i)({sep}(?:{names}){eq})[^&#\s]*")
 
     @cached_property
-    def chains(self) -> tuple[tuple[tuple[str, ...], bool], ...]:
-        """(key chain, strings only) for every rule."""
-        return tuple((p, False) for p in self.paths) + tuple((p, True) for p in self.strings)
+    def chains(self) -> tuple[tuple[tuple[str, ...], _Kind], ...]:
+        """(key chain, kind) for every rule."""
+        return (
+            *((p, "any") for p in self.paths),
+            *((p, "string") for p in self.strings),
+            *((p, "url") for p in self.urls),
+        )
+
+    def adding(self, paths: tuple[str, ...]) -> "ScrubRules":
+        """These rules and `paths`, dotted (one command's own, `CommandEntry.redact`)."""
+        if not paths:
+            return self
+        return replace(self, paths=self.paths + tuple(tuple(p.lower().split(".")) for p in paths))
 
     @cached_property
     def starts(self) -> dict[str, tuple[int, ...]]:
@@ -111,8 +132,23 @@ def load_scrub(path: Traversable = SCRUB) -> ScrubRules:
     return ScrubRules(
         tuple(tuple(p.lower().split(".")) for p in parsed.paths),
         tuple(tuple(p.lower().split(".")) for p in parsed.strings),
+        tuple(tuple(p.lower().split(".")) for p in parsed.urls),
         tuple(p.lower() for p in parsed.query_params),
     )
+
+
+def url_origin(value: Any) -> Any:
+    """A URL cut to its scheme, host and port: the rest (user info, path, query, fragment) can
+    be the credential, as in a chat webhook's path. Anything not plainly an http(s) URL is
+    redacted whole; `None` and `""` stay, as nothing was sent to hide."""
+    if value is None or value == "":
+        return value
+    found = _ORIGIN.fullmatch(value) if isinstance(value, str) else None
+    if found is None:
+        return REDACTED
+    scheme, host, rest = found.group("scheme", "host", "rest")
+    hidden = found.group("user") is not None or rest not in ("", "/")
+    return f"{scheme}://{host}" + (f"/{REDACTED}" if hidden else rest)
 
 
 def scrub(value: Any, rules: ScrubRules) -> Any:
@@ -141,8 +177,10 @@ def _scrub(value: Any, rules: ScrubRules, partial: tuple[tuple[int, int], ...]) 
         advanced = [(c, n + 1) for c, n in partial if chains[c][0][n] == k]
         advanced += [(c, 1) for c in starts.get(k, ())]
         complete = [chains[c][1] for c, n in advanced if n == len(chains[c][0])]
-        if any(not strings_only or isinstance(v, str) for strings_only in complete):
+        if "any" in complete or ("string" in complete and isinstance(v, str)):
             out[key] = REDACTED
+        elif "url" in complete:
+            out[key] = url_origin(v)
         else:
             out[key] = _scrub(v, rules, tuple((c, n) for c, n in advanced if n < len(chains[c][0])))
     return out

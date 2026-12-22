@@ -25,14 +25,19 @@ def _commands(registry: Registry, domain: str) -> dict[str, str]:
 
 def test_commands(registry: Registry) -> None:
     logs = registry.domains["logs"].commands
-    assert set(logs) == {"list", "count", "timeline"}
+    assert set(logs) == {"list", "count", "timeline", "list-streams", "get-stream"}
     assert logs["list"].op().operation_id == "listLogEvents"
+    assert logs["list-streams"].op().operation_id == "listLogStreams"
+    assert logs["get-stream"].op().operation_id == "getLogStream"
     assert _commands(registry, "sessions") == {"get": "getSession"}
     assert _commands(registry, "security") == {
         "get-threat-insight-config": "getCurrentConfiguration",
         "get-bot-protection-config": "getBotProtectionConfiguration",
         "list-event-providers": "listSecurityEventsProviderInstances",
         "get-event-provider": "getSecurityEventsProviderInstance",
+        "get-breached-credential-config": "getBreachedCredentialProtectionConfiguration",
+        "list-trusted-origins": "listTrustedOrigins",
+        "get-trusted-origin": "getTrustedOrigin",
     }
 
 

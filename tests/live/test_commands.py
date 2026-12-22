@@ -62,6 +62,17 @@ _NOT_RUN = {
     ("realms", "list-operations"): "org doesn't offer okta.realmAssignments.read",
     ("security", "get-bot-protection-config"): "org doesn't offer okta.botProtection.read",
     ("users", "get-risk"): "org doesn't offer okta.userRisk.read",
+    # Scopes of plan 5.8, not granted on the CI org until their admin roles are checked.
+    ("agent-pools", "list"): "okta.agentPools.read not granted yet (plan 5.8)",
+    ("apps", "list-integrations"): "okta.oauthIntegrations.read not granted yet (plan 5.8)",
+    ("hooks", "list-event-hooks"): "okta.eventHooks.read not granted yet (plan 5.8)",
+    ("hooks", "list-inline-hooks"): "okta.inlineHooks.read not granted yet (plan 5.8)",
+    ("hooks", "list-keys"): "okta.inlineHooks.read not granted yet (plan 5.8)",
+    ("org-settings", "list-features"): "okta.features.read not granted yet (plan 5.8)",
+    ("security", "get-breached-credential-config"): (
+        "okta.breachedCredentialProtection.read not granted yet (plan 5.8)"
+    ),
+    ("security", "list-trusted-origins"): "okta.trustedOrigins.read not granted yet (plan 5.8)",
 }
 # A failure here is the harness's or the config's, not the org's: it fails check 2.
 _FATAL = ("invalid_arguments", "internal_error", "unavailable", "rate_limited", "timeout")
@@ -153,6 +164,10 @@ class Ids:
         first = items[0] if items else None
         if not isinstance(first, dict):
             return None
+        branch = first.get("branchInformation")  # pyright: ignore[reportUnknownMemberType]
+        if param == "branchId" and isinstance(branch, dict):
+            # A listed branch's own `id` is the policy's (a branch rule's is the rule's).
+            first = branch  # pyright: ignore[reportUnknownVariableType]
         for key in (param, _snake(param), *_ID_KEYS):
             value = first.get(key)  # pyright: ignore[reportUnknownMemberType]
             if isinstance(value, str) and value:

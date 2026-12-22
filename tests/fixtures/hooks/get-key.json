@@ -1,0 +1,12 @@
+{
+  "source": "generated",
+  "operation": "getHookKey",
+  "body": {
+    "id": "HKY1p7jWLndGQV9M60g4",
+    "keyId": "7fbc27fd-e3df-4522-86bf-1930110256ad",
+    "name": "My new key",
+    "created": "2022-08-31T18:09:58.000Z",
+    "lastUpdated": "2022-08-31T18:09:58.000Z",
+    "isUsed": "false"
+  }
+}

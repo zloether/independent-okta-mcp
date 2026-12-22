@@ -7,11 +7,11 @@ the registry and the pinned spec 2026.42.1. Do not edit; rerun the script.
 
 | Kind | Commands | Done |
 |---|---|---|
-| simple | 168 | 167 |
+| simple | 197 | 196 |
 | resolved | 29 | 29 |
 | composite (post-v1) | 4 | — |
-| excluded | 6 | — |
-| **total** | **207** | **196** |
+| excluded | 8 | — |
+| **total** | **238** | **225** |
 
 Gotcha endpoints (record a fixture): 6, 1 to do
 
@@ -19,8 +19,9 @@ Gotcha endpoints (record a fixture): 6, 1 to do
 
 | Domain | Catalogue | Simple | Resolved | Composite | Excluded | Done | To do |
 |---|---|---|---|---|---|---|---|
+| agent-pools | 4 | 4 | 0 | 0 | 0 | 4 | 0 |
 | api-tokens | 2 | 2 | 0 | 0 | 0 | 2 | 0 |
-| apps | 31 | 30 | 0 | 1 | 0 | 29 | 1 |
+| apps | 34 | 32 | 0 | 1 | 1 | 31 | 1 |
 | attack-protection | 2 | 2 | 0 | 0 | 0 | 2 | 0 |
 | authenticators | 6 | 6 | 0 | 0 | 0 | 6 | 0 |
 | authorization-servers | 18 | 18 | 0 | 0 | 0 | 18 | 0 |
@@ -30,16 +31,17 @@ Gotcha endpoints (record a fixture): 6, 1 to do
 | device-posture | 3 | 3 | 0 | 0 | 0 | 3 | 0 |
 | devices | 5 | 5 | 0 | 0 | 0 | 5 | 0 |
 | groups | 12 | 12 | 0 | 0 | 0 | 12 | 0 |
+| hooks | 7 | 7 | 0 | 0 | 0 | 7 | 0 |
 | iam | 20 | 20 | 0 | 0 | 0 | 20 | 0 |
 | identity-providers | 12 | 12 | 0 | 0 | 0 | 12 | 0 |
-| logs | 4 | 1 | 0 | 3 | 0 | 1 | 0 |
+| logs | 6 | 3 | 0 | 3 | 0 | 3 | 0 |
 | network-zones | 2 | 2 | 0 | 0 | 0 | 2 | 0 |
 | oauth-client-roles | 4 | 4 | 0 | 0 | 0 | 4 | 0 |
-| org-settings | 14 | 13 | 0 | 0 | 1 | 13 | 0 |
-| policies | 6 | 6 | 0 | 0 | 0 | 6 | 0 |
+| org-settings | 18 | 17 | 0 | 0 | 1 | 17 | 0 |
+| policies | 14 | 13 | 0 | 0 | 1 | 13 | 0 |
 | realms | 5 | 5 | 0 | 0 | 0 | 5 | 0 |
 | schemas | 13 | 13 | 0 | 0 | 0 | 13 | 0 |
-| security | 6 | 4 | 0 | 0 | 2 | 4 | 0 |
+| security | 9 | 7 | 0 | 0 | 2 | 7 | 0 |
 | sessions | 1 | 1 | 0 | 0 | 0 | 1 | 0 |
 | users | 35 | 3 | 29 | 0 | 3 | 32 | 0 |
 
@@ -51,19 +53,16 @@ Gotcha endpoints (record a fixture): 6, 1 to do
 
 None.
 
-## Spec GET operations not in the catalogue or registry (117 of 319)
+## Spec GET operations not in the catalogue or registry (86 of 319)
 
 | Tag | Operations |
 |---|---|
-| AgentPools | `getAgentPoolsUpdateInstance`, `getAgentPoolsUpdateSettings`, `listAgentPools`, `listAgentPoolsUpdates` |
-| ApiServiceIntegrations | `getApiServiceIntegrationInstance`, `listApiServiceIntegrationInstanceSecrets`, `listApiServiceIntegrationInstances` |
 | Application | `getApplicationsCsvExport`, `listAppTypeUsage`, `listApplicationsBySearch` |
 | ApplicationXAAConfiguration | `getXAAResourceServer` |
 | AssociatedDomainCustomizations | `getAllWellKnownURIs`, `getAppleAppSiteAssociationWellKnownURI`, `getAssetLinksWellKnownURI`, `getBrandWellKnownURI`, `getRootBrandWellKnownURI`, `getWebAuthnWellKnownURI` |
 | Authenticator | `getWellKnownAppAuthenticatorConfiguration` |
 | AuthenticatorGroup | `getAuthenticatorGroup`, `listAuthenticatorGroups` |
 | Brands | `getBrand`, `listBrandDomains`, `listBrands` |
-| BreachedCredentialProtection | `getBreachedCredentialProtectionConfiguration` |
 | CAPTCHA | `getCaptchaInstance`, `listCaptchaInstances` |
 | CertificateAuthority | `getCertificateAuthority`, `getCertificateAuthorityCertificate`, `getCertificateAuthorityCertificateFile`, `getRegistrationAuthority`, `listCertificateAuthorities`, `listCertificateAuthorityCertificates`, `listRegistrationAuthorities` |
 | CertificateAuthorityToScopeMapping | `listCertificateAuthoritiesForScope` |
@@ -76,17 +75,11 @@ None.
 | DisasterRecovery | `getDRStatus`, `getDRStatusForDomain` |
 | EmailDomain | `getEmailDomain`, `listEmailDomains` |
 | EmailServer | `getEmailServer`, `listEmailServers` |
-| EventHook | `getEventHook`, `listEventHooks` |
-| Feature | `getFeature`, `listFeatureDependencies`, `listFeatureDependents`, `listFeatures` |
-| HookKey | `getHookKey`, `getPublicKey`, `listHookKeys` |
 | IdentitySource | `getIdentitySourceGroup`, `getIdentitySourceGroupMemberships`, `getIdentitySourceSession`, `getIdentitySourceUser`, `listIdentitySourceSessions` |
-| InlineHook | `getInlineHook`, `listInlineHooks` |
-| LogStream | `getLogStream`, `listLogStreams` |
 | OktaApplicationSettings | `getFirstPartyAppSettings` |
 | OktaManagedUserAccount | `getOktaManagedUserAccount`, `listOktaManagedUserAccounts` |
 | OrgSettingMetadata | `getWellknownOrgMetadata` |
 | Policy | `listPolicyApps` |
-| PolicyBranch | `getPolicyBranch`, `getPolicyBranchRule`, `getPolicyHistoryEntry`, `listPolicyBranchRules`, `listPolicyBranches`, `listPolicyHistory`, `listPolicyHistoryBranchRules`, `previewPolicyBranchPromotion` |
 | PrincipalRateLimit | `getPrincipalRateLimitEntity`, `listPrincipalRateLimitEntities` |
 | ProximityProvider | `getByProximityProviderType`, `listProximityProviderTypes` |
 | PushProvider | `getPushProvider`, `listPushProviders` |
@@ -95,5 +88,4 @@ None.
 | ServiceAccount | `getAppServiceAccount`, `listAppServiceAccounts` |
 | Template | `getSmsTemplate`, `listSmsTemplates` |
 | Themes | `getBrandTheme`, `listBrandThemes` |
-| TrustedOrigin | `getTrustedOrigin`, `listTrustedOrigins` |
 | WebAuthnPreregistration | `listWebAuthnPreregistrationFactors` |

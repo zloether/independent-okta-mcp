@@ -1,0 +1,81 @@
+{
+  "source": "generated",
+  "operation": "listPolicyBranches",
+  "body": [
+    {
+      "id": "rst1d7xus97faIAgmti0",
+      "status": "ACTIVE",
+      "name": "Production Branch",
+      "description": "Current live production configuration",
+      "priority": 1,
+      "system": false,
+      "type": "ACCESS_POLICY",
+      "conditions": null,
+      "created": "2026-01-15T08:30:00.000Z",
+      "lastUpdated": "2026-04-01T10:15:30.000Z",
+      "branchInformation": {
+        "id": "rsb1d7xus97faIAgmti",
+        "status": "LIVE",
+        "comments": "Main production branch"
+      },
+      "_links": {
+        "self": {
+          "href": "https://example.okta.com/api/v1/policies/rst1d7xus97faIAgmti0/branches/rsb1d7xus97faIAgmti"
+        },
+        "rules": {
+          "href": "https://example.okta.com/api/v1/policies/rst1d7xus97faIAgmti0/branches/rsb1d7xus97faIAgmti/rules"
+        }
+      }
+    },
+    {
+      "id": "rst2k8pqr14hbJCnzuj0",
+      "status": "ACTIVE",
+      "name": "Q2 Security Updates",
+      "description": "Testing stricter authentication requirements for Q2 2026",
+      "priority": 1,
+      "system": false,
+      "type": "ACCESS_POLICY",
+      "conditions": null,
+      "created": "2026-04-01T10:15:30.000Z",
+      "lastUpdated": "2026-04-15T14:22:45.000Z",
+      "branchInformation": {
+        "id": "rsb2k8pqr14hbJCnzuj",
+        "status": "STAGED",
+        "comments": "Approved by security team for staging"
+      },
+      "_links": {
+        "self": {
+          "href": "https://example.okta.com/api/v1/policies/rst2k8pqr14hbJCnzuj0/branches/rsb2k8pqr14hbJCnzuj"
+        },
+        "rules": {
+          "href": "https://example.okta.com/api/v1/policies/rst2k8pqr14hbJCnzuj0/branches/rsb2k8pqr14hbJCnzuj/rules"
+        }
+      }
+    },
+    {
+      "id": "rst3m9wxy25icKDo0vk1",
+      "status": "ACTIVE",
+      "name": "MFA Pilot Test",
+      "description": "Testing enhanced MFA requirements for pilot users",
+      "priority": 1,
+      "system": false,
+      "type": "ACCESS_POLICY",
+      "conditions": null,
+      "created": "2026-03-10T09:00:00.000Z",
+      "lastUpdated": "2026-03-25T16:45:00.000Z",
+      "branchInformation": {
+        "id": "rsb3m9wxy25icKDo0vk",
+        "status": "DRAFT",
+        "comments": "Pilot completed successfully"
+      },
+      "_links": {
+        "self": {
+          "href": "https://example.okta.com/api/v1/policies/rst3m9wxy25icKDo0vk1/branches/rsb3m9wxy25icKDo0vk"
+        },
+        "rules": {
+          "href": "https://example.okta.com/api/v1/policies/rst3m9wxy25icKDo0vk1/branches/rsb3m9wxy25icKDo0vk/rules"
+        }
+      }
+    }
+  ]
+}

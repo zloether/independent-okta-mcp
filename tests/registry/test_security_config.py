@@ -24,6 +24,13 @@ def test_commands(registry: Registry) -> None:
         "get-rule": "getPolicyRule",
         "list-mappings": "listPolicyMappings",
         "get-mapping": "getPolicyMapping",
+        "list-history": "listPolicyHistory",
+        "get-history": "getPolicyHistoryEntry",
+        "get-history-rules": "listPolicyHistoryBranchRules",
+        "list-branches": "listPolicyBranches",
+        "get-branch": "getPolicyBranch",
+        "get-branch-rules": "listPolicyBranchRules",
+        "get-branch-rule": "getPolicyBranchRule",
     }
     assert _commands(registry, "authenticators") == {
         "list": "listAuthenticators",

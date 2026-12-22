@@ -1,6 +1,7 @@
 domain: security
-description: Read ThreatInsight, bot protection and security events provider settings (read-only).
-# All org configuration. Security events providers hold an issuer and a JWKS or well-known URL
+description: Read ThreatInsight, bot and breached-credential protection, events providers and trusted origins (read-only).
+# All org configuration. A trusted origin is a public web origin allowed for CORS, redirects or
+# iframes. Security events providers hold an issuer and a JWKS or well-known URL
 # (public endpoints), no secrets. Provider IDs' prefix isn't documented, so only the character
 # set is fixed. The SSF stream commands are excluded (docs/coverage/catalogue.yaml): Okta shows a
 # client only the streams it created, and the read-only service app creates none.
@@ -26,4 +27,29 @@ commands:
     summary: Get an events provider by ID
     args:
       provider: {path_param: securityEventProviderId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  get-breached-credential-config:
+    operation: getBreachedCredentialProtectionConfiguration
+    summary: Breached-password protection
+    data_classes: [org-config]
+
+  list-trusted-origins:
+    operation: listTrustedOrigins
+    summary: List trusted origins
+    args:
+      q: {query: q, arg_rule: {reviewed: "prefix of the name or origin, both returned"}}
+      filter: {query: filter, arg_rule: {reviewed: "spec: filters by name, origin, status or scope type, all returned"}}
+    paginate: link
+    page_size: 200
+    # Whether Okta pages `q` is unverified; treated as unpaged so a cut is reported, not silent.
+    unpaged_args: [q]
+    view: [id, name, origin, status, scopes]
+    data_classes: [org-config]
+
+  get-trusted-origin:
+    operation: getTrustedOrigin
+    summary: Get a trusted origin by ID
+    args:
+      origin: {path_param: trustedOriginId, pattern: "^[A-Za-z0-9]{1,64}$"}
     data_classes: [org-config]

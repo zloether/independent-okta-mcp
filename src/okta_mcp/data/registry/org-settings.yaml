@@ -1,5 +1,5 @@
 domain: org-settings
-description: Read org settings, contacts, Okta Support access and YubiKey tokens (read-only).
+description: Read org settings, features, contacts, Okta Support access and YubiKey tokens (read-only).
 # Org profile, CAPTCHA, preferences and the org-wide flags are org configuration. The billing
 # and technical contacts and Okta Support access are sensitive (design §9.2: org contacts,
 # support cases): who answers for the org, and whether Okta Support may sign in to it as an
@@ -90,3 +90,33 @@ commands:
     args:
       token: {path_param: tokenId, pattern: "^[A-Za-z0-9]{1,64}$"}
     data_classes: [mfa-state, pii]
+
+  # Self-service Early Access and Beta features, on or off.
+  list-features:
+    operation: listFeatures
+    summary: Self-service features
+    view: [id, name, status, stage.value]
+    data_classes: [org-config]
+
+  get-feature:
+    operation: getFeature
+    summary: One feature
+    args:
+      feature: {path_param: featureId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  list-feature-dependencies:
+    operation: listFeatureDependencies
+    summary: Features one needs
+    args:
+      feature: {path_param: featureId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    view: [id, name, status, stage.value]
+    data_classes: [org-config]
+
+  list-feature-dependents:
+    operation: listFeatureDependents
+    summary: Features that need it
+    args:
+      feature: {path_param: featureId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    view: [id, name, status, stage.value]
+    data_classes: [org-config]

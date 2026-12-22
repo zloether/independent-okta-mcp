@@ -1,0 +1,60 @@
+{
+  "source": "generated",
+  "operation": "getEventHook",
+  "body": {
+    "id": "who8vt36qfNpCGz9H1e6",
+    "status": "ACTIVE",
+    "verificationStatus": "VERIFIED",
+    "name": "Event Hook Test",
+    "description": null,
+    "created": "2023-07-07T13:41:56.000Z",
+    "createdBy": "00u7xut94qEWYx5ss1e5",
+    "lastUpdated": "2023-07-07T13:43:03.000Z",
+    "events": {
+      "type": "EVENT_TYPE",
+      "items": [
+        "group.user_membership.add"
+      ],
+      "filter": null
+    },
+    "channel": {
+      "type": "HTTP",
+      "version": "1.0.0",
+      "config": {
+        "uri": "https://host-1.example.com/userAdded",
+        "headers": [
+          {
+            "key": "X-Other-Header",
+            "value": "my-header-value"
+          }
+        ],
+        "method": "POST",
+        "authScheme": {
+          "type": "HEADER",
+          "key": "authorization"
+        }
+      }
+    },
+    "_links": {
+      "self": {
+        "href": "https://example.com/api/v1/eventHooks/who8tsqyrhCdmetzx1e6"
+      },
+      "verify": {
+        "href": "https://example.com/api/v1/eventHooks/who8tsqyrhCdmetzx1e6/lifecycle/verify",
+        "hints": {
+          "allow": [
+            "POST"
+          ]
+        }
+      },
+      "deactivate": {
+        "href": "https://example.com/api/v1/eventHooks/who8tsqyrhCdmetzx1e6/lifecycle/deactivate",
+        "hints": {
+          "allow": [
+            "POST"
+          ]
+        }
+      }
+    }
+  }
+}

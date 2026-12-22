@@ -22,12 +22,15 @@ from okta_mcp.exec.executor import (
     Failure,
     Success,
 )
+from okta_mcp.exec.resolve import UserResolver
 from okta_mcp.okta.client import OktaClient, new_http_client
 from okta_mcp.okta.token import ServiceToken
 from okta_mcp.policy.engine import Engine
 from okta_mcp.policy.loader import build_policy
-from okta_mcp.registry.loader import Domain, Registry
+from okta_mcp.registry.loader import Domain, Registry, load_registry
 from okta_mcp.registry.schema import help_text
+from okta_mcp.registry.spec import Operation, load_spec
+from okta_mcp.resources import Resources
 from okta_mcp.tools import NO_ROLES, Text, Tools
 
 ORG = "https://example.okta.com"
@@ -98,6 +101,7 @@ def build(
     guides: frozenset[str] = frozenset(),
     roles: dict[str, Any] | None = None,
     org_url: str | None = ORG,
+    get_user: Operation | None = None,
 ) -> Tools:
     client = OktaClient(
         new_http_client(httpx2.MockTransport(okta)),
@@ -114,7 +118,7 @@ def build(
         engine=engine,
         client=client,
         cursors=Cursors(bytes(range(32))),
-        resolver=None,
+        resolver=UserResolver(client, ORG, get_user) if get_user else None,
         org_url=ORG,
         default_limit=50,
         max_items=1000,
@@ -512,3 +516,43 @@ def test_a_view_column_holding_a_returned_field_counts_as_returned(
     out = build(registry, okta, roles=roles).help(who(READERS), "okta_groups", "list")
     assert isinstance(out, Text)
     assert "Default view: (none) (null under your field limit: id,type,profile.name)" in out.text
+
+
+# --- size ---------------------------------------------------------------------------------
+
+TOOL_LIST_MAX = 50_000
+"""Bytes of compact JSON (T1 D1; user decision, 2026-12-22). Clients put the list in the model's
+context: at the limit, decide on progressive discovery (plan 10.1) before raising it."""
+
+
+def test_the_full_tool_list_fits_its_budget() -> None:
+    spec = load_spec()
+    full = load_registry(spec)
+    every = frozenset(
+        s
+        for d in full.domains.values()
+        for c in d.commands.values()
+        for scope_set in c.scope_sets
+        for s in scope_set
+    )
+    everything = {
+        "groups": [READERS],
+        "allow": {"*": ["*"]},
+        "include_sensitive": ["*"],
+        "search_attributes": ["*"],
+    }
+    roles_doc = {"version": 1, "roles": {"all": everything}}
+    tools = build(
+        full,
+        Okta(),
+        scopes=every,
+        roles={"all": everything},
+        get_user=spec.operations["getUser"],
+        # The shipped guides add a line to each tool, as in `server.py`.
+        guides=Resources(full, Engine(build_policy(roles_doc, full), full, every)).guides,
+    )
+    listed = tools.list_tools(who(READERS))
+    assert len(listed) == len(full.domains) + 2
+    dumped = [t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in listed]
+    size = len(json.dumps(dumped, separators=(",", ":")).encode())
+    assert size <= TOOL_LIST_MAX, f"the tool list is {size} bytes"

@@ -355,7 +355,7 @@ def test_terraform_zones_may_be_created_in_the_same_apply() -> None:
 
 
 # Scopes the registry uses whose narrowest admin role hasn't been checked against an org yet
-# (plans 5.1 to 5.6). The setup script refuses them, so their commands stay unavailable
+# (plans 5.1 to 5.8). The setup script refuses them, so their commands stay unavailable
 # until a live check adds each to SCOPE_ROLES and is removed from here.
 UNVERIFIED_SCOPES = {
     # Not offered by the trial org used for the 2026-11-13 checks.
@@ -364,6 +364,14 @@ UNVERIFIED_SCOPES = {
     "okta.realms.read",
     "okta.realmAssignments.read",
     "okta.deviceIntegrations.read",
+    # Added 2026-12-22 (plan 5.8), not checked on any org.
+    "okta.trustedOrigins.read",
+    "okta.eventHooks.read",
+    "okta.inlineHooks.read",
+    "okta.agentPools.read",
+    "okta.oauthIntegrations.read",
+    "okta.breachedCredentialProtection.read",
+    "okta.features.read",
 }
 
 

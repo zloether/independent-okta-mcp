@@ -6,6 +6,9 @@ description: Read Okta policies, their rules and app mappings (read-only).
 # group, user and zone IDs, and rule actions. No secrets in the pinned spec's schemas.
 # Not exposed: `resourceId` on list (an authorization-server reference whose effect on other
 # policy types the spec doesn't say).
+# History and branches: Okta offers both only for `ACCESS_POLICY` policies (Early Access, Identity
+# Engine). Their rules are what `get-rules` returns, at another time or not yet live. The GET that
+# previews a promotion needs okta.policies.manage, so it is excluded (catalogue).
 commands:
   list:
     operation: listPolicies
@@ -67,4 +70,63 @@ commands:
     args:
       policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
       mapping: {path_param: mappingId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  list-history:
+    operation: listPolicyHistory
+    summary: Earlier live versions of a policy
+    args:
+      policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    view: [id, policy.name, policy.status, policy.lastUpdated]
+    data_classes: [org-config]
+
+  get-history:
+    operation: getPolicyHistoryEntry
+    summary: One earlier version
+    args:
+      policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      branch: {path_param: branchId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  get-history-rules:
+    operation: listPolicyHistoryBranchRules
+    summary: Its rules then
+    args:
+      policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      branch: {path_param: branchId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    view: [id, name, type, status, priority, system]
+    data_classes: [org-config]
+
+  list-branches:
+    operation: listPolicyBranches
+    summary: Live, staged and draft branches
+    args:
+      policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    view: [branchInformation.id, branchInformation.status, name, status, lastUpdated]
+    data_classes: [org-config]
+
+  get-branch:
+    operation: getPolicyBranch
+    summary: One branch of a policy
+    args:
+      policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      branch: {path_param: branchId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  get-branch-rules:
+    operation: listPolicyBranchRules
+    summary: Rules of a branch
+    args:
+      policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      branch: {path_param: branchId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    view: [id, name, type, status, priority, system]
+    data_classes: [org-config]
+
+  get-branch-rule:
+    operation: getPolicyBranchRule
+    summary: One branch rule
+    args:
+      policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      branch: {path_param: branchId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      rule: {path_param: ruleId, pattern: "^[A-Za-z0-9]{1,64}$"}
     data_classes: [org-config]
