@@ -372,7 +372,7 @@ async def test_not_assigned_lists_the_groups_that_would_grant_it(ex: Executor, o
     org.rules = [
         rule(1, [2], "INACTIVE"),
         rule(2, [3, 9], users={"exclude": [UID]}),
-        rule(3, [3], groups={"exclude": [gid(7)]}),
+        rule(3, [3]),
         rule(4, [9]),
     ]
     out = await call(ex)
@@ -381,10 +381,7 @@ async def test_not_assigned_lists_the_groups_that_would_grant_it(ex: Executor, o
     assert "assignment" not in out and "paths" not in out
     # A group an active rule fills comes first.
     assert [w["group"]["id"] for w in out["would_grant"]] == [gid(3), gid(1), gid(2)]
-    assert [r.get("excludes") for r in out["would_grant"][0]["rules"]] == [
-        "the user",
-        "a group the user is in",
-    ]
+    assert [r.get("excludes_user") for r in out["would_grant"][0]["rules"]] == [True, None]
     assert out["would_grant"][2]["rules"][0]["status"] == "INACTIVE"
 
 
@@ -414,6 +411,45 @@ async def test_implicit_assignment_is_not_read_as_no_access(ex: Executor, org: O
     assert out["access"] == "implicit"
     assert "can't be told" in out["headline"]
     assert [w["group"]["id"] for w in out["would_grant"]] == [gid(1)]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name", ["okta_enduser", "saasure"])
+async def test_okta_s_own_apps_are_not_read_as_no_access(ex: Executor, org: Org, name: str) -> None:
+    # Live: the Okta Dashboard has no assignments and implicitAssignment false.
+    org.apps[0] |= {"name": name, "settings": {"implicitAssignment": False}}
+    out = await call(ex)
+    assert out["access"] == "managed_by_okta"
+    assert "can't be told" in out["headline"]
+    org.assign("USER")
+    out = await call(ex)
+    assert out["access"] == "assigned"
+    assert any("by admin role" in n for n in out["notes"])
+
+
+@pytest.mark.anyio
+async def test_a_catalog_app_named_like_okta_s_is_assigned_as_any_other(
+    ex: Executor, org: Org
+) -> None:
+    org.apps[0]["name"] = "okta_org2org"
+    assert (await call(ex))["access"] == "not_assigned"
+
+
+@pytest.mark.anyio
+async def test_a_service_app_has_no_users(ex: Executor, org: Org) -> None:
+    org.apps[0]["settings"] = {"oauthClient": {"application_type": "service"}}
+    org.app_groups = [group(1)]
+    out = await call(ex)
+    assert not any("should give the app" in n for n in out["notes"])
+    assert out["access"] == "service_app"
+    assert out["headline"].startswith("An API service app")
+
+
+@pytest.mark.anyio
+async def test_a_hidden_icon_matters_only_to_an_assigned_user(ex: Executor, org: Org) -> None:
+    org.apps[0]["visibility"] = {"hide": {"web": True}}
+    out = await call(ex)
+    assert not any(c["check"] == "dashboard_icon" for c in out["checks"])
 
 
 # --- what couldn't be read ---------------------------------------------------------------
@@ -540,3 +576,34 @@ async def test_a_large_result_is_capped_and_trimmed_to_fit(
     assert len(out["would_grant"]) < 20
     assert out["would_grant_total"] == 99
     assert out["headline"].startswith("Not assigned")
+
+
+@pytest.mark.anyio
+async def test_cut_lists_say_how_many_there_are(
+    registry: Registry, spec: SpecIndex, org: Org
+) -> None:
+    org.user_groups = org.app_groups = [group(n) for n in range(1, 31)]
+    for size in (65536, 4096):
+        out = await call(make(registry, spec, org, max_bytes=size))
+        assert out["in_granting_groups_total"] == 30
+    org.assign("USER")
+    for size in (65536, 4096):
+        out = await call(make(registry, spec, org, max_bytes=size))
+        assert out["paths_total"] == 31
+
+
+@pytest.mark.anyio
+async def test_the_verdict_survives_the_smallest_limit(
+    registry: Registry, spec: SpecIndex, org: Org
+) -> None:
+    def broken(request: httpx2.Request) -> httpx2.Response | None:
+        if request.url.path.endswith(("/groups", POLICY)):
+            return httpx2.Response(500, json={"errorCode": "E0000009", "errorSummary": "x" * 600})
+        return None
+
+    org.assign("USER")
+    org.override = broken
+    out = await call(make(registry, spec, org, max_bytes=1024))
+    assert out["headline"].startswith("Assigned directly") and out["access"] == "assigned"
+    assert out["skipped"] == ["app_groups", "sign_on_policy", "user_groups"]
+    assert out["trimmed"] is True and out["complete"] is False

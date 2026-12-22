@@ -20,7 +20,7 @@ list was read whole. Only the assignment's own failure fails the call.
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Mapping, Set
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
 
 import anyio
@@ -51,6 +51,22 @@ _MEMBERSHIPS_CHECKED = 10
 """Granting groups whose rules are looked up: one request each."""
 _BUDGET_SHARE = 0.85
 """Of `max_bytes`, what the result may fill, leaving room for the envelope and escaping."""
+
+_OKTA_APPS = frozenset(
+    {
+        "flow",
+        "okta_browser_plugin",
+        "okta_enduser",
+        "okta_flow_sso",
+        "okta_iga_reviewer",
+        "okta_oin_submission_tester_app",
+        "saasure",
+    }
+)
+"""Type names of Okta's own apps (`saasure` is the Admin Console), as seen live. Okta decides who
+has them (everyone the dashboard, admins the Admin Console), and nothing on the app says so:
+`implicitAssignment` is false and there may be no assignments. Listed by name, since catalog apps
+that are assigned as any other also start with `okta_` (`okta_org2org`)."""
 
 _USER_OK = frozenset({"ACTIVE", "PASSWORD_EXPIRED", "RECOVERY"})
 """User statuses that don't take an app away (signing in may need a password change first)."""
@@ -159,24 +175,24 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         if not whole:
             unread.add("group_membership")
         if len(common) > _GROUPS_SHOWN:
-            result["granting_groups_total"] = len(common)
+            result["paths_total"] = len(result["paths"]) - _GROUPS_SHOWN + len(common)
     else:
-        result["access"] = "implicit" if implicit else "not_assigned"
+        result["access"] = _unassigned(app, implicit)
         if common:
             result["in_granting_groups"] = [_group(mine[g]) for g in common[:_GROUPS_SHOWN]]
+            if len(common) > _GROUPS_SHOWN:
+                result["in_granting_groups_total"] = len(common)
         others = [granting[g] for g in granting if g not in mine]
         # Without the user's whole group list, a group not in it may still be the user's.
         name = "app_groups" if "user_groups" in unread else "would_grant"
-        if not await _would_grant(ctx, uid, mine.keys(), others, name, result, skipped):
+        if not await _would_grant(ctx, uid, others, name, result, skipped):
             unread.add("group_rules")
     result["checks"] = _checks(user, app, record)
     if skipped:
         result["skipped"] = skipped
     result["complete"] = not unread
     groups_read = not unread & {"user_groups", "app_groups"}
-    result["headline"] = _headline(
-        result, assigned, common, len(granting), implicit=implicit, groups_read=groups_read
-    )
+    result["headline"] = _headline(result, assigned, common, len(granting), groups_read=groups_read)
     result["notes"] = _notes(result)
     return _fit(result, ctx.max_bytes)
 
@@ -317,7 +333,6 @@ async def _paths(
 async def _would_grant(
     ctx: Context,
     uid: str,
-    member_of: Set[str],
     groups: list[dict[str, Any]],
     name: str,
     result: dict[str, Any],
@@ -347,9 +362,8 @@ async def _would_grant(
         for raw in map(as_dict, found[0]):
             row = _rule(raw)
             if uid in str_ids(at(raw, "conditions.people.users.exclude")):
-                row["excludes"] = "the user"
-            elif member_of & set(str_ids(at(raw, "conditions.people.groups.exclude"))):
-                row["excludes"] = "a group the user is in"
+                # Not `people.groups.exclude`: the spec says Okta doesn't support it yet.
+                row["excludes_user"] = True
             for g in dict.fromkeys(str_ids(at(raw, "actions.assignUserToGroups.groupIds"))):
                 rules.setdefault(g, []).append(row)
 
@@ -440,13 +454,13 @@ def _checks(
         status = str_of(assigned.get("status"))
         ok, meaning = _ASSIGNMENT.get(status, (None, "a status this server doesn't know"))
         rows.append(_check("assignment_status", status, ok, meaning))
-    if at(app, "visibility.hide.web") is True:
+    if assigned is not None and at(app, "visibility.hide.web") is True:
         rows.append(
             _check(
                 "dashboard_icon",
                 "hidden",
                 None,
-                "the app's icon is hidden on the Okta dashboard, so an assigned user won't see it",
+                "the app's icon is hidden on the Okta dashboard, so the user won't see it there",
             )
         )
     return rows
@@ -459,13 +473,21 @@ def _check(name: str, actual: str, ok: bool | None, note: str | None) -> dict[st
     return row | ({"note": note} if note else {})
 
 
+def _unassigned(app: Mapping[str, Any], implicit: bool) -> str:
+    """`access` for a user with no assignment: `not_assigned` only where that means no access."""
+    if at(app, "settings.oauthClient.application_type") == "service":
+        return "service_app"
+    if app.get("name") in _OKTA_APPS:
+        return "managed_by_okta"
+    return "implicit" if implicit else "not_assigned"
+
+
 def _headline(
     result: Mapping[str, Any],
     assigned: Mapping[str, Any] | None,
     common: list[str],
     app_groups: int,
     *,
-    implicit: bool,
     groups_read: bool,
 ) -> str:
     """The server's own words and counts only: no name an admin or user chose."""
@@ -484,7 +506,14 @@ def _headline(
             head = "Assigned through a group"
         if not groups_read:
             head += "; the group lists weren't fully read, so other groups may grant it too"
-    elif implicit:
+    elif result["access"] == "service_app":
+        head = "An API service app: it has no user sign-in, so users don't get access to it"
+    elif result["access"] == "managed_by_okta":
+        head = (
+            "Not assigned, but this is one of Okta's own apps, which Okta can open to users "
+            "without an assignment: whether it does for this user can't be told"
+        )
+    elif result["access"] == "implicit":
         head = (
             "Not assigned, but the app uses implicit assignment, which Okta bases on role or "
             "group membership: whether it covers this user can't be told"
@@ -517,6 +546,11 @@ def _notes(result: Mapping[str, Any]) -> list[str]:
             "no_rule_found: no group rule manages the membership, so it was probably added by "
             "hand or through the API; Okta answers the same when the org has no group rules."
         )
+    if at(result, "app.type") in _OKTA_APPS:
+        notes.append(
+            "Okta manages who has its own apps, such as the Admin Console by admin role: look "
+            "there, not only at assignments, to change it."
+        )
     if len(paths) > 1:
         notes.append("Every path must be removed to take the app away.")
     if result.get("would_grant"):
@@ -526,14 +560,14 @@ def _notes(result: Mapping[str, Any]) -> list[str]:
             "app, not in Okta."
         )
         blocked = {c["check"] for c in result["checks"] if c["result"] == "fail"}
-        if not blocked & {"user_status", "app_status"}:
+        if result["access"] != "service_app" and not blocked & {"user_status", "app_status"}:
             notes.append("Joining any would_grant group should give the app.")
     if "app_groups" in result:
         notes.append(
             "app_groups are the app's groups; the user may already be in some, since the user's "
             "group list wasn't fully read."
         )
-    if result["access"] != "not_assigned":
+    if result["access"] not in ("not_assigned", "service_app"):
         notes.append(
             "Assigned doesn't mean sign-in is allowed: the sign-on policy decides that. For "
             "failed sign-ins use login-failures."
@@ -543,7 +577,7 @@ def _notes(result: Mapping[str, Any]) -> list[str]:
 
 def _fit(result: dict[str, Any], max_bytes: int) -> dict[str, Any]:
     """`result` within its share of `max_bytes`: the lists are halved until it fits, then
-    dropped, leaving the verdict."""
+    dropped, and last everything but the verdict: the call can't be narrowed with `select`."""
     budget = int(max_bytes * _BUDGET_SHARE)
 
     def fits() -> bool:
@@ -557,7 +591,15 @@ def _fit(result: dict[str, Any], max_bytes: int) -> dict[str, Any]:
         result["trimmed"], result["complete"] = True, False
         result.setdefault(f"{longest}_total", totals[longest])
     if not fits():
-        for k in ("notes", "assignment"):
-            result.pop(k, None)
-        result["trimmed"] = True
+        kept = {
+            "headline": result["headline"],
+            "access": result["access"],
+            "user": {k: v for k, v in result["user"].items() if k in ("id", "status")},
+            "app": {k: v for k, v in result["app"].items() if k in ("id", "status")},
+            "checks": [{k: c[k] for k in ("check", "result")} for c in result["checks"]],
+        }
+        if "skipped" in result:
+            kept["skipped"] = sorted({s["check"] for s in result["skipped"]})
+        result.clear()
+        result.update(kept | {"trimmed": True, "complete": False})
     return result
