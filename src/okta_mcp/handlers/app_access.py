@@ -1,0 +1,525 @@
+"""`diagnostics app-access`: why one user has one app, or doesn't (plan 9.2).
+
+Order of work:
+
+1. The user (`getUser`, through the resolver's rules), then the app, by ID or exact label. One
+   after the other, so a user the caller may not ask about answers before the app is read.
+2. At the same time: the user's assignment, the user's groups, the app's groups and the name of
+   the app's sign-on policy.
+3. Assigned: the groups in both lists are what grants the app, and each one's membership is
+   explained by its type or by the rules that manage it. Not assigned: the app's groups, each
+   with the group rules that fill it.
+
+What it doesn't claim: a rule's expression is never evaluated (Okta's evaluator can't be copied
+faithfully), so a rule the user doesn't match is only named; and an empty answer from
+`listGroupRulesForUserInGroup` isn't "added by hand", since an org without group rules gets the
+same one. A list that failed or was cut is said to be, and "no path" is stated only when every
+list was read whole. Only the assignment's own failure fails the call.
+"""
+
+import json
+import logging
+import re
+from collections.abc import Awaitable, Callable, Mapping, Set
+from typing import Any, cast
+
+import anyio
+
+from okta_mcp.attribution import record_target
+from okta_mcp.exec.composite import Context, Skipped, best_effort
+from okta_mcp.exec.resolve import USER_ID, NotFound
+from okta_mcp.handlers.eval_model import as_dict, as_list, at, clip, str_ids, str_of
+from okta_mcp.okta.client import UpstreamError
+from okta_mcp.registry.schema import InvalidArguments
+
+_log = logging.getLogger(__name__)
+
+APP_ID = re.compile(r"0oa[A-Za-z0-9]{17}")
+GROUP_ID = re.compile(r"00g[A-Za-z0-9]{17}")
+_POLICY_LINK = re.compile(r"/api/v1/policies/([A-Za-z0-9]{1,64})/?")
+APP_NOT_FOUND = "no app has that ID or exact label"
+MAX_LIST = 1000
+"""Groups and rules read from each list; the result says when there were more."""
+_PAGE = "200"
+_LABEL_MATCHES = 200
+"""Apps whose name or label starts with the label given, looked through for the exact one."""
+_SAME_LABEL_SHOWN = 5
+_GROUPS_SHOWN = 20
+_RULES_SHOWN = 5
+_MEMBERSHIPS_CHECKED = 10
+"""Granting groups whose rules are looked up: one request each."""
+_BUDGET_SHARE = 0.85
+"""Of `max_bytes`, what the result may fill, leaving room for the envelope and escaping."""
+
+_USER_OK = frozenset({"ACTIVE", "PASSWORD_EXPIRED", "RECOVERY"})
+"""User statuses that don't take an app away (signing in may need a password change first)."""
+_USER_NOTES: Mapping[str, str] = {
+    "STAGED": "the account hasn't been activated",
+    "PROVISIONED": "the user hasn't finished activating the account",
+    "LOCKED_OUT": "locked out: no sign-in until unlocked",
+    "SUSPENDED": "suspended by an admin: no sign-in until unsuspended",
+    "DEPROVISIONED": "deactivated: Okta removes a deactivated user's app assignments",
+}
+# App user status → (usable, meaning). None: can't be told from the status alone.
+_ASSIGNMENT: Mapping[str, tuple[bool | None, str]] = {
+    "ACTIVE": (True, ""),
+    "PROVISIONED": (True, ""),
+    "IMPLICIT": (True, "uses implicit app assignment"),
+    "STAGED": (None, "provisioning to the app is queued or hasn't succeeded"),
+    "APPROVED": (None, "assigned but not provisioned; an admin may need to acknowledge it"),
+    "IMPORTED": (None, "created by an import from the app"),
+    "MATCHED": (None, "an imported account matched to this user; may need confirming"),
+    "PENDING": (False, "provisioning is pending: the user can't use the app yet"),
+    "UNASSIGNED": (False, "imported from the app, but not matched to the user"),
+    "SUSPENDED": (False, "suspended in the app"),
+    "INACTIVE": (False, "not enabled to use the app"),
+    "REVOKED": (False, "disabled, waiting for deprovisioning to be acknowledged"),
+    "DEPROVISIONED": (False, "removed from the app by provisioning"),
+}
+
+
+async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
+    user = await ctx.user("user", args["user"])
+    uid = user.get("id")
+    if not isinstance(uid, str) or not USER_ID.fullmatch(uid):
+        raise RuntimeError("the resolver returned a user without a valid ID")
+    app = await _app(ctx, args["app"])
+    app_id = cast(str, app["id"])
+    record_target("app", app_id)
+
+    skipped: list[dict[str, str]] = []
+    read: dict[str, Any] = {}
+    # Raised as is after the task group, which would wrap it in an ExceptionGroup that the
+    # executor's error mapping can't see.
+    failed: list[Exception] = []
+
+    async def assignment() -> None:
+        try:
+            read["assignment"] = await _assignment(ctx, app_id, uid)
+        except Exception as e:
+            failed.append(e)
+
+    async def optional(name: str, job: Callable[[], Awaitable[Any]]) -> None:
+        read[name] = await best_effort(f"diagnostics app-access {name}", job, _log)
+
+    policy_id = _policy_id(app)
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(assignment)
+        tg.start_soon(optional, "user_groups", lambda: _user_groups(ctx, uid))
+        tg.start_soon(optional, "app_groups", lambda: _app_groups(ctx, app_id))
+        if policy_id is not None:
+            tg.start_soon(
+                optional,
+                "sign_on_policy",
+                lambda: ctx.get("getPolicy", {"policyId": policy_id}),
+            )
+    if failed:
+        raise failed[0]
+
+    assigned = cast(dict[str, Any] | None, read["assignment"])
+    complete = True
+    lists: dict[str, dict[str, dict[str, Any]]] = {}
+    for name in ("user_groups", "app_groups"):
+        found = read[name]
+        if isinstance(found, Skipped):
+            skipped.append({"check": name, "reason": found.reason})
+            lists[name], complete = {}, False
+            continue
+        lists[name], cut = cast(tuple[dict[str, dict[str, Any]], bool], found)
+        if cut:
+            skipped.append({"check": name, "reason": f"only the first {MAX_LIST} were read"})
+            complete = False
+    mine, granting = lists["user_groups"], lists["app_groups"]
+    common = [g for g in granting if g in mine]
+
+    result: dict[str, Any] = {
+        "headline": "",
+        "user": _user(user),
+        "app": _app_row(app, policy_id, read.get("sign_on_policy"), skipped),
+    }
+    implicit = at(app, "settings.implicitAssignment") is True
+    checks = _checks(user, app, assigned)
+    if assigned is not None:
+        result["access"] = "assigned"
+        result["assignment"] = _assignment_row(assigned)
+        # The user's own copy of a group carries its name and type whatever the other embeds.
+        result["paths"] = await _paths(ctx, uid, assigned, [mine[g] for g in common], skipped)
+        if len(common) > _GROUPS_SHOWN:
+            result["granting_groups_total"] = len(common)
+    elif implicit:
+        result["access"] = "implicit"
+    else:
+        result["access"] = "not_assigned"
+        if common:
+            result["in_granting_groups"] = [_group(mine[g]) for g in common[:_GROUPS_SHOWN]]
+        others = [granting[g] for g in granting if g not in mine]
+        rules_read = await _would_grant(ctx, uid, mine.keys(), others, result, skipped)
+        complete = complete and rules_read
+    result["checks"] = checks
+    if skipped:
+        result["skipped"] = skipped
+    result["complete"] = complete
+    result["headline"] = _headline(result, assigned, common, len(granting), implicit)
+    result["notes"] = _notes(result)
+    return _fit(result, ctx.max_bytes)
+
+
+# --- reads -------------------------------------------------------------------------------
+
+
+async def _app(ctx: Context, value: object) -> dict[str, Any]:
+    """The app `value` names: an ID, or the exact label (case-insensitive) of one app. Labels
+    aren't unique, so several matches are refused with their IDs rather than picked from."""
+    if not isinstance(value, str):
+        raise InvalidArguments("arg 'app' must be a string")
+    if APP_ID.fullmatch(value):
+        try:
+            app = as_dict(await ctx.get("getApplication", {"appId": value}))
+        except UpstreamError as e:
+            if e.status != 404:
+                raise
+            app = {}
+        if app.get("id") != value:
+            raise NotFound(APP_NOT_FOUND)
+        return app
+    if not value.strip():
+        raise InvalidArguments("arg 'app' must not be empty")
+    rows, more = await ctx.items(
+        "listApplications",
+        params={"q": value, "limit": _PAGE},
+        mode="link",
+        max_items=_LABEL_MATCHES,
+    )
+    found = {
+        cast(str, a["id"]): a
+        for a in map(as_dict, rows)
+        if str_of(a.get("label")).lower() == value.lower() and APP_ID.fullmatch(str_of(a.get("id")))
+    }
+    if len(found) > 1:
+        shown = ", ".join(list(found)[:_SAME_LABEL_SHOWN])
+        raise InvalidArguments(f"{len(found)} apps have that label; pass one's ID: {shown}")
+    if more:
+        # An app past the cut may be the one, or share the label: neither can be ruled out.
+        raise InvalidArguments("too many apps start with that label; pass the app's ID")
+    if not found:
+        raise NotFound(APP_NOT_FOUND)
+    return next(iter(found.values()))
+
+
+async def _assignment(ctx: Context, app_id: str, uid: str) -> dict[str, Any] | None:
+    try:
+        found = as_dict(await ctx.get("getApplicationUser", {"appId": app_id, "userId": uid}))
+    except UpstreamError as e:
+        if e.status == 404:
+            return None
+        raise
+    if found.get("id") != uid:
+        raise UpstreamError(200, "Okta's response is not the user's app assignment")
+    return found
+
+
+async def _user_groups(ctx: Context, uid: str) -> tuple[dict[str, dict[str, Any]], bool]:
+    rows, more = await ctx.items("listUserGroups", {"id": uid}, mode="link", max_items=MAX_LIST)
+    return _by_id(rows), more
+
+
+async def _app_groups(ctx: Context, app_id: str) -> tuple[dict[str, dict[str, Any]], bool]:
+    """The app's groups by ID, in Okta's order, each as the group `expand` embeds."""
+    rows, more = await ctx.items(
+        "listApplicationGroupAssignments",
+        {"appId": app_id},
+        {"limit": _PAGE, "expand": "group"},
+        mode="link",
+        max_items=MAX_LIST,
+    )
+    return {i: as_dict(at(r, "_embedded.group")) | {"id": i} for i, r in _by_id(rows).items()}, more
+
+
+def _by_id(rows: list[Any]) -> dict[str, dict[str, Any]]:
+    return {
+        cast(str, r["id"]): r for r in map(as_dict, rows) if GROUP_ID.fullmatch(str_of(r.get("id")))
+    }
+
+
+# --- assigned: what grants it ------------------------------------------------------------
+
+
+async def _paths(
+    ctx: Context,
+    uid: str,
+    assigned: Mapping[str, Any],
+    groups: list[dict[str, Any]],
+    skipped: list[dict[str, str]],
+) -> list[dict[str, Any]]:
+    paths: list[dict[str, Any]] = []
+    if assigned.get("scope") == "USER":
+        paths.append({"via": "direct"})
+    rows: list[dict[str, Any]] = [
+        {"via": "group", "group": _group(g)} for g in groups[:_GROUPS_SHOWN]
+    ]
+    looked_up = [i for i, g in enumerate(groups[:_GROUPS_SHOWN]) if g.get("type") == "OKTA_GROUP"]
+    reasons: set[str] = set()
+
+    async def explain(i: int) -> None:
+        path = {"groupId": cast(str, groups[i]["id"]), "userId": uid}
+        found = await best_effort(
+            "diagnostics app-access membership",
+            lambda: ctx.get("listGroupRulesForUserInGroup", path),
+            _log,
+        )
+        if isinstance(found, Skipped):
+            reasons.add(found.reason)
+            rows[i]["membership"] = "unknown"
+            return
+        rules = [_rule(r) for r in map(as_dict, as_list(found))]
+        rows[i]["membership"] = "group_rule" if rules else "no_rule_found"
+        if rules:
+            rows[i]["rules"] = rules[:_RULES_SHOWN]
+            if len(rules) > _RULES_SHOWN:
+                rows[i]["rules_total"] = len(rules)
+
+    for i, g in enumerate(groups[:_GROUPS_SHOWN]):
+        kind = {"APP_GROUP": "imported", "BUILT_IN": "built_in"}.get(str_of(g.get("type")))
+        rows[i]["membership"] = kind or "not_checked"
+    async with anyio.create_task_group() as tg:
+        for i in looked_up[:_MEMBERSHIPS_CHECKED]:
+            tg.start_soon(explain, i)
+    skipped += [{"check": "group_membership", "reason": r} for r in sorted(reasons)]
+    if len(looked_up) > _MEMBERSHIPS_CHECKED:
+        reason = f"only the first {_MEMBERSHIPS_CHECKED} groups' rules were looked up"
+        skipped.append({"check": "group_membership", "reason": reason})
+    return paths + rows
+
+
+# --- not assigned: what would grant it ---------------------------------------------------
+
+
+async def _would_grant(
+    ctx: Context,
+    uid: str,
+    member_of: Set[str],
+    groups: list[dict[str, Any]],
+    result: dict[str, Any],
+    skipped: list[dict[str, str]],
+) -> bool:
+    """Adds `would_grant`: the app's groups the user isn't in, those an active rule fills
+    first. Returns whether every group rule was read."""
+    if not groups:
+        return True
+    found = await best_effort(
+        "diagnostics app-access group_rules",
+        lambda: ctx.items(
+            "listGroupRules", params={"limit": _PAGE}, mode="link", max_items=MAX_LIST
+        ),
+        _log,
+    )
+    rules: dict[str, list[dict[str, Any]]] = {}
+    whole = False
+    if isinstance(found, Skipped):
+        skipped.append({"check": "group_rules", "reason": found.reason})
+    else:
+        whole = not found[1]
+        if not whole:
+            skipped.append(
+                {"check": "group_rules", "reason": f"only the first {MAX_LIST} were read"}
+            )
+        for raw in map(as_dict, found[0]):
+            row = _rule(raw)
+            if uid in str_ids(at(raw, "conditions.people.users.exclude")):
+                row["excludes"] = "the user"
+            elif member_of & set(str_ids(at(raw, "conditions.people.groups.exclude"))):
+                row["excludes"] = "a group the user is in"
+            for g in dict.fromkeys(str_ids(at(raw, "actions.assignUserToGroups.groupIds"))):
+                rules.setdefault(g, []).append(row)
+
+    def active(g: Mapping[str, Any]) -> int:
+        return sum(r.get("status") == "ACTIVE" for r in rules.get(g["id"], ()))
+
+    rows: list[dict[str, Any]] = []
+    for g in sorted(groups, key=lambda g: -min(active(g), 1))[:_GROUPS_SHOWN]:
+        row: dict[str, Any] = {"group": _group(g)}
+        if mine := sorted(rules.get(g["id"], ()), key=lambda r: r.get("status") != "ACTIVE"):
+            row["rules"] = mine[:_RULES_SHOWN]
+            if len(mine) > _RULES_SHOWN:
+                row["rules_total"] = len(mine)
+        rows.append(row)
+    result["would_grant"] = rows
+    if len(groups) > len(rows):
+        result["would_grant_total"] = len(groups)
+    return whole
+
+
+# --- rows --------------------------------------------------------------------------------
+
+
+def _user(user: Mapping[str, Any]) -> dict[str, Any]:
+    return _present({"id": user["id"], "login": at(user, "profile.login")}) | _present(
+        {"status": user.get("status")}
+    )
+
+
+def _app_row(
+    app: Mapping[str, Any], policy_id: str | None, policy: Any, skipped: list[dict[str, str]]
+) -> dict[str, Any]:
+    row = _present(
+        {
+            "id": app["id"],
+            "label": app.get("label"),
+            "type": app.get("name"),
+            "sign_on_mode": app.get("signOnMode"),
+            "status": app.get("status"),
+        }
+    )
+    if policy_id is not None:
+        row["sign_on_policy"] = _present({"id": policy_id, "name": at(policy, "name")})
+        if isinstance(policy, Skipped):
+            skipped.append({"check": "sign_on_policy", "reason": policy.reason})
+    return row
+
+
+def _group(g: Mapping[str, Any]) -> dict[str, Any]:
+    return _present({"id": g["id"], "name": at(g, "profile.name"), "type": g.get("type")})
+
+
+def _rule(r: Mapping[str, Any]) -> dict[str, Any]:
+    """ID, name and status only: the expression can name profile attributes and values."""
+    return _present({k: r.get(k) for k in ("id", "name", "status")})
+
+
+def _assignment_row(a: Mapping[str, Any]) -> dict[str, Any]:
+    return _present(
+        {
+            "scope": a.get("scope"),
+            "status": a.get("status"),
+            "assigned": a.get("created"),
+            "status_changed": a.get("statusChanged"),
+        }
+    )
+
+
+def _present(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: clip(v) for k, v in row.items() if isinstance(v, str) and v}
+
+
+def _policy_id(app: Mapping[str, Any]) -> str | None:
+    href = str_of(at(app, "_links.accessPolicy.href"))
+    found = _POLICY_LINK.search(href)
+    return found[1] if found and href.endswith(found[0]) else None
+
+
+def _checks(
+    user: Mapping[str, Any], app: Mapping[str, Any], assigned: Mapping[str, Any] | None
+) -> list[dict[str, Any]]:
+    status = str_of(user.get("status"))
+    rows = [_check("user_status", status, status in _USER_OK, _USER_NOTES.get(status))]
+    status = str_of(app.get("status"))
+    note = None if status == "ACTIVE" else "the app isn't active: nobody can open it"
+    rows.append(_check("app_status", status, status == "ACTIVE", note))
+    if assigned is not None:
+        status = str_of(assigned.get("status"))
+        ok, meaning = _ASSIGNMENT.get(status, (None, "a status this server doesn't know"))
+        rows.append(_check("assignment_status", status, ok, meaning))
+    if at(app, "visibility.hide.web") is True:
+        rows.append(
+            _check(
+                "dashboard_icon",
+                "hidden",
+                None,
+                "the app's icon is hidden on the Okta dashboard, so an assigned user won't see it",
+            )
+        )
+    return rows
+
+
+def _check(name: str, actual: str, ok: bool | None, note: str | None) -> dict[str, Any]:
+    # A string, not a tri-state boolean: the envelope prunes nulls.
+    verdict = "undecided" if ok is None else "pass" if ok else "fail"
+    row: dict[str, Any] = {"check": name, "actual": clip(actual) or "none", "result": verdict}
+    return row | ({"note": note} if note else {})
+
+
+def _headline(
+    result: Mapping[str, Any],
+    assigned: Mapping[str, Any] | None,
+    common: list[str],
+    app_groups: int,
+    implicit: bool,
+) -> str:
+    """The server's own words and counts only: no name an admin or user chose."""
+    n = len(common)
+    groups = f"{n} group{'s' if n != 1 else ''}"
+    if assigned is not None:
+        if assigned.get("scope") == "USER":
+            head = "Assigned directly to the user"
+            if n:
+                head += f", who is also in {groups} assigned to the app"
+        elif n:
+            head = f"Assigned through {groups}"
+        elif result["complete"]:
+            head = "Assigned through a group, but the user is in none of the app's groups now"
+        else:
+            head = "Assigned through a group, which couldn't be determined from what was read"
+    elif implicit:
+        head = "The app uses implicit assignment: users can open it without being assigned"
+    elif n:
+        head = (
+            f"Not assigned, though the user is in {groups} assigned to the app: the assignment "
+            "may still be processing or have failed"
+        )
+    elif app_groups:
+        head = f"Not assigned: the user is in none of the app's {app_groups} groups"
+        if not result["complete"]:
+            head = "Not assigned, and no group that grants it was found in what could be read"
+    elif result["complete"]:
+        head = "Not assigned, and the app has no groups: it is assigned user by user"
+    else:
+        head = "Not assigned"
+    failing = [c for c in result["checks"] if c["result"] == "fail"]
+    if failing:
+        head += ". Blocked now by: " + ", ".join(c["check"] for c in failing)
+    return head + "."
+
+
+def _notes(result: Mapping[str, Any]) -> list[str]:
+    notes = ["Read as things are now, not as they were when access changed."]
+    paths = cast(list[dict[str, Any]], result.get("paths", []))
+    if any(p.get("membership") == "no_rule_found" for p in paths):
+        notes.append(
+            "no_rule_found: no group rule manages the membership, so it was probably added by "
+            "hand or through the API; Okta answers the same when the org has no group rules."
+        )
+    if len(paths) > 1:
+        notes.append("Every path must be removed to take the app away.")
+    if "would_grant" in result:
+        notes.append(
+            "Joining any would_grant group gives the app. Why a rule didn't add the user isn't "
+            "evaluated: compare the rule's condition with the user's profile."
+        )
+    if result["access"] != "not_assigned":
+        notes.append(
+            "Assigned doesn't mean sign-in is allowed: the sign-on policy decides that. For "
+            "failed sign-ins use login-failures."
+        )
+    return notes
+
+
+def _fit(result: dict[str, Any], max_bytes: int) -> dict[str, Any]:
+    """`result` within its share of `max_bytes`: the lists are halved until it fits, then
+    dropped, leaving the verdict."""
+    budget = int(max_bytes * _BUDGET_SHARE)
+
+    def fits() -> bool:
+        return len(json.dumps(result, separators=(",", ":"))) <= budget
+
+    names = [k for k in ("would_grant", "in_granting_groups", "paths") if k in result]
+    totals = {k: len(result[k]) for k in names}
+    while not fits() and any(result[k] for k in names):
+        longest = max(names, key=lambda k: len(result[k]))
+        result[longest] = result[longest][: len(result[longest]) // 2]
+        result["trimmed"] = True
+        result.setdefault(f"{longest}_total", totals[longest])
+    if not fits():
+        for k in ("notes", "assignment"):
+            result.pop(k, None)
+        result["trimmed"] = True
+    return result

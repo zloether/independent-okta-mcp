@@ -540,7 +540,7 @@ class Executor:
                 return Success(await self._item(command, options))
         except NotFound:
             if command.handler is not None:
-                raise NotFound(NOT_FOUND) from None
+                raise  # the resolver's answer, or the handler's own for another object
         except UpstreamError as e:
             # Okta's own 404 after a lookup gets the resolver's answer. An ID given as is, or a
             # cursor (which never resolves), keeps Okta's text: no lookup to give away. (`users get`

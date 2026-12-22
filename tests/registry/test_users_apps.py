@@ -21,6 +21,7 @@ def test_users_commands(registry: Registry) -> None:
         "list",
         "get",
         "get-groups",
+        "get-group-rules",
         "get-apps",
         "get-blocks",
         "get-idps",

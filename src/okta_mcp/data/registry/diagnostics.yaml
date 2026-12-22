@@ -35,3 +35,25 @@ commands:
          listAuthenticators, listAuthenticatorMethods,
          getDeviceAssurancePolicy, listDevicePostureChecks, listDefaultDevicePostureChecks]
     data_classes: [audit-log, pii, risk, mfa-state, org-config]
+
+  # Reads one user, one app, the user's assignment and groups (pii), the app's groups, group
+  # rules and sign-on policy name (org-config): normal, so `diagnostics: ["*"]` reaches it. No
+  # System Log here: that would make the whole command sensitive. Rules leave as ID, name and
+  # status, never their expressions, which can name profile attributes and values.
+  app-access:
+    handler: app-access
+    summary: Why a user has an app, or doesn't
+    args:
+      user:
+        required: true
+        description: User ID (00u…) or exact login
+      app:
+        required: true
+        max_length: 100
+        description: App ID (0oa…) or exact label
+    uses:
+      required: [getUser, getApplication, listApplications, getApplicationUser]
+      optional:
+        [listUserGroups, listApplicationGroupAssignments, listGroupRulesForUserInGroup,
+         listGroupRules, getPolicy]
+    data_classes: [pii, org-config]

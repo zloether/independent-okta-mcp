@@ -765,6 +765,10 @@ domains:
       kind: simple
       paginate: link
       notes: Variant of `list` (same operation, `q` arg); `q` is unpaged, default 10 results
+    get-group-rules:
+      operations: [listGroupRulesForUserInGroup]
+      kind: resolved
+      paginate: none
     get-apps:
       operations: [listAppLinks]
       kind: resolved

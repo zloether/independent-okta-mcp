@@ -117,7 +117,7 @@ def env(tmp_path: Path, **extra: str) -> dict[str, str]:
         "MCP_CURSOR_KEY": "A" * 44,
         "MCP_AUDIT_LOG": str(tmp_path / "audit.log"),
         "OKTA_ORG_URL": ORG,
-        "OKTA_SCOPES": "okta.groups.read okta.users.read okta.logs.read",
+        "OKTA_SCOPES": "okta.groups.read okta.users.read okta.logs.read okta.apps.read",
         "OKTA_CLIENT_ID": "0oa1service000000000",
         "OKTA_PRIVATE_KEY_FILE": str(write_key(tmp_path)),
         "OKTA_DPOP": "false",
@@ -683,10 +683,15 @@ async def test_a_login_is_decided_again_by_the_id_it_names(tmp_path: Path) -> No
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("tool", "command"), [("okta_users", "get-groups"), ("okta_diagnostics", "login-failures")]
+    ("tool", "command", "more"),
+    [
+        ("okta_users", "get-groups", {}),
+        ("okta_diagnostics", "login-failures", {}),
+        ("okta_diagnostics", "app-access", {"app": "Payroll"}),
+    ],
 )
 async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
-    tmp_path: Path, tool: str, command: str
+    tmp_path: Path, tool: str, command: str, more: dict[str, str]
 ) -> None:
     async def login_only(request: AuthorizationRequest) -> Allow | None:
         return None if request.resolved else Allow()
@@ -696,10 +701,10 @@ async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
     rules = Rules({"alice": [(domain, command)]}, login_only)
     app = app_for(tmp_path, okta, rules)
     async with serving(app), client_for(app, x_test_user="alice") as client:
-        result = await client.call_tool(tool, {"command": command, "args": {"user": LOGIN}})
+        result = await client.call_tool(tool, {"command": command, "args": {"user": LOGIN, **more}})
         # Answered as a login that doesn't exist, so a refusal by ID can't confirm the login.
         missing = await client.call_tool(
-            tool, {"command": command, "args": {"user": "nobody@example.com"}}
+            tool, {"command": command, "args": {"user": "nobody@example.com", **more}}
         )
     refused, absent = envelope(result)["error"], envelope(missing)["error"]
     assert (refused["code"], refused["message"]) == (absent["code"], absent["message"])

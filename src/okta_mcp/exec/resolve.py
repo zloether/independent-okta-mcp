@@ -26,8 +26,8 @@ NOT_FOUND = "no user has that ID or exact login"
 
 
 class NotFound(Exception):
-    """No user with that ID or exact login. The message is safe to return (`not_found`); it
-    never holds the value."""
+    """No user with that ID or exact login, or (raised by a handler) no other object its args
+    name. The message is safe to return (`not_found`); it never holds the value."""
 
 
 class UserResolver:
