@@ -53,6 +53,7 @@ _MEMBERSHIPS_CHECKED = 10
 _BUDGET_SHARE = 0.85
 """Of `max_bytes`, what the result may fill, leaving room for the envelope and escaping."""
 
+RULES_CUT = f"only {_RULES_SHOWN} of a group's rules are shown"
 OUT_OF_TIME = "not read before the call's time limit"
 
 _OKTA_APPS = frozenset(
@@ -346,6 +347,9 @@ async def _paths(
     if len(looked_up) > _MEMBERSHIPS_CHECKED:
         reason = f"only the first {_MEMBERSHIPS_CHECKED} groups' rules were looked up"
         skipped.append({"check": "group_membership", "reason": reason})
+    if any("rules_total" in r for r in rows):
+        reasons.add(RULES_CUT)
+        skipped.append({"check": "group_membership", "reason": RULES_CUT})
     whole = not reasons and len(looked_up) <= _MEMBERSHIPS_CHECKED and len(groups) <= _GROUPS_SHOWN
     return paths + rows, whole
 
@@ -395,7 +399,7 @@ async def _would_grant(
     rows: list[dict[str, Any]] = []
     for g in sorted(groups, key=lambda g: -min(active(g), 1))[:_GROUPS_SHOWN]:
         row: dict[str, Any] = {"group": _group(g)}
-        if mine := sorted(rules.get(g["id"], ()), key=lambda r: r.get("status") != "ACTIVE"):
+        if mine := sorted(rules.get(g["id"], ()), key=_rule_order):
             row["rules"] = mine[:_RULES_SHOWN]
             if len(mine) > _RULES_SHOWN:
                 row["rules_total"] = len(mine)
@@ -403,7 +407,15 @@ async def _would_grant(
     result[name] = rows
     if len(groups) > len(rows):
         result[f"{name}_total"] = len(groups)
+    if any("rules_total" in r for r in rows):
+        skipped.append({"check": "group_rules", "reason": RULES_CUT})
+        whole = False
     return whole
+
+
+def _rule_order(r: Mapping[str, Any]) -> tuple[bool, bool]:
+    """Active rules first, and of those the ones that leave the user out: they are the answer."""
+    return r.get("status") != "ACTIVE", "excludes_user" not in r
 
 
 # --- rows --------------------------------------------------------------------------------

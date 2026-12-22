@@ -722,3 +722,26 @@ async def test_a_slow_assignment_is_a_timeout(
     org.slow = f"/apps/{APP}/users/{UID}"
     out = await call(make(registry, spec, org, call_timeout=2 * DEADLINE_HEADROOM))
     assert isinstance(out, Failure) and out.code is Code.TIMEOUT
+
+
+@pytest.mark.anyio
+async def test_a_rule_that_excludes_the_user_is_never_cut(ex: Executor, org: Org) -> None:
+    org.app_groups = [group(1)]
+    org.rules = [rule(n, [1]) for n in range(1, 8)] + [rule(8, [1], users={"exclude": [UID]})]
+    out = await call(ex)
+    (row,) = out["would_grant"]
+    assert row["rules"][0]["name"] == "Rule 8" and row["rules"][0]["excludes_user"] is True
+    assert (len(row["rules"]), row["rules_total"]) == (5, 8)
+    assert out["complete"] is False
+    assert out["skipped"] == [{"check": "group_rules", "reason": aa.RULES_CUT}]
+
+
+@pytest.mark.anyio
+async def test_a_membership_s_cut_rules_aren_t_complete(ex: Executor, org: Org) -> None:
+    org.assign("GROUP")
+    org.app_groups = org.user_groups = [group(1)]
+    org.managing = {gid(1): [{"id": f"0pr{n:017d}", "name": f"Rule {n}"} for n in range(8)]}
+    out = await call(ex)
+    assert out["paths"][0]["rules_total"] == 8
+    assert out["complete"] is False
+    assert out["skipped"] == [{"check": "group_membership", "reason": aa.RULES_CUT}]
