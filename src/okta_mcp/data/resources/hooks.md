@@ -30,6 +30,8 @@ All commands are sensitive: a role needs them by name or through `include_sensit
 ## Gotchas
 
 - Two hooks with the same host may have different paths. Tell them apart by ID or name.
+- HTTP 500 from `get-public-key` usually means Okta doesn't know that `key_id`. Use `keyId` from
+  `list-keys`, not `id`.
 - `list-event-hooks` returns ordinary event hooks unless `category` asks for another kind.
 
 ## Related domains
