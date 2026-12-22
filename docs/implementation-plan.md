@@ -650,7 +650,7 @@ Why one user has one app, or doesn't, for help desk, access reviews and offboard
 - [x] **Not assigned:** the app's groups with the rules that fill them, rules that exclude the user, implicit assignment, a group that should have granted it
 - [x] Caps, `complete: false` and `skipped` when a list was cut or failed; result trimmed to `MCP_MAX_BYTES`
 - [ ] Live check on the deploy org: each `membership` kind it can produce, `_embedded.group` shape, whether `listGroupRulesForUserInGroup` answers as the spec says
-- [ ] `/code-review` and `/security-review`
+- [ ] `/code-review` and `/security-review`: done for `559d71c` (2026-12-22, decisions log); re-run on what the live check changes
 
 Verify: `uv run pytest tests/handlers/test_app_access.py tests/registry tests/test_resources.py`.
 
