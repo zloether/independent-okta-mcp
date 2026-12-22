@@ -13,7 +13,9 @@ them:
    No raw event leaves the server.
 4. Follow-up checks, in parallel and only for the causes found: app assignment now, enrolled
    authenticators, unknown-device sign-in blocks. Each runs only if the service app holds its
-   scopes; otherwise it is listed under `skipped`, and the rest of the result stands.
+   scopes; otherwise it is listed under `skipped`, and the rest of the result stands. The same
+   goes for one that is too slow: each wave of optional lookups gets a share of the time left
+   (`WAVE_SHARE`), and only the user and their own events can fail the call as `timeout`.
 5. Policy causes the server doesn't evaluate yet are listed under `pending` with the policy and
    rule IDs from the events, for a role that can read policies (later slices of plan 9.1).
 
@@ -28,11 +30,11 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import anyio
 
-from okta_mcp.exec.composite import Context, Skipped, Unavailable, best_effort
+from okta_mcp.exec.composite import Context, Skipped, cutoff, in_time
 from okta_mcp.exec.resolve import NOT_FOUND, USER_ID, NotFound
 from okta_mcp.handlers import device_eval, policy_fetch
 from okta_mcp.handlers import policy_eval as pe
@@ -42,7 +44,6 @@ from okta_mcp.handlers.eval_model import str_of as _str
 from okta_mcp.handlers.eval_model import targets as _targets
 from okta_mcp.handlers.eval_model import time_of as _time
 from okta_mcp.okta.client import UpstreamError
-from okta_mcp.okta.ratelimit import RateLimited
 from okta_mcp.registry.schema import InvalidArguments
 
 _log = logging.getLogger(__name__)
@@ -203,6 +204,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
             )
         except Exception as e:
             failed.append(e)
+            tg.cancel_scope.cancel()  # nothing else is worth waiting for
 
     async def typed_short(short: str) -> None:
         try:
@@ -221,8 +223,9 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     groups = _group(about)
     shortname: dict[str, Any] = {}
     short_skip: list[dict[str, str]] = []
+    short_failed = False
     if "short" in read:
-        typed, cut, start, why = read["short"]
+        typed, cut, start, why, short_failed = cast(_Short, read["short"])
         if why is not None:
             short_skip.append({"check": "ambiguous_shortname", "reason": why})
         if start is not None and start > since:
@@ -254,6 +257,8 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         for e in groups[cause].events
     ]
     denials.sort(key=lambda raw: _str(raw.get("published")), reverse=True)
+    # Only a denial's evaluation reads more after these: without one they may use all the time.
+    share = policy_fetch.WAVE_SHARE if denials else 1.0
     followed = anyio.Event()
 
     async def enrollments() -> Sequence[Mapping[str, Any]] | pe.Missing:
@@ -262,7 +267,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
 
     async def follow() -> None:
         try:
-            await _follow_ups(ctx, uid, user, groups, checks, skipped, shared)
+            await _follow_ups(ctx, uid, user, groups, checks, skipped, shared, share)
         finally:
             followed.set()
 
@@ -302,7 +307,11 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     if skipped:
         result["skipped"] = skipped
     own = {c: g for c, g in groups.items() if c != "ambiguous_shortname"}
-    result["headline"] = _headline(user, own, evaluations)
+    result["headline"] = _headline(user, own, evaluations, cut=more)
+    if short_failed:
+        result["headline"] += (
+            " Sign-ins that typed only this user's shortname couldn't be read (see skipped)."
+        )
     if typed_group := groups.get("ambiguous_shortname"):
         n = len(typed_group.events)
         at_least = "at least " if shortname.get("shortname_truncated") else ""
@@ -932,6 +941,18 @@ def _short_since(user: Mapping[str, Any], since: datetime) -> datetime | None:
     return max(since, created, updated)
 
 
+class _Short(NamedTuple):
+    """The shortname's failed sign-ins, or why they weren't read."""
+
+    events: list[_Event]
+    cut: bool = False
+    start: datetime | None = None
+    """Where the search started."""
+    why: str | None = None
+    failed: bool = False
+    """`why` is a failed or timed-out read, not one that wasn't wanted."""
+
+
 async def _shortname_events(
     ctx: Context,
     user: Mapping[str, Any],
@@ -939,19 +960,19 @@ async def _shortname_events(
     since: datetime,
     until: datetime | None,
     now: datetime,
-) -> tuple[list[_Event], bool, datetime | None, str | None]:
-    """(events, cut, where the search started, why not read): its own small read, so another
-    user's (or a spray's) events can't crowd out the user's; a failed read leaves the rest of
-    the result standing, but a contract bug (`RuntimeError`, design §5.6) still fails it."""
+) -> _Short:
+    """Its own small read, so another user's (or a spray's) events can't crowd out the user's;
+    a failed or slow read leaves the rest of the result standing, but a contract bug
+    (`RuntimeError`, design §5.6) still fails it."""
     if ctx.users_rechecked:
         # Embedded mode's per-user grant: the events may be a user outside it.
-        return [], False, None, "not read under a per-user grant"
+        return _Short([], why="not read under a per-user grant")
     start = _short_since(user, since)
     if start is None:
-        return [], False, None, "the user has no created or lastUpdated time"
+        return _Short([], why="the user has no created or lastUpdated time")
     if start >= (until or now):
-        return [], False, start, "the user changed after the window"
-    found = await best_effort(
+        return _Short([], start=start, why="the user changed after the window")
+    found = await in_time(
         "diagnostics login-failures ambiguous_shortname",
         lambda: ctx.items(
             "listLogEvents",
@@ -960,12 +981,13 @@ async def _shortname_events(
             max_items=_SHORT_MAX,
         ),
         _log,
+        until=cutoff(policy_fetch.WAVE_SHARE),
     )
     if isinstance(found, Skipped):
-        return [], False, start, found.reason
+        return _Short([], start=start, why=found.reason, failed=True)
     raw, cut = found
     events = [e for e in (_event(x) for x in raw) if e is not None]
-    return _typed(events, short, start), cut, start, None
+    return _Short(_typed(events, short, start), cut, start)
 
 
 def _typed(events: list[_Event], short: str, start: datetime) -> list[_Event]:
@@ -1103,6 +1125,7 @@ async def _follow_ups(
     checks: list[dict[str, Any]],
     skipped: list[dict[str, str]],
     shared: dict[str, Any],
+    share: float,
 ) -> None:
     """The checks the causes call for, at the same time. Each job returns its row; rows and
     skips are added in job order, whatever order the jobs finish in. A failure of one job,
@@ -1115,9 +1138,10 @@ async def _follow_ups(
     if "locked_out" in groups or user.get("status") == "LOCKED_OUT":
         jobs.append(("sign_in_blocks", _blocks(ctx, uid)))
     results: list[dict[str, Any] | dict[str, str] | None] = [None] * len(jobs)
+    until = cutoff(share)
 
     async def one(i: int, check: str, job: Callable[[], Awaitable[dict[str, Any]]]) -> None:
-        found = await best_effort(f"diagnostics login-failures {check}", job, _log)
+        found = await in_time(f"diagnostics login-failures {check}", job, _log, until=until)
         results[i] = (
             {"check": check, "skipped": found.reason} if isinstance(found, Skipped) else found
         )
@@ -1131,7 +1155,14 @@ async def _follow_ups(
         if "skipped" in row:
             skipped.append({"check": row["check"], "reason": row["skipped"]})
         else:
+            if _APP_UNREAD in row:
+                app_unread = {"check": "app_status", "app_id": row["app_id"]}
+                skipped.append(app_unread | {"reason": row.pop(_APP_UNREAD)})
             checks.append(row)
+
+
+_APP_UNREAD = "app_unread"
+"""Why an assignment row's app wasn't read: moved to `skipped` before the row is returned."""
 
 
 def _assignment_apps(groups: Mapping[str, _Group]) -> list[dict[str, Any]]:
@@ -1149,17 +1180,27 @@ def _assignment(
         row: dict[str, Any] = {"check": "app_assignment", "app_id": app["id"]}
         if "name" in app:
             row["app_name"] = app["name"]
+
         # The app first: its label now (the event's may predate a rename), its status, and
         # whether it still exists, which the assignment's 404 doesn't tell. Best effort:
-        # another error leaves the assignment check to run.
-        found: Any = None
-        try:
-            found = await ctx.get("getApplication", {"appId": app["id"]})
-        except UpstreamError as e:
-            if e.status == 404:
-                return row | {"pass": False, "actual": "the app no longer exists"}
-        except (Unavailable, RateLimited):
-            pass
+        # another error, or taking over half of this check's time, leaves the assignment to be
+        # read, but "assigned now" doesn't pass without knowing the app is active.
+        async def read_app() -> Any:
+            try:
+                return await ctx.get("getApplication", {"appId": app["id"]})
+            except UpstreamError as e:
+                if e.status == 404:
+                    return None
+                raise
+
+        now = anyio.current_time()
+        half = now + (anyio.current_effective_deadline() - now) / 2
+        found = await in_time("diagnostics login-failures app", read_app, _log, until=half)
+        if found is None:
+            return row | {"pass": False, "actual": "the app no longer exists"}
+        unread = isinstance(found, Skipped)
+        if unread:
+            row[_APP_UNREAD] = found.reason
         label, status = _at(found, "label"), _at(found, "status")
         if isinstance(label, str) and label:
             row["app_name"] = labels[app["id"]] = _cap(label)
@@ -1175,6 +1216,11 @@ def _assignment(
         else:
             if inactive:
                 return row | {"pass": False, "actual": "assigned now, but the app isn't active"}
+            if unread:
+                return row | {
+                    "actual": "assigned now",
+                    "note": "undecided: the app wasn't read, so it may be inactive (see skipped)",
+                }
             row |= {
                 "pass": True,
                 "actual": "assigned now",
@@ -1242,12 +1288,21 @@ def _blocks(ctx: Context, uid: str) -> Callable[[], Awaitable[dict[str, Any]]]:
 
 
 def _headline(
-    user: Mapping[str, Any], groups: Mapping[str, _Group], evaluations: list[dict[str, Any]]
+    user: Mapping[str, Any],
+    groups: Mapping[str, _Group],
+    evaluations: list[dict[str, Any]],
+    *,
+    cut: bool,
 ) -> str:
     status = _str(user.get("status"))
     if status in _STATUS_NOTES and status != "PASSWORD_EXPIRED":
         return f"Account is {status}: {_STATUS_NOTES[status]}."
     if not groups:
+        if cut:
+            return (
+                f"No failed sign-ins among the newest {MAX_EVENTS} events read; the window has "
+                "more: narrow since and until."
+            )
         return "No failed sign-ins for this user in the window."
     first = min(groups.values(), key=_order)
     count = len(first.events)
@@ -1333,8 +1388,14 @@ def _fit(result: dict[str, Any], max_bytes: int) -> dict[str, Any]:
             ],
             "note": "most detail was dropped to fit the size limit (MCP_MAX_BYTES)",
         }
+        if "skipped" in result:
+            kept["skipped"] = sorted({s["check"] for s in result["skipped"]})
         result.clear()
         result.update(kept)
+
+    def count_skipped() -> None:
+        if "skipped" in result:
+            result["skipped_count"] = len(result.pop("skipped"))
 
     steps += [
         one_candidate,
@@ -1344,6 +1405,7 @@ def _fit(result: dict[str, Any], max_bytes: int) -> dict[str, Any]:
         drop_evaluation,
         fewer_causes,
         minimal,
+        count_skipped,
     ]
     for step in steps:
         if size() <= budget:
