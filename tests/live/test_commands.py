@@ -164,8 +164,9 @@ class Ids:
         first = items[0] if items else None
         if not isinstance(first, dict):
             return None
-        if isinstance(branch := first.get("branchInformation"), dict):
-            # A policy branch's own `id` is the policy's.
+        branch = first.get("branchInformation")  # pyright: ignore[reportUnknownMemberType]
+        if param == "branchId" and isinstance(branch, dict):
+            # A listed branch's own `id` is the policy's (a branch rule's is the rule's).
             first = branch  # pyright: ignore[reportUnknownVariableType]
         for key in (param, _snake(param), *_ID_KEYS):
             value = first.get(key)  # pyright: ignore[reportUnknownMemberType]

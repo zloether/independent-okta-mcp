@@ -1080,3 +1080,29 @@ def test_reviewed_is_the_form_for_an_arg_of_a_sensitive_command(spec: SpecIndex)
     }
     registry = _build(spec, enrollments=cmd)
     assert registry.domains["users"].commands["enrollments"].sensitivity == "sensitive"
+
+
+def test_redact_is_checked_against_the_response(spec: SpecIndex) -> None:
+    build = _build(spec, get=_with(GET, redact=["profile", "credentials.provider"]))
+    assert build.domains["users"].commands["get"].entry.redact == (
+        "profile",
+        "credentials.provider",
+    )
+    # Any of these would load and hide nothing, or not what it says.
+    for path in ("profiles", "profile.logn", "Profile"):
+        with pytest.raises(RegistryError, match="redact path .* is not in the getUser"):
+            _build(spec, get=_with(GET, redact=[path]))
+    with pytest.raises(RegistryError, match="redact: not for handler commands"):
+        _build(spec, get=GET, probe=_with(HANDLER, redact=["profile"]))
+
+
+def test_redact_holds_for_every_use_of_the_operation(spec: SpecIndex) -> None:
+    hidden = _with(GET, redact=["profile"])
+    with pytest.raises(RegistryError, match="getUser: .* redact different paths"):
+        _build(spec, get=hidden, other=_with(GET, data_classes=["session"]))
+    with pytest.raises(RegistryError, match="uses getUser, which users get redacts"):
+        _build(spec, get=hidden, probe=HANDLER, **{"get-groups": GET_GROUPS})
+    searched = _with(GET_GROUPS, redact=["profile"], operation="listUsers", args={
+        "search": {"query": "search", "arg_rule": {"attribute_expression": True}}})  # fmt: skip
+    with pytest.raises(RegistryError, match="redact: not on a command that takes"):
+        _build(spec, list=searched)

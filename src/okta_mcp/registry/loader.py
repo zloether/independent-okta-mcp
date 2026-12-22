@@ -524,6 +524,11 @@ def _check_shape(entry: CommandEntry, op: Operation, errors: list[str]) -> bool:
     if not is_list and entry.unpaged_args:
         errors.append("unpaged_args set on a single-resource command")
 
+    for path in entry.redact:
+        # A path the response doesn't have would hide nothing, silently.
+        if not any(f == path or f.startswith(f"{path}.") for f in item_fields):
+            errors.append(f"redact path {path} is not in the {op.operation_id} response schema")
+
     # Items with no declared properties have nothing to view.
     if is_list and entry.view is None and item_fields:
         errors.append("list commands need a view")
@@ -554,6 +559,8 @@ def _check_shared_operations(domains: Mapping[str, Domain]) -> list[str]:
         names = ", ".join(f"{c.domain} {c.name}" for c in cmds)
         if len({c.sensitivity for c in cmds}) > 1:
             errors.append(f"{op_id}: {names} differ in base sensitivity")
+        if len({frozenset(c.entry.redact) for c in cmds}) > 1:
+            errors.append(f"{op_id}: {names} redact different paths")
         classifications = [_classification(c) for c in cmds]
         if len(set(classifications)) < len(classifications):
             errors.append(f"{op_id}: {names} share a classification; make variants arguments")

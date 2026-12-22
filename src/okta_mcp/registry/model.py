@@ -267,6 +267,7 @@ class CommandEntry(_Model):
             "items_key": self.items_key is not None,
             "view": self.view is not None,
             "unpaged_args": bool(self.unpaged_args),
+            "redact": bool(self.redact),
             "okta_scopes_override": self.okta_scopes_override is not None,
             "response_override": self.response_override is not None,
         }
