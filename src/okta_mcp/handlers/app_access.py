@@ -67,7 +67,7 @@ _NO_ACCESS = frozenset({"DEPROVISIONED", "REVOKED", "UNASSIGNED"})
 _ASSIGNMENT: Mapping[str, tuple[bool | None, str]] = {
     "ACTIVE": (True, ""),
     "PROVISIONED": (True, ""),
-    "IMPLICIT": (True, "uses implicit app assignment"),
+    "IMPLICIT": (None, "moved to implicit app assignment: whether it covers the user isn't told"),
     "STAGED": (None, "provisioning to the app is queued or hasn't succeeded"),
     "APPROVED": (None, "assigned but not provisioned; an admin may need to acknowledge it"),
     "IMPORTED": (None, "created by an import from the app"),
@@ -124,7 +124,9 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         raise failed[0]
 
     record = cast(dict[str, Any] | None, read["assignment"])
-    assigned = None if record is None or record.get("status") in _NO_ACCESS else record
+    status = None if record is None else record.get("status")
+    implicit = status == "IMPLICIT" or at(app, "settings.implicitAssignment") is True
+    assigned = None if status in _NO_ACCESS or status == "IMPLICIT" else record
     unread: set[str] = set()
     lists: dict[str, dict[str, dict[str, Any]]] = {}
     for name in ("user_groups", "app_groups"):
@@ -146,13 +148,16 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         "user": _user(user),
         "app": _app_row(app, policy_id, read.get("sign_on_policy"), skipped),
     }
-    implicit = at(app, "settings.implicitAssignment") is True
     if record is not None:
         result["assignment"] = _assignment_row(record)
     if assigned is not None:
         result["access"] = "assigned"
         # The user's own copy of a group carries its name and type whatever the other embeds.
-        result["paths"] = await _paths(ctx, uid, assigned, [mine[g] for g in common], skipped)
+        result["paths"], whole = await _paths(
+            ctx, uid, assigned, [mine[g] for g in common], skipped
+        )
+        if not whole:
+            unread.add("group_membership")
         if len(common) > _GROUPS_SHOWN:
             result["granting_groups_total"] = len(common)
     else:
@@ -263,7 +268,8 @@ async def _paths(
     assigned: Mapping[str, Any],
     groups: list[dict[str, Any]],
     skipped: list[dict[str, str]],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], bool]:
+    """Every path that grants the app, and whether each one is shown and explained."""
     paths: list[dict[str, Any]] = []
     if assigned.get("scope") == "USER":
         paths.append({"via": "direct"})
@@ -301,7 +307,8 @@ async def _paths(
     if len(looked_up) > _MEMBERSHIPS_CHECKED:
         reason = f"only the first {_MEMBERSHIPS_CHECKED} groups' rules were looked up"
         skipped.append({"check": "group_membership", "reason": reason})
-    return paths + rows
+    whole = not reasons and len(looked_up) <= _MEMBERSHIPS_CHECKED and len(groups) <= _GROUPS_SHOWN
+    return paths + rows, whole
 
 
 # --- not assigned: what would grant it ---------------------------------------------------
@@ -474,7 +481,9 @@ def _headline(
         elif groups_read:
             head = "Assigned through a group, but the user is in none of the app's groups now"
         else:
-            head = "Assigned through a group, which couldn't be determined from what was read"
+            head = "Assigned through a group"
+        if not groups_read:
+            head += "; the group lists weren't fully read, so other groups may grant it too"
     elif implicit:
         head = (
             "Not assigned, but the app uses implicit assignment, which Okta bases on role or "
@@ -492,7 +501,7 @@ def _headline(
         head = f"Not assigned: the user isn't in the app's {app_groups} group{s}"
     else:
         head = "Not assigned, and the app has no groups: it is assigned user by user"
-    if assigned is None and "assignment" in result:
+    if at(result, "assignment.status") in _NO_ACCESS:
         head += ". Okta still has a record of the user in the app, but it gives no access"
     failing = [c for c in result["checks"] if c["result"] == "fail"]
     if failing:
@@ -510,11 +519,15 @@ def _notes(result: Mapping[str, Any]) -> list[str]:
         )
     if len(paths) > 1:
         notes.append("Every path must be removed to take the app away.")
-    if "would_grant" in result:
+    if result.get("would_grant"):
         notes.append(
-            "Joining any would_grant group gives the app. Why a rule didn't add the user isn't "
-            "evaluated: compare the rule's condition with the user's profile."
+            "Why a rule didn't add the user isn't evaluated: compare the rule's condition with "
+            "the user's profile. An APP_GROUP's members are changed in its source directory or "
+            "app, not in Okta."
         )
+        blocked = {c["check"] for c in result["checks"] if c["result"] == "fail"}
+        if not blocked & {"user_status", "app_status"}:
+            notes.append("Joining any would_grant group should give the app.")
     if "app_groups" in result:
         notes.append(
             "app_groups are the app's groups; the user may already be in some, since the user's "
@@ -541,7 +554,7 @@ def _fit(result: dict[str, Any], max_bytes: int) -> dict[str, Any]:
     while not fits() and any(result[k] for k in names):
         longest = max(names, key=lambda k: len(result[k]))
         result[longest] = result[longest][: len(result[longest]) // 2]
-        result["trimmed"] = True
+        result["trimmed"], result["complete"] = True, False
         result.setdefault(f"{longest}_total", totals[longest])
     if not fits():
         for k in ("notes", "assignment"):

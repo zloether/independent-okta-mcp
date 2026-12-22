@@ -447,7 +447,52 @@ async def test_a_failed_list_leaves_the_group_undetermined(ex: Executor, org: Or
     org.assign("GROUP")
     org.override = refuse(f"/apps/{APP}/groups")
     out = await call(ex)
-    assert "couldn't be determined" in out["headline"]
+    assert "weren't fully read" in out["headline"]
+
+
+@pytest.mark.anyio
+async def test_a_direct_assignment_says_when_group_paths_weren_t_read(
+    ex: Executor, org: Org
+) -> None:
+    org.assign("USER")
+    org.override = refuse(f"/users/{UID}/groups")
+    out = await call(ex)
+    assert out["complete"] is False
+    assert "other groups may grant it too" in out["headline"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("n", [aa._MEMBERSHIPS_CHECKED + 1, aa._GROUPS_SHOWN + 1])  # pyright: ignore[reportPrivateUsage]
+async def test_paths_left_out_or_unexplained_aren_t_complete(
+    ex: Executor, org: Org, n: int
+) -> None:
+    org.assign("GROUP")
+    org.user_groups = org.app_groups = [group(i) for i in range(1, n + 1)]
+    out = await call(ex)
+    assert out["complete"] is False
+    assert out["headline"] == f"Assigned through {n} groups."
+    assert out["skipped"][0]["check"] == "group_membership"
+
+
+@pytest.mark.anyio
+async def test_an_implicit_record_is_not_a_proven_assignment(ex: Executor, org: Org) -> None:
+    org.assign("GROUP", "IMPLICIT")
+    out = await call(ex)
+    assert out["access"] == "implicit" and "paths" not in out
+    assert check(out, "assignment_status")["result"] == "undecided"
+    assert "no access" not in out["headline"]
+
+
+@pytest.mark.anyio
+async def test_joining_a_group_isn_t_offered_for_an_app_nobody_can_open(
+    ex: Executor, org: Org
+) -> None:
+    org.app_groups = [group(1, "APP_GROUP")]
+    assert any("should give the app" in n for n in (await call(ex))["notes"])
+    org.apps[0]["status"] = "INACTIVE"
+    out = await call(ex)
+    assert not any("should give the app" in n for n in out["notes"])
+    assert any("source directory" in n for n in out["notes"])
 
 
 @pytest.mark.anyio
@@ -491,6 +536,7 @@ async def test_a_large_result_is_capped_and_trimmed_to_fit(
     out = await call(make(registry, spec, org))
     assert len(out["would_grant"]) == 20 and out["would_grant_total"] == 99
     out = await call(make(registry, spec, org, max_bytes=4096))
-    assert out["trimmed"] is True and len(out["would_grant"]) < 20
+    assert out["trimmed"] is True and out["complete"] is False
+    assert len(out["would_grant"]) < 20
     assert out["would_grant_total"] == 99
     assert out["headline"].startswith("Not assigned")
