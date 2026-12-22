@@ -8,12 +8,14 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import parse_qs, unquote
 
+import anyio
 import httpx2
 import pytest
 
 from okta_mcp.attribution import collect
 from okta_mcp.auth.principal import Principal
 from okta_mcp.exec.cursor import Cursors
+from okta_mcp.exec.envelope import DEADLINE_HEADROOM
 from okta_mcp.exec.executor import Call, Code, Executor, Failure, Success
 from okta_mcp.exec.resolve import NOT_FOUND, UserResolver
 from okta_mcp.handlers import app_access as aa
@@ -91,6 +93,7 @@ class Org:
         self.app_groups: list[dict[str, Any]] = []
         self.rules: list[dict[str, Any]] = []
         self.managing: dict[str, list[dict[str, Any]]] = {}
+        self.slow: str = ""
         self.override: Callable[[httpx2.Request], httpx2.Response | None] | None = None
 
     def assign(self, scope: str, status: str = "ACTIVE") -> None:
@@ -108,6 +111,8 @@ class Org:
 
     async def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
+        if self.slow and request.url.path.endswith(self.slow):
+            await anyio.sleep(60)
         assert request.method == "GET"
         if self.override is not None and (response := self.override(request)) is not None:
             return response
@@ -177,6 +182,7 @@ def make(
     org: Org,
     scopes: frozenset[str] = SCOPES,
     max_bytes: int = 65536,
+    call_timeout: float = 30,
 ) -> Executor:
     client = OktaClient(
         new_http_client(httpx2.MockTransport(org)),
@@ -198,7 +204,7 @@ def make(
         default_limit=50,
         max_items=1000,
         max_bytes=max_bytes,
-        call_timeout=30,
+        call_timeout=call_timeout,
     )
 
 
@@ -684,3 +690,35 @@ async def test_a_failed_call_s_audit_line_names_the_app(ex: Executor, user: str)
         out = await call(ex, user=user, app=APP2)
     assert isinstance(out, Failure) and out.code == Code.NOT_FOUND
     assert stats.targets["app"] == APP2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("slow", "scope", "skipped"),
+    [
+        (f"/users/{UID}/groups", "USER", "user_groups"),
+        ("/group-rules", "GROUP", "group_membership"),
+        ("/groups/rules", None, "group_rules"),
+    ],
+)
+async def test_a_slow_list_is_skipped_not_a_timeout(
+    registry: Registry, spec: SpecIndex, org: Org, slow: str, scope: str | None, skipped: str
+) -> None:
+    org.app_groups = [group(1)]
+    if scope is not None:
+        org.assign(scope)
+        org.user_groups = [group(1)]
+    org.slow = slow
+    out = await call(make(registry, spec, org, call_timeout=2 * DEADLINE_HEADROOM))
+    assert out["access"] == ("not_assigned" if scope is None else "assigned")
+    assert out["complete"] is False
+    assert {"check": skipped, "reason": aa.OUT_OF_TIME} in out["skipped"]
+
+
+@pytest.mark.anyio
+async def test_a_slow_assignment_is_a_timeout(
+    registry: Registry, spec: SpecIndex, org: Org
+) -> None:
+    org.slow = f"/apps/{APP}/users/{UID}"
+    out = await call(make(registry, spec, org, call_timeout=2 * DEADLINE_HEADROOM))
+    assert isinstance(out, Failure) and out.code is Code.TIMEOUT

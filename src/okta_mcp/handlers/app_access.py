@@ -27,6 +27,7 @@ import anyio
 
 from okta_mcp.attribution import record_target
 from okta_mcp.exec.composite import Context, Skipped, best_effort
+from okta_mcp.exec.envelope import DEADLINE_HEADROOM
 from okta_mcp.exec.resolve import USER_ID, NotFound
 from okta_mcp.handlers.eval_model import as_dict, as_list, at, clip, str_ids, str_of
 from okta_mcp.okta.client import UpstreamError
@@ -51,6 +52,8 @@ _MEMBERSHIPS_CHECKED = 10
 """Granting groups whose rules are looked up: one request each."""
 _BUDGET_SHARE = 0.85
 """Of `max_bytes`, what the result may fill, leaving room for the envelope and escaping."""
+
+OUT_OF_TIME = "not read before the call's time limit"
 
 _OKTA_APPS = frozenset(
     {
@@ -130,7 +133,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
             failed.append(e)
 
     async def optional(name: str, job: Callable[[], Awaitable[Any]]) -> None:
-        read[name] = await best_effort(f"diagnostics app-access {name}", job, _log)
+        read[name] = await _in_time(name, job)
 
     policy_id = _policy_id(app)
     async with anyio.create_task_group() as tg:
@@ -210,6 +213,14 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
 
 
 # --- reads -------------------------------------------------------------------------------
+
+
+async def _in_time[T](name: str, job: Callable[[], Awaitable[T]]) -> T | Skipped:
+    """`best_effort`, given up shortly before the call's own deadline: a slow list is skipped
+    instead of failing a call whose assignment was already read."""
+    with anyio.move_on_at(anyio.current_effective_deadline() - DEADLINE_HEADROOM):
+        return await best_effort(f"diagnostics app-access {name}", job, _log)
+    return Skipped(OUT_OF_TIME)
 
 
 async def _app(ctx: Context, value: object) -> dict[str, Any]:
@@ -313,11 +324,7 @@ async def _paths(
 
     async def explain(i: int) -> None:
         path = {"groupId": cast(str, groups[i]["id"]), "userId": uid}
-        found = await best_effort(
-            "diagnostics app-access membership",
-            lambda: ctx.get("listGroupRulesForUserInGroup", path),
-            _log,
-        )
+        found = await _in_time("membership", lambda: ctx.get("listGroupRulesForUserInGroup", path))
         if isinstance(found, Skipped):
             reasons.add(found.reason)
             rows[i]["membership"] = "unknown"
@@ -358,12 +365,11 @@ async def _would_grant(
     first. Returns whether every group rule was read."""
     if not groups:
         return True
-    found = await best_effort(
-        "diagnostics app-access group_rules",
+    found = await _in_time(
+        "group_rules",
         lambda: ctx.items(
             "listGroupRules", params={"limit": _PAGE}, mode="link", max_items=MAX_LIST
         ),
-        _log,
     )
     rules: dict[str, list[dict[str, Any]]] = {}
     whole = False
