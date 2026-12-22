@@ -58,7 +58,8 @@ roles:
       behaviors:         ["*"]
       sessions:          ["*"]
     include_sensitive: [logs, sessions]
-    # System Log filter attributes (`okta_logs list` takes only a closed set, design §6.2).
+    # System Log attributes to filter by and, with `okta_logs count`, to count by (a closed set,
+    # design §6.2). Add outcome.reason to let the role ask for the top failure reasons.
     search_attributes:
       [eventType, outcome.result, actor.id, actor.alternateId, target.id, client.ipAddress,
        authenticationContext.externalSessionId]

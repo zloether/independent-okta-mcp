@@ -45,6 +45,7 @@ A search can read back a field without returning it (`search: profile.email sw "
 - A search, filter or sort **expression** (`search`, `sort_by`, a `filter` that takes one) may name only attributes the limit returns, or that sit under one it returns, ignoring case. Anything else is refused.
 - A free-text or fixed-set match (`q`, the `filter`s whose matched fields can't be read from the expression) is refused.
 - Without a limit (`fields=None`) both work as for the standalone server, short of redacted attributes, which are never searchable.
+- `logs count` and `logs timeline` build their results from System Log events, so for them `fields` names **event** fields (`outcome.reason`), not result fields. `count_by` is checked like an attribute in an expression, and `logs timeline` is refused unless the limit returns `actor.id`, `target.id` and `published`. Your limit on `logs list` doesn't carry over: return it for each of the three.
 
 **Other args are yours to vet.** An arg without a search rule can still select on a field: `since`/`until` on `logs list` narrow to an event's hidden `published` time, a `status` filter reveals a hidden status. `authorize` sees every arg; under a field limit, refuse any that filters on a field you hide.
 

@@ -155,6 +155,7 @@ The bottleneck is Okta, not the host. One process serves many users at once: cal
 
 - a get makes one;
 - a paged list makes one per page;
-- `diagnostics login-failures` makes several.
+- `diagnostics login-failures` makes several;
+- `logs count` makes one per 1,000 events it reads, at most 10.
 
 All of them draw on your org's rate limits, which the service app shares with every other integration. Plan from those limits, and set the service app's rate-limit share in Okta so that independent-okta-mcp gets 429s before your other integrations do. A small VM (1 vCPU, 1 GB) is a reasonable start for a team. Measure under your own load before sizing up: run a load test against a mocked Okta, which costs none of your org's quota.
