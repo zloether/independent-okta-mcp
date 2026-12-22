@@ -145,7 +145,7 @@ class Ids:
         }
         self.why: str = ""
         self.missing: dict[str, str] = {}
-        """Seeds not found, by list command: check-2 failures. Fixed text and a count only."""
+        """Seeds not found, by list command: check-2 failures. Fixed text, a code or a count."""
 
     async def path_values(self, template: str) -> list[str] | None:
         """A value for each placeholder of `template`, in order, or None (`why` says which
@@ -175,7 +175,8 @@ class Ids:
         domain, command, suffix, key = _SEEDED[prefix]
         result = await self._call(domain, command, {}, select=f"{key},name", limit=200)
         if not result.ok:
-            return None  # the sweep's own call of the list command reports why
+            self.missing[f"{domain} {command}"] = f"seed {suffix}: lookup failed ({result.code})"
+            return None
         rows = result.body.get("rows", [])
         found = [r[0] for r in rows if r[1] == f"{PREFIX}-{suffix}" and isinstance(r[0], str)]
         if len(found) != 1:

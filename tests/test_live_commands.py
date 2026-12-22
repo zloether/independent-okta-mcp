@@ -41,10 +41,11 @@ def sweep() -> Any:
 
 class Org:
     """Answers `call`: `items` by command, else an empty list; `refused` commands as Okta does
-    where a feature is off; a seed lookup from `SEEDED`, unless its command is in `unseeded`.
-    Records the args of every call."""
+    where a feature is off; a seed lookup from `SEEDED`, unless its command is in `unseeded`
+    (no such object) or `broken` (an error). Records the args of every call."""
 
     unseeded: frozenset[str] = frozenset()
+    broken: frozenset[str] = frozenset()
 
     def __init__(self, refusals: Any, items: dict[str, list[Any]], refused: set[str]) -> None:
         self.refusals = refusals
@@ -60,6 +61,8 @@ class Org:
             return Result(False, "upstream_error", {})
         key, _, named = str(kw.get("select")).partition(",")
         if named == "name":
+            if name in self.broken:
+                return Result(False, "upstream_error", {})
             rows = [["decoy1", "someone's own object"]]
             if name not in self.unseeded:
                 suffix, values = SEEDED[name]
@@ -169,6 +172,15 @@ async def test_a_missing_seed_fails_the_sweep_by_name_after_the_report(
     assert set(got["failed"]) == {"hooks list-event-hooks"}
     assert "hooks get-event-hook" in got["skipped"]
     assert "hooks get-public-key" in got["ok"]
+
+
+async def test_a_failed_seed_lookup_fails_the_sweep_though_the_list_command_works(
+    sweep: Any,
+) -> None:
+    org = _org(sweep)
+    org.broken = frozenset({"hooks list-keys"})
+    with pytest.raises(AssertionError, match=r"seed hook-key: lookup failed \(upstream_error\)"):
+        await sweep.test_every_command(org, SEEDS, org.refusals)
 
 
 async def test_a_scope_the_org_does_not_grant_still_fails(sweep: Any) -> None:
