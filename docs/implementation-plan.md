@@ -700,6 +700,8 @@ Design: §5.6 (`logs timeline`) · Depends: 9.4 · Not release-blocking
 
 - [x] One user's events in time order, resolved through `Context.user` (embedded mode decides again by ID), with 9.4's caps, partial results and field limits
 - [x] Hidden columns left out and named; other people not named
+- [x] `leave_out_token_grants`: successful OAuth token grants left out in Okta's query, and said so (mocked tests only)
+- [ ] Live, before relying on it: Okta accepts the filter; which `app.oauth2` types fill a user's log, and how many are failed grants
 - [ ] Follow-up, on demand: `--member-of` (backlog)
 
 **Verify:** `uv run pytest tests/handlers/test_log_composites.py tests/test_embed.py`. A limit without `actor.id`, `target.id` or `published` refuses it; a limit narrowed by the second decision holds; a trimmed timeline's `covered` starts at its oldest shown row.
@@ -833,7 +835,6 @@ Verify: `uv run pytest tests/policy/ tests/exec/ tests/test_tools.py tests/test_
 | Item | Design | Notes |
 |---|---|---|
 | More composite commands: batch `get-factors`/`get-enrollments` (`ids[]`), `policies get-rules` multi-ID, `--member-of` for `logs count` and `logs timeline` (a group's members: a fan-out over users) | §5.6, §7.2 | The mechanism is 9.1's; each needs its own fan-out caps; okta-skills as behavioral reference only. Login diagnosis is 9.1 |
-| `logs timeline`: an option to leave out OAuth token events (`app.oauth2*`) | §5.6 | Next in line, in a PR of its own (user, 2026-12-22). Seen live: they fill much of the 200-event cap, so an admin's timeline covered 10 days. Filter in Okta's query, so they don't count toward the cap, and say in the headline that they were left out; failed grants may be worth keeping |
 | Path B (Cross App Access / ID-JAG) | §8.4 | V2, V12 |
 | Per-bucket 429 handling, proactive slowdown | §6.5, R6 | Only if logged 429s show starvation |
 | `/metrics` | §13 | |

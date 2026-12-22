@@ -41,6 +41,7 @@ NO_SEARCH = "00g1nosearch00000000"
 NO_TYPE = "00g1notype0000000000"
 DEPTHS = "00g1depths0000000000"
 WILD = "00g1wild000000000000"
+NO_RESULT = "00g1noresult00000000"
 SCOPES = frozenset({"okta.users.read", "okta.logs.read"})
 ALLOW = {"logs": ["list", "count", "timeline"]}
 ROLES: dict[str, Any] = {
@@ -81,6 +82,12 @@ ROLES: dict[str, Any] = {
                 "timeline": ["Actor.ID", "target", "published", "eventType"],
             }
         },
+    },
+    # Sees event types but not outcomes: may not learn which token grants failed.
+    "no-result": {
+        "groups": [NO_RESULT],
+        "allow": ALLOW,
+        "fields": {"logs": {"timeline": ["actor.id", "target.id", "published", "eventType"]}},
     },
     "no-search": {"groups": [NO_SEARCH], "allow": ALLOW, "search_attributes": ["eventType"]},
     "wild": {"groups": [WILD], "allow": {"logs": ["*"], "users": ["*"]}},
@@ -538,6 +545,8 @@ async def test_any_budget_gets_an_answer(
     line = await run(ex, "timeline", user=UID)
     assert line["headline"].startswith("PARTIAL TIMELINE")
     assert line["window"]["complete"] is False
+    line = await run(ex, "timeline", user=UID, leave_out_token_grants=True)
+    assert line["headline"].startswith("PARTIAL TIMELINE (successful OAuth token grants")
 
 
 # --- timeline ------------------------------------------------------------------------------
@@ -698,3 +707,86 @@ async def test_an_unknown_user_is_not_found_and_not_searched_for(ex: Executor, o
 async def test_no_events_is_said_only_of_a_whole_read(ex: Executor, org: Org) -> None:
     out = await run(ex, "timeline", user=UID)
     assert out["headline"] == "No events for this user in the window."
+
+
+GRANTS_LEFT_OUT = "successful OAuth token grants were left out, as asked"
+
+
+@pytest.mark.anyio
+async def test_token_grants_are_left_out_in_oktas_query(ex: Executor, org: Org) -> None:
+    org.events = [ev(1), ev(2)]
+    out = await run(ex, "timeline", user=UID, leave_out_token_grants=True)
+    types = " or ".join(
+        f'eventType eq "app.oauth2.{t}"'
+        for t in (
+            "token.grant",
+            "token.grant.access_token",
+            "token.grant.id_token",
+            "token.grant.refresh_token",
+            "as.token.grant",
+            "as.token.grant.access_token",
+            "as.token.grant.id_token",
+            "as.token.grant.refresh_token",
+        )
+    )
+    (request,) = org.logs
+    # Only successes, and only these types: a prefix would hide failed grants, consent, new
+    # clients, token reuse and Privileged Access secrets.
+    assert request.url.params["filter"] == (
+        f'(actor.id eq "{UID}" or target.id eq "{UID}") '
+        f'and not (outcome.result eq "SUCCESS" and ({types}))'
+    )
+    # Every event was read, and the result still never says it is all of them.
+    assert out["headline"] == (
+        f"NOT ALL EVENTS: {GRANTS_LEFT_OUT}. For this user in the window: "
+        "the 2 others, oldest first."
+    )
+    assert out["window"]["complete"] is False
+    assert out["window"]["incomplete_because"] == GRANTS_LEFT_OUT
+    assert out["window"]["covered"] == out["window"]["asked"]
+
+
+@pytest.mark.anyio
+async def test_no_other_events_isn_t_no_events(ex: Executor, org: Org) -> None:
+    out = await run(ex, "timeline", user=UID, leave_out_token_grants=True)
+    assert out["headline"].startswith(f"NOT ALL EVENTS: {GRANTS_LEFT_OUT}.")
+    assert out["headline"].endswith("in the window: no others.")
+    assert out["window"]["complete"] is False
+
+
+@pytest.mark.anyio
+async def test_token_grants_stay_in_unless_asked(ex: Executor, org: Org) -> None:
+    org.events = [ev(1)]
+    default = await run(ex, "timeline", user=UID)
+    off = await run(ex, "timeline", user=UID, leave_out_token_grants=False)
+    assert default == off and default["window"]["complete"] is True
+    first, second = org.logs
+    assert first.url.params == second.url.params
+    refused = await attempt(ex, "timeline", user=UID, leave_out_token_grants="yes")
+    assert isinstance(refused, Failure) and refused.code is Code.INVALID_ARGUMENTS
+
+
+@pytest.mark.anyio
+async def test_a_cut_timeline_without_grants_says_both(ex: Executor, org: Org) -> None:
+    org.events = [ev(n) for n in range(300)]
+    out = await run(ex, "timeline", user=UID, leave_out_token_grants=True)
+    assert out["headline"].startswith(
+        f"PARTIAL TIMELINE ({GRANTS_LEFT_OUT}): only the user's newest 200 other events"
+    )
+    # The next call must leave them out too, or its events don't join up with these.
+    assert ", and leave_out_token_grants again;" in out["headline"]
+    assert out["window"]["incomplete_because"] == f"only the newest 200 are read; {GRANTS_LEFT_OUT}"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("role", [NO_TYPE, NO_RESULT, NARROW])
+async def test_a_role_that_can_t_see_what_the_option_matches_on_may_not_use_it(
+    ex: Executor, org: Org, role: str
+) -> None:
+    out = await attempt(ex, "timeline", role, user=UID, leave_out_token_grants=True)
+    assert isinstance(out, Failure) and out.code is Code.INVALID_ARGUMENTS
+    assert "eventType and outcome.result" in out.message
+    assert org.requests == []
+    assert isinstance(
+        await attempt(ex, "timeline", role, user=UID, leave_out_token_grants=False), Success
+    )
