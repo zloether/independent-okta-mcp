@@ -91,7 +91,7 @@ def ts(minutes_ago: float) -> str:
 
 
 def ev(
-    n: int, *targets: dict[str, Any], actor: str = UID, reason: str | None = "BAD", **more: Any
+    n: float, *targets: dict[str, Any], actor: str = UID, reason: str | None = "BAD", **more: Any
 ) -> dict[str, Any]:
     """Event `n`, `n` minutes ago."""
     return {
@@ -523,18 +523,20 @@ async def test_a_timeline(ex: Executor, org: Org) -> None:
             target("AppInstance", APP, "workday", "Payroll"),
         ),
         ev(3, target("User", BOB, "BOB-SECRET", "bob-SECRET")),
+        ev(3.5, target("Device", "guo1", "BOB-SECRET's phone")),
         ev(4, target("UserGroup", "00g1", "Staff", "unknown")),
         ev(5),
     ]
     out = await run(ex, "timeline", user="alice@example.com")
-    assert out["headline"] == "All 5 events for this user in the window, oldest first."
+    assert out["headline"] == "All 6 events for this user in the window, oldest first."
     assert out["user_id"] == UID
     assert out["cols"] == [c for c, _ in logs_timeline._COLUMNS]
     t, ip = "user.session.start", "198.51.100.7"
     assert out["rows"] == [
         [ts(5), t, "FAILURE", "BAD", "actor", ip, None, None, None, 0],
         [ts(4), t, "FAILURE", "BAD", "actor", ip, "UserGroup", "00g1", "Staff", 0],
-        # Another person is an ID, without a name.
+        # Another person is an ID, without a name, and so is what may be named after one.
+        [ts(3.5), t, "FAILURE", "BAD", "actor", ip, "Device", "guo1", None, 0],
         [ts(3), t, "FAILURE", "BAD", "actor", ip, "User", BOB, None, 0],
         # The app, whatever its place among the targets, by its label.
         [ts(2), t, "FAILURE", "BAD", "actor", ip, "AppInstance", APP, "Payroll", 1],
@@ -559,8 +561,22 @@ async def test_a_long_timeline_keeps_the_newest_and_says_so(ex: Executor, org: O
     assert out["headline"].startswith("PARTIAL TIMELINE")
     # A millisecond past it: another event may share its time.
     past = log_events.iso(NOW - timedelta(minutes=199) + timedelta(milliseconds=1))
-    assert f"call again with until {past};" in out["headline"]
+    # The window's start is sent again: its default would move with `until` and leave a gap.
+    assert f"call again with since {ts(24 * 60)} and until {past};" in out["headline"]
     assert len(org.logs) == 1
+
+
+@pytest.mark.anyio
+async def test_no_retry_is_suggested_that_would_return_the_same_events(
+    registry: Registry, spec: SpecIndex, org: Org
+) -> None:
+    org.events = [ev(n, published=ts(1)) for n in range(250)]
+    out = await run(make(registry, spec, org), "timeline", user=UID)
+    assert "call again" not in out["headline"] and "shorter window" in out["headline"]
+    org.events = [ev(n, reason="R" * 300) for n in range(9)]
+    small = await run(make(registry, spec, org, max_bytes=1024), "timeline", user=UID)
+    assert len(small.get("rows", [])) <= 1
+    assert "call again" not in small["headline"]
 
 
 @pytest.mark.anyio

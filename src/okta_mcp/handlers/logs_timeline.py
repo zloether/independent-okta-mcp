@@ -4,23 +4,26 @@ Events come scrubbed and cut to the caller's field limit (`exec.composite.Contex
 whose fields are all hidden is left out and named. Matching events to the user reads `actor.id`
 and `target.id`, so a limit without those refuses the command (`needs_fields`).
 
-Another person is never named: who else acted is only "someone else", with no IP, and another
-user as the target is an ID."""
+Another person is never named: someone else's action shows neither who nor their IP, and only
+target types in `_NAMED` have their names shown."""
 
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from okta_mcp.exec.authorize import covered
 from okta_mcp.exec.composite import Context
 from okta_mcp.exec.resolve import USER_ID
 from okta_mcp.handlers import log_events
-from okta_mcp.handlers.eval_model import at, clip, iso, str_of, targets
+from okta_mcp.handlers.eval_model import at, clip, iso, str_of, targets, time_of
 
 DEFAULT_WINDOW = timedelta(hours=24)
 MAX_EVENTS = 200
-_PEOPLE = frozenset({"user", "appuser"})
-"""Target types (lower case) whose names are a person's."""
+_NAMED = frozenset(
+    {"AppInstance", "UserGroup", "Rule", "PolicyEntity", "PolicyRule", "AuthenticatorMethod"}
+)
+"""Target types whose names admins or Okta choose. Any other type is shown by ID only: its name
+could be a person's (a user, or a device named after its owner)."""
 
 _COLUMNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("time", ("published",)),
@@ -76,9 +79,9 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
             span = log_events.Read(
                 read.since, read.until, rows, None, "the result is at its size limit"
             )
-            span.oldest = log_events.time_of(events[rows - 1][0]) if rows else read.until
+            span.oldest = time_of(events[rows - 1][0]) if rows else read.until
         out: dict[str, Any] = {
-            "headline": _headline(span),
+            "headline": _headline(span, time_of(events[0][0]) if rows else None),
             "user_id": uid,
             "window": span.window(),
             "cols": [_COLUMNS[i][0] for i in shown],
@@ -98,10 +101,9 @@ def _cells(event: Mapping[str, Any], uid: str) -> list[Any]:
     # The app first: what a sign-in or an assignment was about.
     on = next((t for t in others if t.get("type") == "AppInstance"), others[0] if others else {})
     kind = str_of(on.get("type"))
-    # An app's label is its alternateId; its displayName is the integration's name. A target
-    # whose type is hidden could be a person.
+    # An app's label is its alternateId; its displayName is the integration's name.
     name = ""
-    if kind and kind.lower() not in _PEOPLE:
+    if kind in _NAMED:
         by = ("alternateId", "displayName") if kind == "AppInstance" else ("displayName",)
         name = next((str_of(on.get(k)) for k in by if str_of(on.get(k))), "")
     cells: list[Any] = [
@@ -120,15 +122,21 @@ def _cells(event: Mapping[str, Any], uid: str) -> list[Any]:
     return [clip(c) if isinstance(c, str | int) else None for c in cells]
 
 
-def _next_until(read: log_events.Read) -> str | None:
-    """Just past the oldest event shown: others can share its millisecond, and Okta doesn't say
-    whether `until` includes its own."""
-    if read.oldest is None:
-        return read.from_time
-    return iso(min(read.oldest + timedelta(milliseconds=1), read.until))
+def _next_window(read: log_events.Read, newest: datetime | None) -> str:
+    """How to read the earlier events. `until` is just past the oldest event shown: others can
+    share its millisecond, and Okta doesn't say whether `until` includes its own. `since` is
+    sent again, or its default would move with `until` and skip events unsaid."""
+    until = None if read.oldest is None else read.oldest + timedelta(milliseconds=1)
+    if until is None or newest is None or until > newest:
+        # Asking again would bring the same events back.
+        return "To see those, use a shorter window (since, until)."
+    return (
+        f"For those, call again with since {iso(read.since)} and until {iso(until)}; events at "
+        "the boundary may repeat."
+    )
 
 
-def _headline(read: log_events.Read) -> str:
+def _headline(read: log_events.Read, newest: datetime | None) -> str:
     """The server's own words only: no value from an event."""
     if read.cut is None:
         if read.events == 0:
@@ -136,6 +144,5 @@ def _headline(read: log_events.Read) -> str:
         return f"All {read.events} events for this user in the window, oldest first."
     return (
         f"PARTIAL TIMELINE: only the user's newest {read.events} events, oldest first; there are "
-        f"earlier ones. For those, call again with until {_next_until(read)}; events at the "
-        "boundary may repeat."
+        f"earlier ones. {_next_window(read, newest)}"
     )
