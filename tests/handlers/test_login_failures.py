@@ -7,13 +7,14 @@ import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs, unquote, unquote_plus
 
+import anyio
 import httpx2
 import pytest
 
 from okta_mcp.auth.principal import Principal
-from okta_mcp.exec.composite import INTERNAL
+from okta_mcp.exec.composite import INTERNAL, OUT_OF_TIME
 from okta_mcp.exec.cursor import Cursors
 from okta_mcp.exec.executor import ARGS_ONLY, FORBIDDEN, Call, Code, Executor, Failure, Success
 from okta_mcp.exec.resolve import NOT_FOUND, UserResolver
@@ -119,6 +120,8 @@ class Org:
         self.posture_checks: list[dict[str, Any]] = []
         self.default_posture_checks: list[dict[str, Any]] = []
         self.override: Callable[[httpx2.Request], httpx2.Response | None] | None = None
+        # Requests this accepts hang until they are cancelled.
+        self.slow: Callable[[httpx2.Request], bool] | None = None
 
     @property
     def paths(self) -> list[str]:
@@ -132,6 +135,8 @@ class Org:
         self.requests.append(request)
         assert request.method == "GET"
         assert request.url.host == "example.okta.com"
+        if self.slow is not None and self.slow(request):
+            await anyio.sleep_forever()
         if self.override is not None and (response := self.override(request)) is not None:
             return response
         parts = [unquote(p) for p in request.url.raw_path.decode().partition("?")[0].split("/")]
@@ -228,7 +233,11 @@ def org() -> Org:
 
 
 def make(
-    registry: Registry, spec: SpecIndex, org: Org, scopes: frozenset[str] = ALL_SCOPES
+    registry: Registry,
+    spec: SpecIndex,
+    org: Org,
+    scopes: frozenset[str] = ALL_SCOPES,
+    call_timeout: float = 30,
 ) -> Executor:
     client = OktaClient(
         new_http_client(httpx2.MockTransport(org)),
@@ -249,7 +258,7 @@ def make(
         default_limit=50,
         max_items=1000,
         max_bytes=65536,
-        call_timeout=30,
+        call_timeout=call_timeout,
     )
 
 
@@ -924,7 +933,13 @@ async def test_a_failed_app_read_still_checks_the_assignment(
     (check,) = [c for c in out["checks"] if c["check"] == "app_assignment"]
     # The label the event recorded.
     assert check["actual"] == "not assigned now" and check["app_name"] == "Salesforce"
-    assert "skipped" not in out
+    assert check["pass"] is False and "app_unread" not in check
+    (skip,) = out["skipped"]
+    assert (skip["check"], skip["app_id"]) == ("app_status", APP)
+    # Assigned doesn't pass while the app may be inactive.
+    org.assigned = {APP}
+    (check,) = [c for c in (await diagnose(ex))["checks"] if c["check"] == "app_assignment"]
+    assert check["actual"] == "assigned now" and "pass" not in check
 
 
 @pytest.mark.anyio
@@ -1465,8 +1480,6 @@ async def test_follow_ups_run_concurrently(ex: Executor, org: Org) -> None:
             targets=[{"id": APP, "type": "AppInstance"}],
         ),
     ]
-    import anyio
-
     started: list[str] = []
     gate = anyio.Event()
 
@@ -1632,8 +1645,6 @@ async def test_a_bug_in_one_check_costs_only_that_check(
 
 @pytest.mark.anyio
 async def test_checks_come_in_job_order_whatever_finishes_first(ex: Executor, org: Org) -> None:
-    import anyio
-
     org.user["status"] = "LOCKED_OUT"
     org.events = [
         event("policy.evaluate_sign_on", "DENY", "x"),
@@ -2112,8 +2123,6 @@ async def test_the_headline_never_borrows_an_older_denial_s_reason(
 async def test_wave_one_runs_alongside_the_follow_ups(
     registry: Registry, spec: SpecIndex, org: Org
 ) -> None:
-    import anyio
-
     access_policy(org)
     org.events = [catch_all_deny()]
     seen_policy = anyio.Event()
@@ -2382,8 +2391,6 @@ def test_an_unquotable_value_never_reaches_the_filter(login: str) -> None:
 @pytest.mark.anyio
 async def test_both_log_reads_run_together(ex: Executor, org: Org) -> None:
     # The shortname read costs no extra round trip: each log read waits for the other.
-    import anyio
-
     started: list[str] = []
     gate = anyio.Event()
 
@@ -2509,3 +2516,164 @@ async def test_a_contract_bug_in_a_best_effort_lookup_fails_the_call(
     org.user["status"] = "LOCKED_OUT"
     org.events = [catch_all_deny()]
     failed(await diagnose(ex), Code.INTERNAL_ERROR)
+
+
+# --- slow lookups (plan 9.3) -----------------------------------------------------------
+
+SLOW_TIMEOUT = 3.0
+"""1 s of it is the headroom, so a hung lookup of the first wave is given up after 1 s and
+leaves a later wave 0.5 s, ample for a mocked org."""
+OUT = OUT_OF_TIME
+POLICY = "rst1emaKYZTWRYYRRTSK"
+SIGN_ON = "00p1emaKYZTWRYYRRTSK"
+
+
+def path_is(path: str, text: str = "") -> Callable[[httpx2.Request], bool]:
+    return lambda r: (
+        unquote(r.url.path) == f"/api/v1{path}" and text in unquote_plus(r.url.query.decode())
+    )
+
+
+def everything(org: Org) -> None:
+    """A denial by a device policy, an unassigned app, a lockout and a failed MFA check: every
+    stage has something to read."""
+    device_policy(org, posture=True)
+    org.assigned = {APP}
+    org.apps = {APP: {"id": APP, "label": "Salesforce", "status": "ACTIVE"}}
+    org.events = [
+        mac_deny(),
+        event(
+            "app.generic.unauth_app_access_attempt",
+            reason="not assigned",
+            targets=[{"id": APP, "type": "AppInstance"}],
+        ),
+        event("user.account.lock", reason="LOCKED_OUT"),
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("slow", "check"),
+    [
+        (path_is("/logs", 'actor.id eq "unknown"'), "ambiguous_shortname"),
+        (path_is(f"/apps/{APP}/users/{UID}"), "app_assignment"),
+        (path_is(f"/users/{UID}/authenticator-enrollments"), "authenticator_enrollment"),
+        (path_is(f"/users/{UID}/blocks"), "sign_in_blocks"),
+        (path_is(f"/policies/{POLICY}"), "policy evaluation: policy"),
+        (path_is(f"/policies/{POLICY}/rules"), "policy evaluation: policy rules"),
+        (path_is("/policies", "type=PASSWORD"), "policy evaluation: PASSWORD policies"),
+        (path_is("/zones"), "policy evaluation: network zones"),
+        (path_is(f"/users/{UID}/groups"), "policy evaluation: user groups"),
+        (path_is("/logs", "group.user_membership"), "policy evaluation: group membership changes"),
+        (path_is("/logs", "user.authentication.verify"), "policy evaluation: verify events"),
+        (path_is("/authenticators"), "policy evaluation: authenticators"),
+        (
+            path_is("/authenticators/aut1emaKYZTWRYYRRTSK/methods"),
+            "policy evaluation: authenticator methods",
+        ),
+        (path_is(f"/device-assurances/{ASSURANCE}"), "policy evaluation: device assurance"),
+        (path_is("/device-posture-checks"), "policy evaluation: device posture checks"),
+    ],
+    ids=lambda v: v.replace(" ", "-") if isinstance(v, str) else "",
+)
+async def test_a_slow_lookup_is_skipped_and_the_answer_stands(
+    registry: Registry,
+    spec: SpecIndex,
+    org: Org,
+    slow: Callable[[httpx2.Request], bool],
+    check: str,
+) -> None:
+    everything(org)
+    whole = await diagnose(make(registry, spec, org, scopes=DEVICE_SCOPES))
+    assert "skipped" not in whole
+    org.slow = slow
+    ex = make(registry, spec, org, scopes=DEVICE_SCOPES, call_timeout=SLOW_TIMEOUT)
+    out = await diagnose(ex)
+    # The lookup alone is lost: a hung first wave leaves the later ones time.
+    assert out["skipped"] == [{"check": check, "reason": OUT}]
+    assert out["causes"] == whole["causes"]
+    assert out["headline"].startswith(whole["headline"].partition(" Newest denial")[0])
+    # It never adds a pass: no check passes that didn't, no candidate has more passes.
+    passed = {c["check"] for c in whole["checks"] if c.get("pass")}
+    assert {c["check"] for c in out["checks"] if c.get("pass")} <= passed
+    for rule in out["policy_evaluation"][0].get("rules", ()):
+        (before,) = whole["policy_evaluation"][0]["rules"]
+        assert rule.get("kind") in (before["kind"], "undetermined")
+        for candidate in rule.get("candidates", ()):
+            assert candidate["passed"] <= before["candidates"][0]["passed"]
+
+
+@pytest.mark.anyio
+async def test_a_slow_app_read_leaves_the_assignment_undecided(
+    registry: Registry, spec: SpecIndex, org: Org
+) -> None:
+    everything(org)
+    org.slow = path_is(f"/apps/{APP}")
+    ex = make(registry, spec, org, scopes=DEVICE_SCOPES, call_timeout=SLOW_TIMEOUT)
+    out = await diagnose(ex)
+    (check,) = [c for c in out["checks"] if c["check"] == "app_assignment"]
+    assert check["actual"] == "assigned now" and "pass" not in check
+    assert "may be inactive" in check["note"]
+    assert out["skipped"] == [{"check": "app_status", "app_id": APP, "reason": OUT}]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("slow", ["list", "rules"])
+async def test_a_slow_scan_is_not_a_rule_that_isn_t_there(
+    registry: Registry, spec: SpecIndex, org: Org, slow: str
+) -> None:
+    org.policies[SIGN_ON] = {"id": SIGN_ON, "name": "Default Policy", "type": "OKTA_SIGN_ON"}
+    target = {"id": "0pr1emaKYZTWRYYRRTSK", "type": "Rule", "displayName": "Block abroad"}
+    org.events = [event("policy.evaluate_sign_on", "DENY", "x", targets=[target])]
+    org.slow = (
+        path_is("/policies", "type=OKTA_SIGN_ON")
+        if slow == "list"
+        else path_is(f"/policies/{SIGN_ON}/rules")
+    )
+    ex = make(registry, spec, org, scopes=POLICY_SCOPES, call_timeout=SLOW_TIMEOUT)
+    out = await diagnose(ex)
+    (unresolved,) = out["policy_evaluation"][0]["unresolved"]
+    assert OUT in unresolved["reason"] and "not found" not in unresolved["reason"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "slow",
+    [path_is(f"/users/{UID}"), path_is("/logs", f'actor.id eq "{UID}" or')],
+    ids=["user", "events"],
+)
+async def test_a_slow_required_read_is_a_timeout(
+    registry: Registry, spec: SpecIndex, org: Org, slow: Callable[[httpx2.Request], bool]
+) -> None:
+    org.slow = slow
+    failed(await diagnose(make(registry, spec, org, call_timeout=2)), Code.TIMEOUT)
+
+
+@pytest.mark.anyio
+async def test_a_failed_event_read_doesn_t_wait_for_the_shortname(ex: Executor, org: Org) -> None:
+    org.slow = path_is("/logs", 'actor.id eq "unknown"')
+    org.override = lambda r: (
+        httpx2.Response(403, json={}) if path_is("/logs", f'"{UID}"')(r) else None
+    )
+    with anyio.fail_after(5):
+        failed(await diagnose(ex), Code.UPSTREAM_ERROR)
+
+
+@pytest.mark.anyio
+async def test_an_unread_shortname_is_not_no_failures(
+    registry: Registry, spec: SpecIndex, org: Org
+) -> None:
+    org.slow = path_is("/logs", 'actor.id eq "unknown"')
+    out = await diagnose(make(registry, spec, org, call_timeout=SLOW_TIMEOUT))
+    assert "couldn't be read" in out["headline"]
+
+
+@pytest.mark.anyio
+async def test_a_cut_read_is_not_no_failures(ex: Executor, org: Org) -> None:
+    # The newest events are an admin's failed actions on the account: none is a sign-in.
+    target = {"id": UID, "type": "User"}
+    row = event("user.lifecycle.suspend", actor=OTHER, targets=[target])
+    org.events = [row] * (lf.MAX_EVENTS + 1)
+    out = await diagnose(ex)
+    assert out["window"]["truncated"] is True
+    assert out["headline"].startswith(f"No failed sign-ins among the newest {lf.MAX_EVENTS}")

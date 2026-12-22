@@ -26,8 +26,7 @@ from typing import Any, cast
 import anyio
 
 from okta_mcp.attribution import record_target
-from okta_mcp.exec.composite import Context, Skipped, best_effort
-from okta_mcp.exec.envelope import DEADLINE_HEADROOM
+from okta_mcp.exec.composite import Context, Skipped, in_time
 from okta_mcp.exec.resolve import USER_ID, NotFound
 from okta_mcp.handlers.eval_model import as_dict, as_list, at, clip, str_ids, str_of
 from okta_mcp.okta.client import UpstreamError
@@ -54,7 +53,6 @@ _BUDGET_SHARE = 0.85
 """Of `max_bytes`, what the result may fill, leaving room for the envelope and escaping."""
 
 RULES_CUT = f"only {_RULES_SHOWN} of a group's rules are shown"
-OUT_OF_TIME = "not read before the call's time limit"
 
 _OKTA_APPS = frozenset(
     {
@@ -218,11 +216,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
 
 
 async def _in_time[T](name: str, job: Callable[[], Awaitable[T]]) -> T | Skipped:
-    """`best_effort`, given up shortly before the call's own deadline: a slow list is skipped
-    instead of failing a call whose assignment was already read."""
-    with anyio.move_on_at(anyio.current_effective_deadline() - DEADLINE_HEADROOM):
-        return await best_effort(f"diagnostics app-access {name}", job, _log)
-    return Skipped(OUT_OF_TIME)
+    return await in_time(f"diagnostics app-access {name}", job, _log)
 
 
 async def _app(ctx: Context, value: object) -> dict[str, Any]:

@@ -30,7 +30,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 6. Audit, limits, logging | 6.1–6.2 | ☑ |
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.6.0`; 8.7 whole-repo review fixes released in `0.6.0`; next 8.6 Stable) | ◐ |
-| 9. Composite commands (9.1 before 8.4) | 9.1–9.2 | ☑ |
+| 9. Composite commands (9.1 before 8.4) | 9.1–9.3 | ☑ |
 | 10. Post-v1 enhancements (not release-blocking) | 10.1–10.6 (10.4's first milestone released in `0.3.0`, `Caller.labels`, `Allow.basis` and the Cognito reference in `0.5.0`; 10.5 and 10.6 released in `0.4.0`) | ◐ |
 
 **Ordering note vs design §15:** the MCP server (Phase 4) comes *before* bulk registry authoring (Phase 5), so two pilot domains run end to end early and every later registry entry can be smoke-tested through the real server.
@@ -653,6 +653,18 @@ Why one user has one app, or doesn't, for help desk, access reviews and offboard
 - [x] `/code-review` and `/security-review`, re-run on each round of fixes (2026-12-22, decisions log)
 
 Verify: `uv run pytest tests/handlers/test_app_access.py tests/registry tests/test_resources.py`.
+
+### 9.3 Slow lookups in `diagnostics login-failures` 🔒 ☑
+Design: §5.6 (optional lookups in time), §6.5 · Depends: 9.1, 9.2 · Not release-blocking
+
+One slow optional lookup used up `MCP_CALL_TIMEOUT` and failed the call after its main answer was read.
+
+- [x] `exec/composite.in_time` and `cutoff`, shared with `app-access` (whose `_in_time` it replaces)
+- [x] Each wave of optional lookups gets half of the time left; the user and the main event read stay required
+- [x] Never a passed check or a firmer cause: an unread app leaves its assignment undecided, an unread policy list isn't "rule not found", an unread shortname or a cut event read isn't "no failed sign-ins"
+- [x] `/code-review` and `/security-review` (decisions log)
+
+Verify: `uv run pytest tests/exec/test_composite.py tests/handlers`: a hung lookup at each stage is skipped and later stages still run; a hung user or event read is `timeout`.
 
 ---
 

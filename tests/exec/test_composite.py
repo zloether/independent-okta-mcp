@@ -4,15 +4,19 @@ scopes, and the startup check that every handler command has a handler."""
 
 import copy
 import json
+import logging
+import math
 from collections.abc import Mapping
 from typing import Any
 
+import anyio
 import httpx2
 import pytest
 
 from okta_mcp.auth.principal import Principal
-from okta_mcp.exec.composite import Context, Unavailable
+from okta_mcp.exec.composite import OUT_OF_TIME, Context, Skipped, Unavailable, cutoff, in_time
 from okta_mcp.exec.cursor import Cursors
+from okta_mcp.exec.envelope import DEADLINE_HEADROOM
 from okta_mcp.exec.executor import INTERNAL, Call, Code, Executor, Failure, Success
 from okta_mcp.exec.resolve import UserResolver
 from okta_mcp.okta.client import OktaClient, new_http_client
@@ -23,6 +27,7 @@ from okta_mcp.registry.loader import Registry, build_registry
 from okta_mcp.registry.schema import InvalidArguments
 from okta_mcp.registry.spec import SpecIndex, load_spec
 
+LOG = logging.getLogger(__name__)
 ORG = "https://example.okta.com"
 UID = "00u1alice00000000000"
 GROUP = "00g1readers000000000"
@@ -298,3 +303,44 @@ async def test_the_roles_field_limit_holds_for_a_handler_s_result(
     out = await call(ex)
     assert isinstance(out, Success)
     assert json.loads(out.text) == {"untrusted": True, "item": {"id": UID, "nested": {"keep": 1}}}
+
+
+# --- optional lookups in time (plan 9.3) ------------------------------------------------
+
+
+async def _hangs() -> str:
+    await anyio.sleep_forever()
+    raise AssertionError("cancelled before this")
+
+
+async def _answers() -> str:
+    return "read"
+
+
+@pytest.mark.anyio
+async def test_in_time_gives_up_before_the_call_s_deadline() -> None:
+    with anyio.fail_after(DEADLINE_HEADROOM + 0.1):
+        assert await in_time("x", _hangs, LOG) == Skipped(OUT_OF_TIME)
+        assert await in_time("x", _answers, LOG, until=anyio.current_time() + 1) == "read"
+
+
+@pytest.mark.anyio
+async def test_a_share_leaves_time_for_the_next_wave() -> None:
+    with anyio.fail_after(DEADLINE_HEADROOM + 10):
+        now = anyio.current_time()
+        assert cutoff(0.5) == pytest.approx(now + 5, abs=0.5)
+        assert cutoff() == pytest.approx(now + 10, abs=0.5)
+    # Past the headroom: now, never a time before it.
+    with anyio.fail_after(DEADLINE_HEADROOM / 2):
+        assert cutoff() == pytest.approx(anyio.current_time(), abs=0.1)
+    # No deadline: no cutoff.
+    assert cutoff(0.5) == math.inf
+
+
+@pytest.mark.anyio
+async def test_in_time_still_raises_a_contract_bug() -> None:
+    async def bug() -> None:
+        raise RuntimeError("not in the command's uses")
+
+    with pytest.raises(RuntimeError):
+        await in_time("x", bug, LOG)

@@ -14,6 +14,7 @@ import pytest
 
 from okta_mcp.attribution import collect
 from okta_mcp.auth.principal import Principal
+from okta_mcp.exec.composite import OUT_OF_TIME
 from okta_mcp.exec.cursor import Cursors
 from okta_mcp.exec.envelope import DEADLINE_HEADROOM
 from okta_mcp.exec.executor import Call, Code, Executor, Failure, Success
@@ -712,7 +713,7 @@ async def test_a_slow_list_is_skipped_not_a_timeout(
     out = await call(make(registry, spec, org, call_timeout=2 * DEADLINE_HEADROOM))
     assert out["access"] == ("not_assigned" if scope is None else "assigned")
     assert out["complete"] is False
-    assert {"check": skipped, "reason": aa.OUT_OF_TIME} in out["skipped"]
+    assert {"check": skipped, "reason": OUT_OF_TIME} in out["skipped"]
 
 
 @pytest.mark.anyio

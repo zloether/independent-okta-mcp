@@ -12,6 +12,8 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ### Changed
 
+- `diagnostics login-failures` no longer fails with `timeout` because one optional lookup is slow. Each group of optional lookups may use half of the time left; one that runs out is listed in `skipped` and the rest of the result stands. A slow read of the user or of their events still fails the call.
+- `diagnostics login-failures`: `app_assignment` no longer passes when the app itself couldn't be read (it has no `pass`, and `skipped` has `app_status`); a rule isn't reported as "not found" when a policy list couldn't be read; and the headline no longer says there were no failed sign-ins when the event read was cut or the shortname search failed.
 - `docker/compose.example.yaml` and runbook §1 run `0.6.0`, `ghcr.io/zloether/independent-okta-mcp:0.6.0`, pinned by its index digest; runbook §2 checks out the `v0.6.0` tag.
 
 ## 0.6.0 - 2026-12-16
