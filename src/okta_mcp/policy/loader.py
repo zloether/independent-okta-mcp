@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
-from okta_mcp.exec.authorize import narrower
+from okta_mcp.exec.authorize import covered
 from okta_mcp.exec.output import FieldLimit, ScrubRules, field_limit, load_scrub
 from okta_mcp.policy.expression import scrubbed
 from okta_mcp.policy.model import (
@@ -148,6 +148,19 @@ def _unknown(where: str, patterns: Patterns, registry: Registry) -> list[str]:
     return errors
 
 
+def _both(first: FieldLimit | None, second: FieldLimit | None) -> FieldLimit | None:
+    """What both limits return. Paths are compared by what they cover, so `actor` in one and
+    `actor.id` in the other leave `actor.id`: one author writes both, at different depths."""
+    if first is None or second is None:
+        return second if first is None else first
+    kept = [p for p in first if covered(".".join(p), second)]
+    seen = {tuple(k.lower() for k in p) for p in kept}
+    kept += [
+        p for p in second if covered(".".join(p), first) and tuple(k.lower() for k in p) not in seen
+    ]
+    return tuple(kept)
+
+
 def _limits(
     fields: FieldPatterns, allow: frozenset[Grant], registry: Registry
 ) -> MappingProxyType[Grant, FieldLimit]:
@@ -165,7 +178,7 @@ def _limits(
         limit = own(domain, command)
         of = registry.domains[domain].commands[command].entry.fields_of
         if of is not None:
-            limit = narrower(limit, own(domain, of))
+            limit = _both(limit, own(domain, of))
         if limit is not None:
             out[(domain, command)] = limit
     return MappingProxyType(out)

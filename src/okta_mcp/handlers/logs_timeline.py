@@ -15,7 +15,7 @@ from okta_mcp.exec.authorize import covered
 from okta_mcp.exec.composite import Context
 from okta_mcp.exec.resolve import USER_ID
 from okta_mcp.handlers import log_events
-from okta_mcp.handlers.eval_model import at, clip, str_of, targets
+from okta_mcp.handlers.eval_model import at, clip, iso, str_of, targets
 
 DEFAULT_WINDOW = timedelta(hours=24)
 MAX_EVENTS = 200
@@ -35,6 +35,8 @@ _COLUMNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("more_targets", ("target.id",)),
 )
 """Column → the event fields it reads; hidden when a field limit covers none of them."""
+_ALSO_NEEDS = {"on_name": "target.type"}
+"""Column → a field it can't be shown without: a name whose type is hidden could be a person's."""
 
 
 async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -48,8 +50,12 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     limit = ctx.fields
     shown = [
         i
-        for i, (_, paths) in enumerate(_COLUMNS)
-        if limit is None or any(covered(p, limit) for p in paths)
+        for i, (name, paths) in enumerate(_COLUMNS)
+        if limit is None
+        or (
+            any(covered(p, limit) for p in paths)
+            and (name not in _ALSO_NEEDS or covered(_ALSO_NEEDS[name], limit))
+        )
     ]
     events: list[list[Any]] = []
     """Newest first."""
@@ -114,6 +120,14 @@ def _cells(event: Mapping[str, Any], uid: str) -> list[Any]:
     return [clip(c) if isinstance(c, str | int) else None for c in cells]
 
 
+def _next_until(read: log_events.Read) -> str | None:
+    """Just past the oldest event shown: others can share its millisecond, and Okta doesn't say
+    whether `until` includes its own."""
+    if read.oldest is None:
+        return read.from_time
+    return iso(min(read.oldest + timedelta(milliseconds=1), read.until))
+
+
 def _headline(read: log_events.Read) -> str:
     """The server's own words only: no value from an event."""
     if read.cut is None:
@@ -122,5 +136,6 @@ def _headline(read: log_events.Read) -> str:
         return f"All {read.events} events for this user in the window, oldest first."
     return (
         f"PARTIAL TIMELINE: only the user's newest {read.events} events, oldest first; there are "
-        f"earlier ones. For those, call again with until {read.from_time}."
+        f"earlier ones. For those, call again with until {_next_until(read)}; events at the "
+        "boundary may repeat."
     )

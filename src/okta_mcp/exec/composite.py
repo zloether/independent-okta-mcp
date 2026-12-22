@@ -21,6 +21,9 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
 
+import anyio
+import anyio.lowlevel
+
 from okta_mcp.attribution import record_target
 from okta_mcp.exec.output import FieldLimit, ScrubRules, limit_fields, scrub
 from okta_mcp.exec.params import build_url, path_segment
@@ -36,6 +39,8 @@ from okta_mcp.registry.spec import Operation
 
 INTERNAL = "internal error; the server log has the details"
 
+_YIELD_EVERY = 25
+"""Items a `stream` hands over between two chances for other tasks to run."""
 _SERVER_PARAMS = frozenset({"after"})
 
 
@@ -212,7 +217,11 @@ class Context:
             items_key=items_key,
         )
         async with aclosing(pages):
-            async for item, _, _ in pages:
+            async for item, _, index in pages:
+                if index % _YIELD_EVERY == 0:
+                    # A page can hold 1,000 items, each scrubbed here: let other calls run, and
+                    # this one's deadline apply.
+                    await anyio.lowlevel.checkpoint()
                 yield shown(item)
 
     def _shown(self, op: Operation) -> Callable[[Any], Any]:

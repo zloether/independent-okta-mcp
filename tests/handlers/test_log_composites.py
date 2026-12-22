@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import unquote
 
 import anyio
+import anyio.lowlevel
 import httpx2
 import pytest
 
@@ -36,6 +37,8 @@ FULL = "00g1full000000000000"
 NARROW = "00g1narrow0000000000"
 BY_LIST = "00g1bylist0000000000"
 NO_SEARCH = "00g1nosearch00000000"
+NO_TYPE = "00g1notype0000000000"
+DEPTHS = "00g1depths0000000000"
 WILD = "00g1wild000000000000"
 SCOPES = frozenset({"okta.users.read", "okta.logs.read"})
 ALLOW = {"logs": ["list", "count", "timeline"]}
@@ -59,6 +62,24 @@ ROLES: dict[str, Any] = {
         "allow": ALLOW,
         "search_attributes": ["*"],
         "fields": {"logs": {"list": ["eventType", "actor.id"]}},
+    },
+    "no-type": {
+        "groups": [NO_TYPE],
+        "allow": ALLOW,
+        "fields": {
+            "logs": {"timeline": ["actor.id", "target.id", "published", "target.displayName"]}
+        },
+    },
+    "depths": {
+        "groups": [DEPTHS],
+        "allow": ALLOW,
+        "search_attributes": ["*"],
+        "fields": {
+            "logs": {
+                "list": ["actor", "target.id", "published"],
+                "timeline": ["Actor.ID", "target", "published", "eventType"],
+            }
+        },
     },
     "no-search": {"groups": [NO_SEARCH], "allow": ALLOW, "search_attributes": ["eventType"]},
     "wild": {"groups": [WILD], "allow": {"logs": ["*"], "users": ["*"]}},
@@ -536,7 +557,9 @@ async def test_a_long_timeline_keeps_the_newest_and_says_so(ex: Executor, org: O
     assert out["rows"][-1][0] == ts(0)
     assert out["rows"][0][0] == out["window"]["covered"]["since"] == ts(199)
     assert out["headline"].startswith("PARTIAL TIMELINE")
-    assert out["headline"].endswith(f"call again with until {ts(199)}.")
+    # A millisecond past it: another event may share its time.
+    past = log_events.iso(NOW - timedelta(minutes=199) + timedelta(milliseconds=1))
+    assert f"call again with until {past};" in out["headline"]
     assert len(org.logs) == 1
 
 
@@ -561,6 +584,42 @@ async def test_a_limited_timeline_drops_the_hidden_columns(ex: Executor, org: Or
     assert out["rows"] == [[ts(1), "user.session.start", "actor", APP, 0]]
     assert out["columns_hidden_from_your_role"] == ["result", "reason", "ip", "on_type", "on_name"]
     assert "Payroll" not in json.dumps(out) and "198.51.100.7" not in json.dumps(out)
+
+
+@pytest.mark.anyio
+async def test_a_name_whose_type_is_hidden_is_a_hidden_column(ex: Executor, org: Org) -> None:
+    org.events = [ev(1, target("AppInstance", APP, "workday", "Payroll"))]
+    out = await run(ex, "timeline", NO_TYPE, user=UID)
+    assert "on_name" not in out["cols"]
+    assert "on_name" in out["columns_hidden_from_your_role"]
+
+
+@pytest.mark.anyio
+async def test_limits_at_different_depths_keep_what_both_cover(ex: Executor, org: Org) -> None:
+    org.events = [ev(1, target("AppInstance", APP, "workday", "Payroll"))]
+    out = await run(ex, "timeline", DEPTHS, user=UID)
+    assert out["cols"] == ["time", "user_was", "on_id", "more_targets"]
+    assert (await run(ex, "count", DEPTHS, count_by="actor.type"))["rows"] == [["User", 1]]
+    refused = await attempt(ex, "count", DEPTHS, count_by="eventType")
+    assert isinstance(refused, Failure) and refused.code is Code.FORBIDDEN_BY_POLICY
+
+
+@pytest.mark.anyio
+async def test_a_long_page_lets_other_tasks_run(ex: Executor, org: Org) -> None:
+    org.events = [ev(n) for n in range(1000)]
+    turns = 0
+
+    async def other() -> None:
+        nonlocal turns
+        while True:
+            turns += 1
+            await anyio.lowlevel.checkpoint()
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(other)
+        await run(ex, "count", count_by="eventType")
+        tg.cancel_scope.cancel()
+    assert turns >= 1000 // 25
 
 
 @pytest.mark.anyio
