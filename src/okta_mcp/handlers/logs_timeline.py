@@ -14,9 +14,9 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
-from okta_mcp.exec.authorize import covered
+from okta_mcp.exec.authorize import Refused, covered
 from okta_mcp.exec.composite import Context
-from okta_mcp.exec.resolve import USER_ID
+from okta_mcp.exec.resolve import NOT_FOUND, USER_ID
 from okta_mcp.handlers import log_events
 from okta_mcp.handlers.eval_model import at, clip, iso, str_of, targets, time_of
 from okta_mcp.registry.schema import InvalidArguments
@@ -60,27 +60,27 @@ tell which events were token grants, or which failed."""
 _LEFT_OUT = "successful OAuth token grants were left out, as asked"
 
 
-def _check_grant_fields(ctx: Context) -> None:
+def _sees_grants(ctx: Context) -> bool:
     limit = ctx.fields
-    if limit is not None and not all(covered(f, limit) for f in _GRANT_FIELDS):
-        raise InvalidArguments(
-            "arg 'leave_out_token_grants' needs a role that can see eventType and outcome.result"
-        )
+    return limit is None or all(covered(f, limit) for f in _GRANT_FIELDS)
 
 
 async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     now = log_events.now()
     since, until = log_events.window(args, now, DEFAULT_WINDOW)
     no_grants = args.get("leave_out_token_grants") is True
-    if no_grants:
-        _check_grant_fields(ctx)
+    if no_grants and not _sees_grants(ctx):
+        raise InvalidArguments(
+            "arg 'leave_out_token_grants' needs a role that can see eventType and outcome.result"
+        )
     user = await ctx.user("user", args["user"])
     uid = user.get("id")
     if not isinstance(uid, str) or not USER_ID.fullmatch(uid):
         raise RuntimeError("the resolver returned a user without a valid ID")
     # After the lookup, which can narrow the limit.
-    if no_grants:
-        _check_grant_fields(ctx)
+    if no_grants and not _sees_grants(ctx):
+        # As the executor's own refusal after a lookup: like a login nobody has.
+        raise Refused(NOT_FOUND)
     limit = ctx.fields
     shown = [
         i

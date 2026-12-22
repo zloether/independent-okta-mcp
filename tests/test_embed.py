@@ -825,8 +825,10 @@ async def test_a_limit_decided_by_id_holds_for_leaving_out_token_grants(tmp_path
     args = {"user": LOGIN, "leave_out_token_grants": True}
     async with serving(app), client_for(app, x_test_user="alice") as client:
         result = await client.call_tool("okta_logs", {"command": "timeline", "args": args})
-    assert envelope(result)["error"]["code"] == "invalid_arguments"
+    assert envelope(result)["error"]["code"] == "not_found"
     assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}"]
+    line = json.loads((tmp_path / "audit.log").read_text().splitlines()[0])
+    assert (line["event"], line["reason"]) == ("tool_denied", "provider_refused")
 
 
 @pytest.mark.anyio

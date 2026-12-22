@@ -762,7 +762,7 @@ async def test_token_grants_stay_in_unless_asked(ex: Executor, org: Org) -> None
     assert default == off and default["window"]["complete"] is True
     first, second = org.logs
     assert first.url.params == second.url.params
-    refused = await attempt(ex, "timeline", user=UID, leave_out_token_grants="yes")
+    refused = await attempt(ex, "timeline", user=UID, leave_out_token_grants=1)
     assert isinstance(refused, Failure) and refused.code is Code.INVALID_ARGUMENTS
 
 
