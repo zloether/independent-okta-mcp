@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 from okta_mcp.auth.principal import Principal
 from okta_mcp.exec.output import FieldLimit
-from okta_mcp.policy.expression import ExpressionError, attribute, attributes
+from okta_mcp.policy.expression import ExpressionError, named
 from okta_mcp.registry.loader import Command
 
 
@@ -77,24 +77,27 @@ def within_limit(command: Command, args: Mapping[str, Any], fields: FieldLimit |
     """Whether `args` (validated, and passed by `Engine.check`) read nothing `fields` hides.
     Without a limit, always. With one: every attribute an expression names must be a returned
     field or under one (ignoring case, as Okta and `limit_fields` do), and no `reviewed` arg
-    may be given. Args without a rule (time windows, status filters) are the authorizer's to
-    vet: it sees them, and they are not checked here. An arg rule of another kind is refused:
-    the engine has refused it already, so reaching here is a bug."""
+    may be given; nor may the command match on a hidden field itself (`needs_fields`). Args
+    without a rule (time windows, status filters) are the authorizer's to vet: it sees them, and
+    they are not checked here. An arg rule of another kind is refused: the engine has refused it
+    already, so reaching here is a bug."""
     if fields is None:
         return True
+    if not all(covered(f, fields) for f in command.entry.needs_fields):
+        return False
     for name, value in args.items():
         arg = command.entry.args.get(name)
         rule = None if arg is None else arg.arg_rule
-        if rule is None:
+        if arg is None or rule is None:
             continue
         if rule.reviewed is not None or not rule.attribute_expression:
             return False
         try:
             if not isinstance(value, str):
                 return False
-            named = (attribute(value),) if arg and arg.query == "sortBy" else attributes(value)
+            attributes = named(arg, value)
         except ExpressionError:
             return False
-        if not all(covered(a, fields) for a in named):
+        if not all(covered(a, fields) for a in attributes):
             return False
     return True

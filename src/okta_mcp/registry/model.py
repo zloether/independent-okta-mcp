@@ -94,6 +94,10 @@ class ArgRule(_Model):
     objects (System Log `debugContext.debugData`): naming the object itself could match a
     redacted key inside it, which the redaction test, reading names only, can't see."""
 
+    one_attribute: bool = False
+    """With `attribute_expression`, on a handler command's arg only: the value is one attribute
+    name, not an expression, and the result shows that attribute's values (`logs count`)."""
+
     @model_validator(mode="after")
     def _exactly_one(self) -> Self:
         chosen = (
@@ -107,6 +111,8 @@ class ArgRule(_Model):
                 "arg_rule must set exactly one of forbidden, raises_sensitivity_to, reviewed "
                 "or attribute_expression"
             )
+        if self.one_attribute and not self.attribute_expression:
+            raise ValueError("arg_rule one_attribute needs attribute_expression")
         if self.attributes is not None:
             if not self.attribute_expression:
                 raise ValueError("arg_rule attributes needs attribute_expression")
@@ -232,6 +238,14 @@ class CommandEntry(_Model):
     `okta_mcp.handlers`, which calls the operations in `uses`. Its args map to no spec
     parameter; it takes no `view`, paging or response overrides, and is never resumable."""
     uses: Uses | None = None
+    fields_of: str | None = Field(default=None, pattern=NAME)
+    """Handler commands only: the simple command of the same domain whose items the handler
+    reshapes (`logs count` → `list`). Its args' `arg_rule`s and its field limits then name that
+    command's item fields, not the result's; a role's field limit on that command holds here
+    too; and the handler gets those items scrubbed and limited (`exec.composite.Context`)."""
+    needs_fields: tuple[str, ...] = ()
+    """With `fields_of`: item fields the handler itself matches on. A field limit that doesn't
+    return them all refuses the command, as it would the same `filter` on that command."""
 
     @model_validator(mode="after")
     def _kind(self) -> Self:
@@ -240,6 +254,8 @@ class CommandEntry(_Model):
         if self.operation is not None:
             if self.uses is not None:
                 raise ValueError("uses is only for handler commands")
+            if self.fields_of is not None or self.needs_fields:
+                raise ValueError("fields_of and needs_fields are only for handler commands")
             for name, arg in self.args.items():
                 if not arg.targeted:
                     raise ValueError(f"arg {name}: set exactly one of path_param or query")
@@ -265,11 +281,20 @@ class CommandEntry(_Model):
             raise ValueError(f"{', '.join(bad)}: not for handler commands")
         if self.resumable is not True:
             raise ValueError("resumable: handler commands are never resumable; leave it out")
+        if self.needs_fields and self.fields_of is None:
+            raise ValueError("needs_fields needs fields_of")
         for name, arg in self.args.items():
-            if arg.targeted or arg.resolve is not None or arg.arg_rule is not None:
+            if arg.targeted or arg.resolve is not None:
                 raise ValueError(
-                    f"arg {name}: a handler command's args take no path_param, query, resolve "
-                    "or arg_rule (the handler validates and uses them)"
+                    f"arg {name}: a handler command's args take no path_param, query or resolve "
+                    "(the handler validates and uses them)"
+                )
+            if arg.arg_rule is not None and (
+                self.fields_of is None or not arg.arg_rule.attribute_expression
+            ):
+                raise ValueError(
+                    f"arg {name}: a handler command's arg takes only an attribute_expression "
+                    "arg_rule, and only with fields_of"
                 )
             if arg.description is None:
                 raise ValueError(f"arg {name}: a handler command's args need a description")

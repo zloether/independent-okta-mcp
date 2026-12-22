@@ -57,6 +57,6 @@ You want the combination above. In detail:
 | Audit | A log line for every call: who, which role, which command, the outcome | Log level and log file settings | Not described |
 | Rate limits | 429s retried once, then reported; the runbook caps the service app's share | The README warns that it uses rate limits | 100 requests per minute per org, plus Okta's API limits |
 | Paging | Signed cursors bound to the caller and command | Not described | Not described |
-| Model guidance | Per-domain guides as MCP resources; results marked as data, not instructions; composite commands such as `diagnostics login-failures` | Not described | Not described |
+| Model guidance | Per-domain guides as MCP resources; results marked as data, not instructions; composite commands such as `diagnostics login-failures` and `logs count` | Not described | Not described |
 | Releases | Signed, attested multi-platform container images with SBOMs; PyPI | PyPI, a Dockerfile | Okta-managed; Early Access |
 | Needs | Python 3.12 or later, or the container image; a custom authorization server (standalone) or your own identity and permission code (embedded) | Python 3.13 or later | An Okta product subscription for the core tools; OIG for governance tools; Okta for AI Agents only to use it through Okta's Agent Gateway |

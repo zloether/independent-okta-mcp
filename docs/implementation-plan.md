@@ -30,7 +30,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 6. Audit, limits, logging | 6.1–6.2 | ☑ |
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.6.0`; 8.7 whole-repo review fixes released in `0.6.0`; next 8.6 Stable) | ◐ |
-| 9. Composite commands (9.1 before 8.4) | 9.1–9.2 | ☑ |
+| 9. Composite commands (9.1 before 8.4) | 9.1–9.2, 9.4–9.5 | ☑ |
 | 10. Post-v1 enhancements (not release-blocking) | 10.1–10.6 (10.4's first milestone released in `0.3.0`, `Caller.labels`, `Allow.basis` and the Cognito reference in `0.5.0`; 10.5 and 10.6 released in `0.4.0`) | ◐ |
 
 **Ordering note vs design §15:** the MCP server (Phase 4) comes *before* bulk registry authoring (Phase 5), so two pilot domains run end to end early and every later registry entry can be smoke-tested through the real server.
@@ -656,6 +656,26 @@ Verify: `uv run pytest tests/handlers/test_app_access.py tests/registry tests/te
 
 ---
 
+### 9.4 `logs count` 🔒 ☑
+Design: §5.6 (`fields_of`, `logs count`), §9.2, §9.3 · Depends: 9.1, 10.6 · Not release-blocking (9.3 is `login-failures`' slow lookups, its own PR)
+
+- [x] **`fields_of`** in the registry: a composite over a simple command's items. Its args take `attribute_expression` rules (`one_attribute` for a single name), never wider than that command's; a role's limit on that command holds; `Context` hands over items scrubbed and limited; `needs_fields`
+- [x] `count_by`, `since`, `until`, `filter`; closed `count_by` list; several targets defined and said
+- [x] Caps on events, time and rows; `window` (asked, covered, complete, why not); a partial count leads the headline; a failure before the first event fails the call
+
+**Verify:** `uv run pytest tests/handlers/test_logs.py tests/registry/test_loader.py tests/test_embed.py`. Counting or filtering by an attribute the role can't search or see, standalone and embedded, is refused with no Okta request; a cut, failed or timed-out read is partial or an error, never zero.
+Live: after a deploy, `logs count` by `outcome.reason` for a week against `logs list` over the same window.
+
+### 9.5 `logs timeline` 🔒 ☑
+Design: §5.6 (`logs timeline`) · Depends: 9.4 · Not release-blocking
+
+- [x] One user's events in time order, resolved through `Context.user` (embedded mode decides again by ID), with 9.4's caps, partial results and field limits
+- [x] Hidden columns left out and named; other people not named
+- [ ] Follow-up, on demand: `--member-of` (backlog)
+
+**Verify:** `uv run pytest tests/handlers/test_logs.py tests/test_embed.py`. A limit without `actor.id`, `target.id` or `published` refuses it; a limit narrowed by the second decision holds; a trimmed timeline's `covered` starts at its oldest shown row.
+Live: after a deploy, one user's day against `logs list`.
+
 ## Phase 10 — Post-v1 enhancements
 
 **Not v1 release blockers.** These do not gate 8.4. Each is independent of the others; pick them up on demand. They must preserve the invariants in [AGENTS.md](../AGENTS.md): read-only, registry-first, fail-closed, policy as the single gate, no secrets logged or returned. None may add a path that widens access or egress without its own review.
@@ -779,7 +799,7 @@ Verify: `uv run pytest tests/policy/ tests/exec/ tests/test_tools.py tests/test_
 
 | Item | Design | Notes |
 |---|---|---|
-| More composite commands: batch `get-factors`/`get-enrollments` (`ids[]`), `policies get-rules` multi-ID, `logs list --member-of/--count-by`, `logs timeline` | §5.6, §7.2 | The mechanism is 9.1's; each needs its own fan-out caps; okta-skills as behavioral reference only. Login diagnosis is 9.1 |
+| More composite commands: batch `get-factors`/`get-enrollments` (`ids[]`), `policies get-rules` multi-ID, `--member-of` for `logs count` and `logs timeline` (a group's members: a fan-out over users) | §5.6, §7.2 | The mechanism is 9.1's; each needs its own fan-out caps; okta-skills as behavioral reference only. Login diagnosis is 9.1 |
 | Path B (Cross App Access / ID-JAG) | §8.4 | V2, V12 |
 | Per-bucket 429 handling, proactive slowdown | §6.5, R6 | Only if logged 429s show starvation |
 | `/metrics` | §13 | |

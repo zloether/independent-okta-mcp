@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from okta_mcp.auth.principal import Principal
 from okta_mcp.exec.authorize import covered
 from okta_mcp.exec.output import FieldLimit, ScrubRules
-from okta_mcp.policy.expression import ExpressionError, attribute, attributes, scrubbed
+from okta_mcp.policy.expression import ExpressionError, scrubbed
+from okta_mcp.policy.expression import named as named_by
 from okta_mcp.policy.model import WILDCARD, Grant, Policy
 from okta_mcp.registry.loader import Command, Registry
 from okta_mcp.registry.spec import Operation
@@ -128,6 +129,9 @@ class Engine:
         # assumed every field it matches on is returned (`reviewed`), or that raises the call
         # to sensitive, is refused.
         limit = effective.fields.get(grant)
+        if limit is not None and not all(covered(f, limit) for f in entry.entry.needs_fields):
+            # The handler matches on these fields itself: as good as a filter naming them.
+            return Verdict.FORBIDDEN
         for name, value in args.items():
             arg = entry.entry.args.get(name)
             if arg is None or arg.allowed_values == ():
@@ -151,8 +155,7 @@ class Engine:
                 try:
                     if not isinstance(value, str):
                         raise ExpressionError("not a string")
-                    # `sortBy` takes one property, not an expression.
-                    named = (attribute(value),) if arg.query == "sortBy" else attributes(value)
+                    named = named_by(arg, value)
                 except ExpressionError:
                     # Refused either way; a policy refusal on another argument comes first.
                     invalid = True

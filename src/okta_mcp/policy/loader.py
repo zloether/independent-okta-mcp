@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from okta_mcp.exec.authorize import narrower
 from okta_mcp.exec.output import FieldLimit, ScrubRules, field_limit, load_scrub
 from okta_mcp.policy.expression import scrubbed
 from okta_mcp.policy.model import (
@@ -97,7 +98,7 @@ def build_policy(doc: Any, registry: Registry, scrub: ScrubRules | None = None) 
             allow_raised=allow_raised,
             deny=_expand(entry.deny, registry, _EVERYWHERE),
             search_attributes=frozenset(entry.search_attributes),
-            fields=_limits(entry.fields, allow),
+            fields=_limits(entry.fields, allow, registry),
         )
     return Policy(MappingProxyType(roles), tuple(_warnings(parsed, roles, registry)), scrub)
 
@@ -147,14 +148,26 @@ def _unknown(where: str, patterns: Patterns, registry: Registry) -> list[str]:
     return errors
 
 
-def _limits(fields: FieldPatterns, allow: frozenset[Grant]) -> MappingProxyType[Grant, FieldLimit]:
-    """`Role.fields`: each allowed command's limit, from its own entry or its domain's `*`."""
-    out: dict[Grant, FieldLimit] = {}
-    for domain, command in allow:
+def _limits(
+    fields: FieldPatterns, allow: frozenset[Grant], registry: Registry
+) -> MappingProxyType[Grant, FieldLimit]:
+    """`Role.fields`: each allowed command's limit, from its own entry or its domain's `*`. A
+    composite that reshapes another command's items (`fields_of`) is also held to the role's
+    limit on that command, so a field hidden there can't be read through the composite."""
+
+    def own(domain: str, command: str) -> FieldLimit | None:
         commands = fields.get(domain, {})
         paths = commands.get(command, commands.get(WILDCARD))
-        if paths is not None:
-            out[(domain, command)] = field_limit(paths)
+        return None if paths is None else field_limit(paths)
+
+    out: dict[Grant, FieldLimit] = {}
+    for domain, command in allow:
+        limit = own(domain, command)
+        of = registry.domains[domain].commands[command].entry.fields_of
+        if of is not None:
+            limit = narrower(limit, own(domain, of))
+        if limit is not None:
+            out[(domain, command)] = limit
     return MappingProxyType(out)
 
 
@@ -182,6 +195,17 @@ def _expand(
                 or d.name in sensitive
             )
     return frozenset(grants)
+
+
+def _limited(domain: str, pattern: str, registry: Registry) -> frozenset[Grant]:
+    """The commands a `fields` entry limits: those it names, and composites over them."""
+    named = _expand({domain: (pattern,)}, registry, _EVERYWHERE)
+    over = {
+        (domain, c.name)
+        for c in registry.domains[domain].commands.values()
+        if (domain, c.entry.fields_of) in named
+    }
+    return named | over
 
 
 def _allowed(
@@ -231,7 +255,7 @@ def _warnings(parsed: PolicyFile, roles: dict[str, Role], registry: Registry) ->
             warnings.extend(
                 f"{where}.fields.{domain}: {c!r} has no effect (this role doesn't allow it)"
                 for c in commands
-                if not _expand({domain: (c,)}, registry, _EVERYWHERE) & (role.allow - role.deny)
+                if not _limited(domain, c, registry) & (role.allow - role.deny)
             )
         if role.search_attributes and not any(
             arg.arg_rule is not None and arg.arg_rule.attribute_expression

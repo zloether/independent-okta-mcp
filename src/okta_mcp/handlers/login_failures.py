@@ -34,7 +34,7 @@ import anyio
 
 from okta_mcp.exec.composite import Context, Skipped, Unavailable, best_effort
 from okta_mcp.exec.resolve import NOT_FOUND, USER_ID, NotFound
-from okta_mcp.handlers import device_eval, policy_fetch
+from okta_mcp.handlers import device_eval, log_events, policy_fetch
 from okta_mcp.handlers import policy_eval as pe
 from okta_mcp.handlers.eval_model import at as _at
 from okta_mcp.handlers.eval_model import iso as _iso
@@ -43,13 +43,10 @@ from okta_mcp.handlers.eval_model import targets as _targets
 from okta_mcp.handlers.eval_model import time_of as _time
 from okta_mcp.okta.client import UpstreamError
 from okta_mcp.okta.ratelimit import RateLimited
-from okta_mcp.registry.schema import InvalidArguments
 
 _log = logging.getLogger(__name__)
 
 DEFAULT_WINDOW = timedelta(hours=24)
-MAX_LOOKBACK = timedelta(days=90)
-"""Okta keeps System Log events for 90 days."""
 MAX_EVENTS = 500
 """Newest events read; the result says when there were more."""
 _PAGE = str(MAX_EVENTS + 1)
@@ -60,7 +57,6 @@ _ENROLLMENTS_SHOWN = 20
 _APPS_CHECKED = 3
 _TEXT_MAX = 200
 _LOCK_WINDOW = timedelta(minutes=10)
-_CLOCK_SKEW = timedelta(minutes=5)
 APP_ID = re.compile(r"0oa[A-Za-z0-9]{17}")
 TIMESTAMP = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$"
 """The `since`/`until` arg pattern (the registry entry repeats it): UTC, `Z` suffix."""
@@ -173,7 +169,7 @@ def _now() -> datetime:
 
 async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     now = _now()
-    since, until = _window(args, now)
+    since, until = log_events.window(args, now, DEFAULT_WINDOW)
     try:
         user = await ctx.user("user", args["user"])
     except NotFound:
@@ -322,32 +318,6 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
 
 
 # --- arguments ---------------------------------------------------------------------------
-
-
-def _parse(arg: str, value: object) -> datetime:
-    if not isinstance(value, str):
-        raise InvalidArguments(f"arg {arg!r} must be a string")
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        raise InvalidArguments(f"arg {arg!r} is not a valid UTC timestamp") from None
-
-
-def _window(args: Mapping[str, Any], now: datetime) -> tuple[datetime, datetime | None]:
-    until = _parse("until", args["until"]) if "until" in args else None
-    if until is not None and until > now + _CLOCK_SKEW:
-        raise InvalidArguments("arg 'until' is in the future")
-    end = until or now
-    oldest = now - MAX_LOOKBACK
-    if end <= oldest:
-        raise InvalidArguments("arg 'until' is more than 90 days ago (System Log retention)")
-    # A default `since` stops at the retention limit rather than failing on an arg not sent.
-    since = _parse("since", args["since"]) if "since" in args else max(end - DEFAULT_WINDOW, oldest)
-    if since >= end:
-        raise InvalidArguments("arg 'since' must be before 'until' (or now)")
-    if since < oldest:
-        raise InvalidArguments("arg 'since' is more than 90 days ago (System Log retention)")
-    return since, until
 
 
 def _log_params(uid: str, since: datetime, until: datetime | None) -> dict[str, str]:

@@ -24,7 +24,9 @@ def _commands(registry: Registry, domain: str) -> dict[str, str]:
 
 
 def test_commands(registry: Registry) -> None:
-    assert _commands(registry, "logs") == {"list": "listLogEvents"}
+    logs = registry.domains["logs"].commands
+    assert set(logs) == {"list", "count", "timeline"}
+    assert logs["list"].op().operation_id == "listLogEvents"
     assert _commands(registry, "sessions") == {"get": "getSession"}
     assert _commands(registry, "security") == {
         "get-threat-insight-config": "getCurrentConfiguration",

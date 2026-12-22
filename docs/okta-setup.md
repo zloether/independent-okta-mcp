@@ -49,7 +49,7 @@ Okta answers a service-app request only when the token's scope **and** the app's
 | `okta.policies.read` | `READ_ONLY_ADMIN` | `policies` |
 | `okta.authenticators.read` | `READ_ONLY_ADMIN` | `authenticators` |
 | `okta.behaviors.read` | `READ_ONLY_ADMIN` | `behaviors` |
-| `okta.logs.read` | `READ_ONLY_ADMIN` | `logs`; `diagnostics login-failures` |
+| `okta.logs.read` | `READ_ONLY_ADMIN` | `logs` (`timeline` also needs `okta.users.read`); `diagnostics login-failures` |
 | `okta.threatInsights.read` | `READ_ONLY_ADMIN` | `security get-threat-insight-config` |
 | `okta.apiTokens.read` | `READ_ONLY_ADMIN` | `api-tokens` |
 | `okta.authorizationServers.read` | `READ_ONLY_ADMIN` | `authorization-servers` |
