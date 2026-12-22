@@ -25,6 +25,9 @@ _log = logging.getLogger(__name__)
 MAX_LOOKBACK = timedelta(days=90)
 """Okta keeps System Log events for 90 days."""
 _CLOCK_SKEW = timedelta(minutes=5)
+_RETENTION_GRACE = timedelta(hours=1)
+"""A `since` this far past the limit is moved to it: a follow-up call repeats an earlier call's
+`since`, and the limit moves with the clock."""
 _PAGE_MAX = 1000
 """Okta's largest System Log page."""
 _BUDGET_SHARE = 0.85
@@ -60,9 +63,9 @@ def window(
     since = _parse("since", args["since"]) if "since" in args else max(end - default, oldest)
     if since >= end:
         raise InvalidArguments("arg 'since' must be before 'until' (or now)")
-    if since < oldest:
+    if since < oldest - _RETENTION_GRACE:
         raise InvalidArguments("arg 'since' is more than 90 days ago (System Log retention)")
-    return since, until
+    return max(since, oldest), until
 
 
 @dataclass

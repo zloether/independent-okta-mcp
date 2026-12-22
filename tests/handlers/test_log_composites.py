@@ -566,6 +566,14 @@ async def test_a_long_timeline_keeps_the_newest_and_says_so(ex: Executor, org: O
     assert len(org.logs) == 1
 
 
+def test_a_since_just_past_retention_is_moved_to_it() -> None:
+    # A follow-up call repeats the first call's `since`, by then more than 90 days ago.
+    first, _ = log_events.window({"until": ts(89.5 * 1440)}, NOW, timedelta(days=7))
+    later = NOW + timedelta(minutes=10)
+    args = {"since": log_events.iso(first), "until": ts(89.6 * 1440)}
+    assert log_events.window(args, later, timedelta(days=7))[0] == later - timedelta(days=90)
+
+
 @pytest.mark.anyio
 async def test_no_retry_is_suggested_that_would_return_the_same_events(
     registry: Registry, spec: SpecIndex, org: Org
