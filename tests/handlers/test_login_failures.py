@@ -122,6 +122,8 @@ class Org:
         self.override: Callable[[httpx2.Request], httpx2.Response | None] | None = None
         # Requests this accepts hang until they are cancelled.
         self.slow: Callable[[httpx2.Request], bool] | None = None
+        # Requests this accepts are answered after so many seconds.
+        self.delay: tuple[Callable[[httpx2.Request], bool], float] | None = None
 
     @property
     def paths(self) -> list[str]:
@@ -137,6 +139,8 @@ class Org:
         assert request.url.host == "example.okta.com"
         if self.slow is not None and self.slow(request):
             await anyio.sleep_forever()
+        if self.delay is not None and self.delay[0](request):
+            await anyio.sleep(self.delay[1])
         if self.override is not None and (response := self.override(request)) is not None:
             return response
         parts = [unquote(p) for p in request.url.raw_path.decode().partition("?")[0].split("/")]
@@ -2677,3 +2681,28 @@ async def test_a_cut_read_is_not_no_failures(ex: Executor, org: Org) -> None:
     out = await diagnose(ex)
     assert out["window"]["truncated"] is True
     assert out["headline"].startswith(f"No failed sign-ins among the newest {lf.MAX_EVENTS}")
+
+
+@pytest.mark.anyio
+async def test_the_last_wave_gets_all_the_time(
+    registry: Registry, spec: SpecIndex, org: Org
+) -> None:
+    # No denial: nothing follows the password policy, so 1.3 s of the 2 s left isn't too slow.
+    org.events = [event("user.session.start", reason="INVALID_CREDENTIALS")]
+    org.delay = (path_is("/policies", "type=PASSWORD"), 1.3)
+    ex = make(registry, spec, org, scopes=POLICY_SCOPES, call_timeout=SLOW_TIMEOUT)
+    assert "skipped" not in await diagnose(ex)
+
+
+@pytest.mark.anyio
+async def test_many_skips_still_fit_the_smallest_size(
+    registry: Registry, spec: SpecIndex, org: Org
+) -> None:
+    everything(org)
+    org.events.append(event("user.session.start", reason="INVALID_CREDENTIALS"))
+    org.events.append(event("user.authentication.auth_via_mfa", reason="INVALID_CREDENTIALS"))
+    ex = make(registry, spec, org, scopes=frozenset({"okta.users.read", "okta.logs.read"}))
+    ex._max_bytes = 1024  # pyright: ignore[reportPrivateUsage]
+    out = await diagnose(ex)
+    assert out["headline"] and out["trimmed"] is True
+    assert out.get("skipped") or out["skipped_count"] > 5

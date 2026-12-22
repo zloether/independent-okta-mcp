@@ -284,8 +284,8 @@ async def evaluate(
             "verify events", "verify", "listLogEvents", None, params, _VERIFY_EVENTS
         )
 
-    # Wave 1.
-    store.wave()
+    # Wave 1: the last one when there is no denial to evaluate.
+    store.wave(WAVE_SHARE if chosen else 1.0)
     async with anyio.create_task_group() as tg:
         for pid in policy_ids:
             tg.start_soon(get_policy, pid)

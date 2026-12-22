@@ -257,6 +257,8 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         for e in groups[cause].events
     ]
     denials.sort(key=lambda raw: _str(raw.get("published")), reverse=True)
+    # Only a denial's evaluation reads more after these: without one they may use all the time.
+    share = policy_fetch.WAVE_SHARE if denials else 1.0
     followed = anyio.Event()
 
     async def enrollments() -> Sequence[Mapping[str, Any]] | pe.Missing:
@@ -265,7 +267,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
 
     async def follow() -> None:
         try:
-            await _follow_ups(ctx, uid, user, groups, checks, skipped, shared)
+            await _follow_ups(ctx, uid, user, groups, checks, skipped, shared, share)
         finally:
             followed.set()
 
@@ -1123,6 +1125,7 @@ async def _follow_ups(
     checks: list[dict[str, Any]],
     skipped: list[dict[str, str]],
     shared: dict[str, Any],
+    share: float,
 ) -> None:
     """The checks the causes call for, at the same time. Each job returns its row; rows and
     skips are added in job order, whatever order the jobs finish in. A failure of one job,
@@ -1135,7 +1138,7 @@ async def _follow_ups(
     if "locked_out" in groups or user.get("status") == "LOCKED_OUT":
         jobs.append(("sign_in_blocks", _blocks(ctx, uid)))
     results: list[dict[str, Any] | dict[str, str] | None] = [None] * len(jobs)
-    until = cutoff(policy_fetch.WAVE_SHARE)
+    until = cutoff(share)
 
     async def one(i: int, check: str, job: Callable[[], Awaitable[dict[str, Any]]]) -> None:
         found = await in_time(f"diagnostics login-failures {check}", job, _log, until=until)
@@ -1390,6 +1393,10 @@ def _fit(result: dict[str, Any], max_bytes: int) -> dict[str, Any]:
         result.clear()
         result.update(kept)
 
+    def count_skipped() -> None:
+        if "skipped" in result:
+            result["skipped_count"] = len(result.pop("skipped"))
+
     steps += [
         one_candidate,
         no_undecided,
@@ -1398,6 +1405,7 @@ def _fit(result: dict[str, Any], max_bytes: int) -> dict[str, Any]:
         drop_evaluation,
         fewer_causes,
         minimal,
+        count_skipped,
     ]
     for step in steps:
         if size() <= budget:
