@@ -1,0 +1,33 @@
+{
+  "source": "generated",
+  "operation": "listFeatureDependents",
+  "body": [
+    {
+      "id": "ftrZooGoT8b41iWRiQs7",
+      "description": "Example feature description",
+      "name": "Example feature name",
+      "stage": {
+        "state": "OPEN",
+        "value": "EA"
+      },
+      "status": "ENABLED",
+      "type": "self-service",
+      "_links": {
+        "self": {
+          "hints": {
+            "allow": [
+              "POST"
+            ]
+          },
+          "href": "https://example.okta.com/api/v1/features/ftrZooGoT8b41iWRiQs7"
+        },
+        "dependents": {
+          "href": "https://example.okta.com/api/v1/features/ftrlBDFcGwYP2epXCGYn/dependents"
+        },
+        "dependencies": {
+          "href": "https://example.okta.com/api/v1/features/ftrlBDFcGwYP2epXCGYn/dependencies"
+        }
+      }
+    }
+  ]
+}

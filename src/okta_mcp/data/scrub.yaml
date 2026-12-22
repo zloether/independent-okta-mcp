@@ -42,6 +42,7 @@ paths:
   - apiKey                                     # Persona IdP protocol.credentials.bearer
   # Event and inline hook headers are `{key, value}` pairs; any of them may carry a credential.
   - channel.config.headers.value
+  - channel.config.authScheme.value            # the spec: write-only, never returned
   # Private JWK members (RFC 7518 §6.2.2, §6.4), in case an admin pasted a private key into an
   # app's client JWKS: Okta documents public keys only there (8.1 sweep). Bare keys, so every
   # shape matches (`jwks.keys`, `{"keys": …}`, one JWK from `apps get-jwk`, `oth`). No pinned-spec
@@ -62,6 +63,11 @@ strings:
   - token                                      # Org2Org app settings.app, app tokens
   - refresh_token                              # token-endpoint responses
   - recoveryToken                              # user lifecycle responses; an object in password policy recovery settings
+# Cut to scheme, host and port: these URLs can be a credential themselves (a chat or automation
+# webhook's path, `user:password@`, any query parameter), and no rule can tell which part is.
+urls:
+  - channel.config.uri                         # event and inline hooks
+  - channel.config.tokenUrl                    # inline hooks with an OAuth channel
 # URL query parameters whose value is redacted inside any string, whatever its key: free-form
 # fields (System Log `debugContext.debugData.url`, `requestUri`) hold URLs that may carry a
 # one-time token no key-based rule sees (step 5.3, whole-repo review). Names compare

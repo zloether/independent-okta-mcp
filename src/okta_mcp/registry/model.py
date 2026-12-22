@@ -8,7 +8,7 @@ import functools
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Literal, Self, cast
+from typing import Annotated, Literal, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -220,6 +220,9 @@ class CommandEntry(_Model):
     items_key: str | None = None
     view: tuple[str, ...] | None = Field(default=None, min_length=1)
     data_classes: tuple[DataClass, ...] = Field(min_length=1)
+    redact: tuple[Annotated[str, Field(pattern=r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$")], ...] = ()
+    """Simple commands only: more paths to redact in this command's results, as in scrub.yaml's
+    `paths`, for a key too common to redact everywhere."""
     resumable: bool | Resumable = True
     unpaged_args: tuple[str, ...] = ()
     """Args with which Okta doesn't page the list (`listGroups` `q`): no next link, and a result
@@ -240,6 +243,12 @@ class CommandEntry(_Model):
         if self.operation is not None:
             if self.uses is not None:
                 raise ValueError("uses is only for handler commands")
+            if self.redact and any(
+                a.arg_rule is not None and a.arg_rule.attribute_expression
+                for a in self.args.values()
+            ):
+                # The engine tests expressions against scrub.yaml only.
+                raise ValueError("redact: not on a command that takes an attribute expression")
             for name, arg in self.args.items():
                 if not arg.targeted:
                     raise ValueError(f"arg {name}: set exactly one of path_param or query")

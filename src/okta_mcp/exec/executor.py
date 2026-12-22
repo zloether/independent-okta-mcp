@@ -779,7 +779,7 @@ class Executor:
                 record_target(name, found)
         text = item_result(
             body,
-            self._engine.scrub,
+            self._engine.scrub.adding(command.entry.redact),
             links=options.links,
             cols=options.cols,
             max_bytes=self._max_bytes,
@@ -885,7 +885,7 @@ class Executor:
         returned: list[str | None] = []
         text = await list_result(
             items,
-            self._engine.scrub,
+            self._engine.scrub.adding(command.entry.redact),
             links=options.links,
             cols=options.cols,
             limit=options.limit,

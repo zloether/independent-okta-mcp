@@ -1,0 +1,39 @@
+{
+  "source": "generated",
+  "operation": "listAgentPoolsUpdates",
+  "body": [
+    {
+      "id": "poolId1",
+      "name": "testSchedule",
+      "agentType": "AD",
+      "agents": {
+        "latestGAedVersion": true,
+        "id": "a533eu8npxdZ60Mvf5s6",
+        "type": "AD",
+        "operationalStatus": "OPERATIONAL",
+        "updateStatus": "Scheduled",
+        "updateMessage": "Queued for update.",
+        "version": "3.20.0",
+        "lastConnection": 1750462090000,
+        "isLatestGAedVersion": true,
+        "poolId": "0oa3eu7ekG8tjbD9J5s6",
+        "name": "N079-H069",
+        "isHidden": false
+      },
+      "enabled": true,
+      "schedule": {
+        "cron": "0 1 * * THU",
+        "timezone": "America/Los_Angeles",
+        "duration": 420
+      },
+      "notifyAdmin": true,
+      "status": "Scheduled",
+      "targetVersion": "3.20.0",
+      "_links": {
+        "self": {
+          "href": "/api/v1/agentPools/poolId1/updates"
+        }
+      }
+    }
+  ]
+}

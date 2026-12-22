@@ -1,0 +1,138 @@
+{
+  "source": "generated",
+  "operation": "listInlineHooks",
+  "body": [
+    {
+      "id": "calb7gacafgwgE7hc5e4",
+      "status": "ACTIVE",
+      "name": "Token hook with HTTP authentication",
+      "type": "com.okta.oauth2.tokens.transform",
+      "version": "1.0.0",
+      "channel": {
+        "type": "HTTP",
+        "version": "1.0.0",
+        "config": {
+          "uri": "https://example.com/tokenHook",
+          "headers": [],
+          "method": "POST",
+          "authScheme": {
+            "type": "header",
+            "key": "authorization"
+          }
+        }
+      },
+      "created": "2024-08-22T21:01:09.000Z",
+      "lastUpdated": "2024-09-05T16:06:09.000Z",
+      "_links": {
+        "activate": {
+          "href": "https://example.okta.com/api/v1/inlineHooks/calb7gacafgwgE7hc5e4/lifecycle/activate",
+          "hints": {
+            "allow": [
+              "POST"
+            ]
+          }
+        },
+        "self": {
+          "href": "https://example.okta.com/api/v1/inlineHooks/calb7gacafgwgE7hc5e4"
+        },
+        "delete": {
+          "href": "https://example.okta.com/api/v1/inlineHooks/calb7gacafgwgE7hc5e4",
+          "hints": {
+            "allow": [
+              "DELETE"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "calj4fythrqj5Bxol5e5",
+      "status": "ACTIVE",
+      "name": "Registration hook with OAuth 2.0 Client Secret Post",
+      "type": "com.okta.user.pre-registration",
+      "version": "1.0.0",
+      "channel": {
+        "type": "OAUTH",
+        "version": "1.0.0",
+        "config": {
+          "uri": "https://example.com/registrationHook",
+          "headers": [],
+          "method": "POST",
+          "authScheme": null,
+          "clientId": "0oaj43vkrq7wKxZSI5e6",
+          "tokenUrl": "https:/example.okta.com/oauth2/default/v1/token\"",
+          "authType": "client_secret_post",
+          "scope": null
+        }
+      },
+      "created": "2024-08-22T21:01:09.000Z",
+      "lastUpdated": "2024-09-05T16:06:09.000Z",
+      "_links": {
+        "self": {
+          "href": "https://example.okta.com/api/v1/inlineHooks/calj4fythrqj5Bxol5e5"
+        },
+        "execute": {
+          "href": "https://example.okta.com/api/v1/inlineHooks/calj4fythrqj5Bxol5e5/execute",
+          "hints": {
+            "allow": [
+              "POST"
+            ]
+          }
+        },
+        "deactivate": {
+          "href": "https://example.okta.com/api/v1/inlineHooks/calj4fythrqj5Bxol5e5/lifecycle/activate",
+          "hints": {
+            "allow": [
+              "POST"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "calj4fythrqj5Bxol4ai6",
+      "status": "ACTIVE",
+      "name": "Token Hook with OAuth 2.0 Private Key JWT",
+      "type": "com.okta.oauth2.tokens.transform",
+      "version": "1.0.0",
+      "channel": {
+        "type": "OAUTH",
+        "version": "1.0.0",
+        "config": {
+          "uri": "https://example.com/tokenHook",
+          "headers": [],
+          "method": "POST",
+          "authScheme": null,
+          "clientId": "0oaj43vkrq7wKxZSI5d7",
+          "tokenUrl": "https:/example.okta.com/oauth2/default/v1/token\"",
+          "authType": "private_key_jwt",
+          "scope": null,
+          "hookKeyId": "HKYj4ft1a3fjmwZg05d6"
+        },
+        "created": "2024-08-22T21:01:09.000Z"
+      },
+      "lastUpdated": "2024-09-05T16:06:09.000Z",
+      "_links": {
+        "self": {
+          "href": "https://example.okta.com/api/v1/inlineHooks/calj4fythrqj5Bxol4ai6"
+        },
+        "execute": {
+          "href": "https://example.okta.com/api/v1/inlineHooks/calj4fythrqj5Bxol4ai6/execute",
+          "hints": {
+            "allow": [
+              "POST"
+            ]
+          }
+        },
+        "deactivate": {
+          "href": "https://example.okta.com/api/v1/inlineHooks/calj4fythrqj5Bxol4ai6/lifecycle/activate",
+          "hints": {
+            "allow": [
+              "POST"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -24,13 +24,20 @@ def _commands(registry: Registry, domain: str) -> dict[str, str]:
 
 
 def test_commands(registry: Registry) -> None:
-    assert _commands(registry, "logs") == {"list": "listLogEvents"}
+    assert _commands(registry, "logs") == {
+        "list": "listLogEvents",
+        "list-streams": "listLogStreams",
+        "get-stream": "getLogStream",
+    }
     assert _commands(registry, "sessions") == {"get": "getSession"}
     assert _commands(registry, "security") == {
         "get-threat-insight-config": "getCurrentConfiguration",
         "get-bot-protection-config": "getBotProtectionConfiguration",
         "list-event-providers": "listSecurityEventsProviderInstances",
         "get-event-provider": "getSecurityEventsProviderInstance",
+        "get-breached-credential-config": "getBreachedCredentialProtectionConfiguration",
+        "list-trusted-origins": "listTrustedOrigins",
+        "get-trusted-origin": "getTrustedOrigin",
     }
 
 

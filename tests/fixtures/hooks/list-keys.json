@@ -1,0 +1,22 @@
+{
+  "source": "generated",
+  "operation": "listHookKeys",
+  "body": [
+    {
+      "id": "HKY1i2htmXF5UNQhL0g4",
+      "keyId": "bb5bed7d-6e4d-488f-9c86-59b93a2bb3fb",
+      "name": "My new key",
+      "created": "2022-08-22T16:34:33.000Z",
+      "lastUpdated": "2022-08-22T16:34:33.000Z",
+      "isUsed": "true"
+    },
+    {
+      "id": "HKY1p7jWLndGQV9M60g4",
+      "keyId": "7fbc27fd-e3df-4522-86bf-1930110256ad",
+      "name": "Test key",
+      "created": "2022-08-31T18:09:58.000Z",
+      "lastUpdated": "2022-08-31T18:09:58.000Z",
+      "isUsed": "false"
+    }
+  ]
+}

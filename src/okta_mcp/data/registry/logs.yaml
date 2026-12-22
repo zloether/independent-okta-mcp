@@ -1,5 +1,5 @@
 domain: logs
-description: Query the Okta System Log (read-only).
+description: Query the Okta System Log and read where it is streamed (read-only).
 # Events name the actor and targets (pii), carry sign-in risk and behavior results (risk), and
 # record every admin and user action (audit-log). `target[].changeDetails` and
 # `debugContext.debugData` are free-form: scrub.yaml applies to them like any other key, but it
@@ -43,3 +43,24 @@ commands:
     page_size: 100
     view: [uuid, published, eventType, actor.alternateId, outcome.result, client.ipAddress, displayMessage]
     data_classes: [audit-log, pii, risk]
+
+  # Log streams: where Okta sends the System Log. Not secret, but it names the AWS account or
+  # Splunk host behind the org's monitoring, so it is classed with the log itself (`audit-log`).
+  # Okta doesn't return the Splunk token; scrub.yaml redacts `token` in case it does.
+  list-streams:
+    operation: listLogStreams
+    summary: List log streams
+    args:
+      # The spec: only `eq` on these two.
+      filter: {query: filter, arg_rule: {attribute_expression: true, attributes: [status, type]}}
+    paginate: link
+    page_size: 200
+    view: [id, name, type, status]
+    data_classes: [org-config, audit-log]
+
+  get-stream:
+    operation: getLogStream
+    summary: Get a log stream by ID
+    args:
+      stream: {path_param: logStreamId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config, audit-log]

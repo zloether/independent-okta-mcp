@@ -1,0 +1,13 @@
+{
+  "source": "generated",
+  "operation": "getAgentPoolsUpdateSettings",
+  "body": {
+    "agentType": "AD",
+    "continueOnError": false,
+    "latestVersion": "3.20.0",
+    "minimalSupportedVersion": "3.19.0",
+    "poolId": "0oa3eu7ekG8tjbD9J5s6",
+    "poolName": "iwa.dc",
+    "releaseChannel": "BETA"
+  }
+}

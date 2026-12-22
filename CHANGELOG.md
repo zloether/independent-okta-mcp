@@ -6,6 +6,14 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ### Added
 
+- New commands for parts of Okta the server couldn't read. **Roles with `"*"` for a domain get its new normal commands on upgrade.** Except for `policies`, whose scope you may already grant, and `logs`, each needs a scope that is new to the server and stays hidden until you grant it. The setup tools don't grant these yet ([okta-setup](docs/okta-setup.md)).
+  - `policies` (normal): `list-history`, `get-history`, `get-history-rules`, `list-branches`, `get-branch`, `get-branch-rules`, `get-branch-rule`. They show past, staged and draft versions of app sign-in policies.
+  - `security` (normal): `list-trusted-origins`, `get-trusted-origin` (`okta.trustedOrigins.read`), `get-breached-credential-config` (`okta.breachedCredentialProtection.read`).
+  - `org-settings` (normal): `list-features`, `get-feature`, `list-feature-dependencies`, `list-feature-dependents` (`okta.features.read`).
+  - `agent-pools`, a new domain (normal): on-premises AD, LDAP and other agents and their updates (`okta.agentPools.read`). Only a role with `"*": ["*"]` gets it on upgrade.
+  - `logs list-streams`, `get-stream` (sensitive, `okta.logStreams.read`): where the System Log is sent. **A role with `logs: ["*"]` and `logs` in `include_sensitive` gets them on upgrade**, if the service app has the scope.
+  - `hooks`, a new domain (sensitive): event hooks, inline hooks and hook keys (`okta.eventHooks.read`, `okta.inlineHooks.read`). Header values are redacted, and endpoint URLs are cut to their host.
+  - `apps list-integrations`, `get-integration` (sensitive, `okta.oauthIntegrations.read`): API service integrations and their granted scopes. `properties` are redacted.
 - `diagnostics app-access` (normal): why one user has one app, or doesn't. For an assigned user, each path that grants the app (direct, or each group with what manages the membership: a group rule, a directory import, or no rule found); otherwise the app's groups and the rules that fill them. Also flags an inactive user or app and an unfinished or failed provisioning. It needs `okta.users.read` and `okta.apps.read`, and uses `okta.groups.read` and `okta.policies.read` if granted. **A role with `diagnostics: ["*"]` gets it on upgrade**, and with it the names of the app's groups, group rules and sign-on policy, whether or not the role has those domains; rule expressions are never returned. List the commands instead of `"*"`, or add a `deny`, if a role shouldn't have it.
 - `users get-group-rules` (normal): the group rules that manage one user's membership in one group; it needs `okta.groups.read`. A role with `users: ["*"]` gets it on upgrade.
 - `docker/policy.example.yaml`: the helpdesk role allows `diagnostics app-access`.

@@ -14,6 +14,23 @@
 # reason:    why an excluded command can never be served
 
 domains:
+  agent-pools:
+    list:
+      operations: [listAgentPools]
+      kind: simple
+      paginate: link
+    list-updates:
+      operations: [listAgentPoolsUpdates]
+      kind: simple
+      paginate: none
+    get-update:
+      operations: [getAgentPoolsUpdateInstance]
+      kind: simple
+      paginate: none
+    get-update-settings:
+      operations: [getAgentPoolsUpdateSettings]
+      kind: simple
+      paginate: none
   api-tokens:
     list:
       operations: [listApiTokens]
@@ -149,6 +166,18 @@ domains:
       operations: [getApplicationUser]
       kind: simple
       paginate: none
+    list-integrations:
+      operations: [listApiServiceIntegrationInstances]
+      kind: simple
+      paginate: link
+    get-integration:
+      operations: [getApiServiceIntegrationInstance]
+      kind: simple
+      paginate: none
+    list-integration-secrets:
+      operations: [listApiServiceIntegrationInstanceSecrets]
+      kind: excluded
+      reason: A secrets endpoint; returns the integration's client secrets (user decision)
   attack-protection:
     get-authenticator-settings:
       operations: [getAuthenticatorSettings]
@@ -372,6 +401,35 @@ domains:
       operations: [listGroupTargetsForGroupRole]
       kind: simple
       paginate: link
+  hooks:
+    list-event-hooks:
+      operations: [listEventHooks]
+      kind: simple
+      paginate: none
+    get-event-hook:
+      operations: [getEventHook]
+      kind: simple
+      paginate: none
+    list-inline-hooks:
+      operations: [listInlineHooks]
+      kind: simple
+      paginate: none
+    get-inline-hook:
+      operations: [getInlineHook]
+      kind: simple
+      paginate: none
+    list-keys:
+      operations: [listHookKeys]
+      kind: simple
+      paginate: none
+    get-key:
+      operations: [getHookKey]
+      kind: simple
+      paginate: none
+    get-public-key:
+      operations: [getPublicKey]
+      kind: simple
+      paginate: none
   iam:
     list:
       operations: [listRoles]
@@ -533,6 +591,14 @@ domains:
       operations: [listLogEvents]
       kind: composite
       notes: Filters and summarises failure events, with actor/target rules for OAuth events
+    list-streams:
+      operations: [listLogStreams]
+      kind: simple
+      paginate: link
+    get-stream:
+      operations: [getLogStream]
+      kind: simple
+      paginate: none
   network-zones:
     list:
       operations: [listNetworkZones]
@@ -619,6 +685,22 @@ domains:
       operations: [getYubikeyOtpTokenById]
       kind: simple
       paginate: none
+    list-features:
+      operations: [listFeatures]
+      kind: simple
+      paginate: none
+    get-feature:
+      operations: [getFeature]
+      kind: simple
+      paginate: none
+    list-feature-dependencies:
+      operations: [listFeatureDependencies]
+      kind: simple
+      paginate: none
+    list-feature-dependents:
+      operations: [listFeatureDependents]
+      kind: simple
+      paginate: none
   policies:
     list:
       operations: [listPolicies]
@@ -645,6 +727,38 @@ domains:
       operations: [getPolicyMapping]
       kind: simple
       paginate: none
+    list-history:
+      operations: [listPolicyHistory]
+      kind: simple
+      paginate: none
+    get-history:
+      operations: [getPolicyHistoryEntry]
+      kind: simple
+      paginate: none
+    get-history-rules:
+      operations: [listPolicyHistoryBranchRules]
+      kind: simple
+      paginate: none
+    list-branches:
+      operations: [listPolicyBranches]
+      kind: simple
+      paginate: none
+    get-branch:
+      operations: [getPolicyBranch]
+      kind: simple
+      paginate: none
+    get-branch-rules:
+      operations: [listPolicyBranchRules]
+      kind: simple
+      paginate: none
+    get-branch-rule:
+      operations: [getPolicyBranchRule]
+      kind: simple
+      paginate: none
+    preview-branch-promotion:
+      operations: [previewPolicyBranchPromotion]
+      kind: excluded
+      reason: Requires okta.policies.manage; the service app holds read scopes only
   realms:
     list:
       operations: [listRealms]
@@ -743,6 +857,18 @@ domains:
       reason: Okta shows a client only the SSF streams it created; the read-only service app creates none
     get-bot-protection-config:
       operations: [getBotProtectionConfiguration]
+      kind: simple
+      paginate: none
+    get-breached-credential-config:
+      operations: [getBreachedCredentialProtectionConfiguration]
+      kind: simple
+      paginate: none
+    list-trusted-origins:
+      operations: [listTrustedOrigins]
+      kind: simple
+      paginate: link
+    get-trusted-origin:
+      operations: [getTrustedOrigin]
       kind: simple
       paginate: none
   sessions:

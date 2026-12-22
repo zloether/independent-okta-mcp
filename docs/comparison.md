@@ -18,7 +18,7 @@ Each of Okta's servers has some of these properties. independent-okta-mcp is bui
 | Users need no Okta admin role | Yes: only the server's service app has one (Read-only Administrator for most scopes) | No | No, per Okta's rule for user tokens with Okta API scopes (the managed server's pages don't say) |
 | HTTP, one server for many users | Yes | No: stdio | Yes |
 | Behind your own MCP gateway | Yes: embedded mode, with your identity and permission code | No | Only Okta's Agent Gateway |
-| Okta API coverage | 194 read operations in 24 domains | About 113 tools, reads and writes | 7 Identity Management tool areas, plus Identity Governance |
+| Okta API coverage | 223 read operations in 26 domains | About 113 tools, reads and writes | 7 Identity Management tool areas, plus Identity Governance |
 | Read-only | By construction: no code path writes | Only if granted only `.read` scopes | Only if granted only `.read` scopes |
 
 If you need only one or two of these, one of Okta's servers is probably the simpler choice. The sections below say when.
@@ -51,7 +51,7 @@ You want the combination above. In detail:
 | | independent-okta-mcp | Okta's open-source server | Okta Managed MCP Server |
 |---|---|---|---|
 | Runs | Your server, over HTTP, alone or embedded behind your gateway | The user's machine, over stdio | Okta's cloud, over HTTPS |
-| Commands | Built from Okta's pinned OpenAPI spec through a registry: 24 read-only domains | Hand-written against the Okta Python SDK: about 113 tools, reads and writes | Users, groups, apps, policies, System Log (read only), devices, customization, OIG; reads and writes |
+| Commands | Built from Okta's pinned OpenAPI spec through a registry: 26 read-only domains | Hand-written against the Okta Python SDK: about 113 tools, reads and writes | Users, groups, apps, policies, System Log (read only), devices, customization, OIG; reads and writes |
 | Tools the model sees | One per domain (`okta_users`), with a `command` argument, plus `okta_help` and `okta_status`: a smaller tool list in context | One per operation | One per area (`manage_user`), loaded by the token's scopes |
 | Sensitive data | Every command is classified by the data it returns, its sensitivity derived from that; results are redacted by key name (`scrub.yaml`) | Not described | "Removes extra response fields" to save tokens; no redaction described |
 | Audit | A log line for every call: who, which role, which command, the outcome | Log level and log file settings | Not described |

@@ -1,0 +1,47 @@
+{
+  "source": "generated",
+  "operation": "getInlineHook",
+  "body": {
+    "id": "calb7gacafgwgE7hc5e4",
+    "status": "ACTIVE",
+    "name": "Token hook with HTTP authentication",
+    "type": "com.okta.oauth2.tokens.transform",
+    "version": "1.0.0",
+    "channel": {
+      "type": "HTTP",
+      "version": "1.0.0",
+      "config": {
+        "uri": "https://example.com/tokenHook",
+        "headers": [],
+        "method": "POST",
+        "authScheme": {
+          "type": "header",
+          "key": "authorization"
+        }
+      }
+    },
+    "created": "2024-08-22T21:01:09.000Z",
+    "lastUpdated": "2024-09-05T16:06:09.000Z",
+    "_links": {
+      "activate": {
+        "href": "https://example.okta.com/api/v1/inlineHooks/calb7gacafgwgE7hc5e4/lifecycle/activate",
+        "hints": {
+          "allow": [
+            "POST"
+          ]
+        }
+      },
+      "self": {
+        "href": "https://example.okta.com/api/v1/inlineHooks/calb7gacafgwgE7hc5e4"
+      },
+      "delete": {
+        "href": "https://example.okta.com/api/v1/inlineHooks/calb7gacafgwgE7hc5e4",
+        "hints": {
+          "allow": [
+            "DELETE"
+          ]
+        }
+      }
+    }
+  }
+}

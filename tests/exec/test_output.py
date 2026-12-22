@@ -23,10 +23,17 @@ RULES = load_scrub()
 SECRET = "s3cr3t-value"  # noqa: S105
 # Each shipped entry alone, so an entry another one also covers (`client_secret` covers both
 # `…client_secret` chains) is still tested on its own.
-ENTRIES = [pytest.param(ScrubRules((p,)), ".".join(p), id=".".join(p)) for p in RULES.paths] + [
-    pytest.param(ScrubRules((), (p,)), ".".join(p), id="strings:" + ".".join(p))
-    for p in RULES.strings
-]
+ENTRIES = (
+    [pytest.param(ScrubRules((p,)), ".".join(p), id=".".join(p)) for p in RULES.paths]
+    + [
+        pytest.param(ScrubRules((), (p,)), ".".join(p), id="strings:" + ".".join(p))
+        for p in RULES.strings
+    ]
+    + [
+        pytest.param(ScrubRules((), (), (p,)), ".".join(p), id="urls:" + ".".join(p))
+        for p in RULES.urls
+    ]
+)
 
 
 def nest(path: str, value: Any) -> dict[str, Any]:
@@ -375,8 +382,10 @@ SHIPPED_PATHS = {
     "tokenEncrypted",
     "apiKey",
     "channel.config.headers.value",
+    "channel.config.authScheme.value",
     *("d", "p", "q", "dp", "dq", "qi", "oth", "k"),
 }
+SHIPPED_URLS = {"channel.config.uri", "channel.config.tokenUrl"}
 SHIPPED_STRINGS = {"password", "token", "refresh_token", "recoveryToken"}
 SHIPPED_QUERY_PARAMS = {
     "token",
@@ -409,6 +418,7 @@ def test_every_shipped_scrub_rule_is_pinned() -> None:
 
     assert set(RULES.paths) == keys(SHIPPED_PATHS)
     assert set(RULES.strings) == keys(SHIPPED_STRINGS)
+    assert set(RULES.urls) == keys(SHIPPED_URLS)
     assert set(RULES.query_params) == {p.lower() for p in SHIPPED_QUERY_PARAMS}
 
 

@@ -1,0 +1,63 @@
+{
+  "source": "generated",
+  "operation": "getAgentPoolsUpdateInstance",
+  "body": {
+    "agents": [
+      {
+        "id": "ajd3fxzltQKQ2VeLu5s6",
+        "isHidden": false,
+        "isLatestGAedVersion": false,
+        "lastConnection": 0,
+        "name": "WIN-region1A-dc",
+        "operationalStatus": "DEGRADED",
+        "poolId": "0oa3eu7ekG8tjbD9J5s6",
+        "type": "AD",
+        "updateMessage": "Queued for update.",
+        "updateStatus": "Cancelled",
+        "version": "3.19.0",
+        "_links": {
+          "self": {
+            "hints": {
+              "allow": [
+                "DELETE"
+              ]
+            },
+            "href": "https://example.okta.com/",
+            "name": "name",
+            "templated": false,
+            "type": "type"
+          }
+        }
+      }
+    ],
+    "agentType": "AD",
+    "enabled": false,
+    "id": "00xEFdVHkbqM3AXb1dDb",
+    "name": "region1A.dc",
+    "notifyAdmin": false,
+    "reason": "Update failed.",
+    "schedule": {
+      "cron": "0 8 ? * 6#3",
+      "delay": 0,
+      "duration": 120,
+      "lastUpdated": "2026-01-01T00:00:00.000Z",
+      "timezone": "America/New_York"
+    },
+    "sortOrder": 0,
+    "status": "Cancelled",
+    "targetVersion": "3.20.0",
+    "_links": {
+      "self": {
+        "hints": {
+          "allow": [
+            "DELETE"
+          ]
+        },
+        "href": "https://example.okta.com/",
+        "name": "name",
+        "templated": false,
+        "type": "type"
+      }
+    }
+  }
+}

@@ -58,7 +58,7 @@ def test_apps_commands(registry: Registry) -> None:
     ops = set(_commands(registry, "apps").values())
     assert "listJwk" not in ops
     assert "previewSAMLmetadataForApplication" not in ops
-    assert len(ops) == 29
+    assert len(ops) == 31
 
 
 def _sensitive(registry: Registry, domain: str) -> set[str]:
@@ -107,7 +107,9 @@ def test_apps_sensitivity(registry: Registry) -> None:
         "get-key",
         "list-secrets",
         "get-secret",
-        # admin-roles: scopes granted to the app
+        # admin-roles: scopes granted to the app or integration
+        "list-integrations",
+        "get-integration",
         "list-grants",
         "get-grant",
         # session
@@ -132,6 +134,7 @@ def test_free_form_rules(registry: Registry) -> None:
         ("apps", "list", "q"),
         ("apps", "get-users", "q"),
         ("apps", "get-groups", "q"),
+        ("apps", "list-integrations", "q"),
     }
     # `apps list` filter takes `user.id eq …`, which selects by assignment, not by a field the
     # list returns, so it is checked like a search.

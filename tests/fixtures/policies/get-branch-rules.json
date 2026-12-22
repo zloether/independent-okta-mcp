@@ -1,0 +1,82 @@
+{
+  "source": "generated",
+  "operation": "listPolicyBranchRules",
+  "body": [
+    {
+      "id": "rul5o1bcd47keNFq2xm",
+      "status": "ACTIVE",
+      "name": "Require MFA for high-risk sign-ins",
+      "priority": 1,
+      "created": "2026-04-02T11:00:00.000Z",
+      "lastUpdated": "2026-04-10T09:30:00.000Z",
+      "system": false,
+      "conditions": {
+        "riskScore": {
+          "level": "HIGH"
+        },
+        "network": {
+          "connection": "ANYWHERE"
+        }
+      },
+      "actions": {
+        "appSignOn": {
+          "access": "ALLOW",
+          "verificationMethod": {
+            "type": "ASSURANCE",
+            "reauthenticateIn": "PT0S",
+            "constraints": [
+              {
+                "knowledge": {
+                  "types": [
+                    "PASSWORD"
+                  ]
+                },
+                "reauthenticateIn": "PT0S"
+              },
+              {
+                "possession": {
+                  "userPresence": "REQUIRED",
+                  "phishingResistant": "REQUIRED"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "_links": {
+        "self": {
+          "href": "https://example.okta.com/api/v1/policies/rst2k8pqr14hbJCnzuj0/branches/rsb2k8pqr14hbJCnzuj/rules/rul5o1bcd47keNFq2xm"
+        }
+      },
+      "type": "ACCESS_POLICY"
+    },
+    {
+      "id": "rul6p2def58lfOGr3yn",
+      "status": "ACTIVE",
+      "name": "Default allow for trusted networks",
+      "priority": 99,
+      "created": "2026-04-01T10:15:30.000Z",
+      "lastUpdated": "2026-04-01T10:15:30.000Z",
+      "system": false,
+      "conditions": {
+        "network": {
+          "connection": "ZONE",
+          "include": [
+            "nzo7q3rst69mhPHs4zo"
+          ]
+        }
+      },
+      "actions": {
+        "appSignOn": {
+          "access": "ALLOW"
+        }
+      },
+      "_links": {
+        "self": {
+          "href": "https://example.okta.com/api/v1/policies/rst2k8pqr14hbJCnzuj0/branches/rsb2k8pqr14hbJCnzuj/rules/rul6p2def58lfOGr3yn"
+        }
+      },
+      "type": "ACCESS_POLICY"
+    }
+  ]
+}

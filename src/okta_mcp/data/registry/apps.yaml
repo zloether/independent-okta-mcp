@@ -288,3 +288,29 @@ commands:
       token: {path_param: tokenId, pattern: "^[A-Za-z0-9]{1,64}$"}
       expand: {query: expand, allowed_values: [scope]}
     data_classes: [pii, session]
+
+  # API service integrations: third-party services with Okta API scopes, so what `list-grants`
+  # shows for an app (`admin-roles`). Their secrets endpoint is excluded (catalogue).
+  # `properties` maps a name the integration chose to `{name, value}`: a value could be a
+  # credential, and no key name says so.
+  list-integrations:
+    operation: listApiServiceIntegrationInstances
+    summary: API service integrations
+    args:
+      q: {query: q, arg_rule: {reviewed: "prefix of name or type, both returned"}}
+      type: {query: type}
+    paginate: link
+    page_size: 200
+    # Whether Okta pages `q` is unverified; treated as unpaged so a cut is reported, not silent.
+    unpaged_args: [q]
+    view: [id, name, type, grantedScopes, createdAt]
+    redact: [properties]
+    data_classes: [org-config, admin-roles]
+
+  get-integration:
+    operation: getApiServiceIntegrationInstance
+    summary: One API service integration
+    args:
+      integration: {path_param: apiServiceId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    redact: [properties]
+    data_classes: [org-config, admin-roles]

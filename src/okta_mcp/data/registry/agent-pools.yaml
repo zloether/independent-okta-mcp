@@ -1,0 +1,39 @@
+domain: agent-pools
+description: Read on-premises agent pools (AD, LDAP, RADIUS and others) and their updates (read-only).
+# Agent names are usually host names: org configuration.
+commands:
+  list:
+    operation: listAgentPools
+    summary: Agent pools, 5 per type by default
+    args:
+      type: {query: poolType}
+      # Okta returns 5 pools per type unless this is higher, and whether it then sends a next
+      # link is unverified, so the summary says so: a list of 5 may not be all.
+      limit_per_type: {query: limitPerPoolType}
+    paginate: link
+    view: [id, name, type, operationalStatus, disruptedAgents, inactiveAgents]
+    data_classes: [org-config]
+
+  list-updates:
+    operation: listAgentPoolsUpdates
+    summary: Updates of a pool
+    args:
+      pool: {path_param: poolId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      scheduled: {query: scheduled}
+    view: [id, name, status, enabled, targetVersion]
+    data_classes: [org-config]
+
+  get-update:
+    operation: getAgentPoolsUpdateInstance
+    summary: Get one update
+    args:
+      pool: {path_param: poolId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      update: {path_param: updateId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  get-update-settings:
+    operation: getAgentPoolsUpdateSettings
+    summary: Update settings of a pool
+    args:
+      pool: {path_param: poolId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]

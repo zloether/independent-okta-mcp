@@ -393,6 +393,18 @@ plus manual dev-org smoke of each new command; V14 review (does any "normal" com
 | 5.5 | identity-providers, schemas, org-settings, realms | IdP `client_secret` scrub. Registry, fixtures, guides done; dev-org smoke and V14 done (2026-11-14; no IdPs, YubiKeys or linked objects in the trial org); **open:** V6 role for `okta.realms.read`, `okta.realmAssignments.read` (not offered by the trial org or the CI integrator org, 2026-11-22), `list-support-cases`'s role and item fields (the `{"supportCases": [...]}` wrapper the registry reads seen by the user on an org with a support contract, 2026-12-15, empty; 403 on the trial org), whether realm `search` takes more than `profile.name co`, whether Read-only Admin reads YubiKey tokens (`okta.users.read`, already in `SCOPE_ROLES`), a view path for fields the spec omits (`list-log-stream-schemas` items carry `$id`, so its view lost `id`, 2026-11-13) | ◐ |
 | 5.6 | devices, device-assurance, device-posture, device-integrations | Registry, fixtures, guides done; dev-org smoke and V14 done (2026-11-14; `get-os-accounts`: E0000015); **open:** V6 role for `okta.deviceIntegrations.read` (not offered by the trial org), the ID prefixes taken from spec examples (`guo`, `dao`, `dae`, `din`), whether Okta pages the six lists the spec declares unpaged (assurance, integrations, posture `list`, `devices get-users`, `get-os-accounts`; posture `list-defaults` does, at 50, 2026-11-13, and now follows next links), a recorded `list-defaults` fixture in place of the spec-generated one (whose built-in check has an `id`) | ◐ |
 
+### 5.8 Coverage gaps: hooks, agents, origins, features, policy history, log streams 🔒 ◐
+Design: §5.1, §6.2, §9.2 · Depends: 5.1–5.6 · Not release-blocking
+
+- [x] 29 GETs of the pinned spec: new domains `hooks` and `agent-pools`; more commands in `policies`, `security`, `org-settings`, `apps` and `logs`. Two operations excluded in the catalogue (integration secrets, branch promotion preview)
+- [x] Secrets: `scrub.yaml` `urls`, `channel.config.authScheme.value`; registry `redact` for integration `properties`; the Splunk token
+- [x] Fixtures, guides, catalogue, coverage report, okta-setup, changelog
+- [x] `/code-review` and `/security-review` (decisions log)
+- [ ] **V6, open:** the admin role for `okta.trustedOrigins.read`, `okta.eventHooks.read`, `okta.inlineHooks.read`, `okta.agentPools.read`, `okta.oauthIntegrations.read`, `okta.breachedCredentialProtection.read`, `okta.features.read`. Until checked they aren't in `SCOPE_ROLES` and `tests/live/test_commands.py` doesn't run their commands
+- [ ] **Open, live:** what an org without policy branches or breached-credential protection answers; whether Okta sends a next link when `limitPerPoolType` cuts `agent-pools list`; V14 on real hooks and integrations
+
+**Verify:** the batch checks above, plus `uv run pytest tests/registry/test_hooks_agents_features.py tests/exec/test_output.py`. No secret put in a hook's URL, header, authentication value or client secret, in an integration's `properties` or in a Splunk `token` leaves the server.
+
 ### 5.7 Full example policy ☑
 Design: §9.3 · Depends: 5.1–5.6
 - [x] `docker/policy.example.yaml` = design §9.3 example; test that it loads clean against the full registry

@@ -95,6 +95,8 @@ def test_wildcards_reach_no_sensitive_command_unless_named(policy: Policy, full:
     # logs and sessions through include_sensitive, get-risk by name.
     assert policy.roles["security-analyst"].allow & sensitive == {
         ("logs", "list"),
+        ("logs", "list-streams"),
+        ("logs", "get-stream"),
         ("sessions", "get"),
         ("users", "get-risk"),
     }

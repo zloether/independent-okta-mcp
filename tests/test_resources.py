@@ -200,12 +200,13 @@ def test_visibility_follows_roles(shipped: Resources) -> None:
     pilots = ["okta://guide/groups", "okta://guide/network-zones"]
     assert uris(_who(HELPDESK)) == [*refs, *pilots]
     # The pilot policy's admin role allows every domain, but without `include_sensitive` for
-    # logs, sessions, api-tokens and oauth-client-roles, whose commands are all sensitive:
+    # logs, hooks, sessions, api-tokens and oauth-client-roles, whose commands are all sensitive:
     # their guides stay hidden. iam, authorization-servers, identity-providers (linked users)
     # and org-settings have normal commands, and diagnostics has app-access; every device
     # domain is normal.
     assert uris(_who(ADMINS)) == [
         *refs,
+        "okta://guide/agent-pools",
         "okta://guide/apps",
         "okta://guide/attack-protection",
         "okta://guide/authenticators",
@@ -227,7 +228,7 @@ def test_visibility_follows_roles(shipped: Resources) -> None:
         "okta://guide/security",
         "okta://guide/users",
     ]
-    assert {"logs", "sessions", "api-tokens", "oauth-client-roles"} <= shipped.guides
+    assert {"logs", "hooks", "sessions", "api-tokens", "oauth-client-roles"} <= shipped.guides
 
 
 def test_all_sensitive_domain_guides_are_served_with_include_sensitive(pilot: Registry) -> None:

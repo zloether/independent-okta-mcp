@@ -1,0 +1,42 @@
+{
+  "source": "generated",
+  "operation": "getTrustedOrigin",
+  "body": {
+    "id": "tos10hu7rkbtrFt1M0g4",
+    "name": "New trusted origin",
+    "origin": "http://example.com",
+    "status": "ACTIVE",
+    "scopes": [
+      {
+        "type": "CORS"
+      },
+      {
+        "type": "REDIRECT"
+      }
+    ],
+    "created": "2018-01-13T01:11:44.000Z",
+    "createdBy": "00ut5t92p6IEOi4bu0g3",
+    "lastedUpdated": "2018-01-13T01:11:44.000Z",
+    "lastedUpdatedBy": "00ut5t92p6IEOi4bu0g3",
+    "_links": {
+      "self": {
+        "href": "https://example.okta.com/api/v1/trustedOrigins/tos10hu7rkbtrFt1M0g4",
+        "hints": {
+          "allow": [
+            "GET",
+            "PUT",
+            "DELETE"
+          ]
+        }
+      },
+      "deactivate": {
+        "href": "https://example.okta.com/api/v1/trustedOrigins/tos10hu7rkbtrFt1M0g4/lifecycle/deactivate",
+        "hints": {
+          "allow": [
+            "POST"
+          ]
+        }
+      }
+    }
+  }
+}

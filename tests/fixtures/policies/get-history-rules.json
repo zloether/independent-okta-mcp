@@ -1,0 +1,54 @@
+{
+  "source": "generated",
+  "operation": "listPolicyHistoryBranchRules",
+  "body": [
+    {
+      "id": "rul5o1bcd47keNFq2xm",
+      "status": "ACTIVE",
+      "name": "Require MFA for high-risk sign-ins",
+      "priority": 1,
+      "created": "2026-04-02T11:00:00.000Z",
+      "lastUpdated": "2026-04-10T09:30:00.000Z",
+      "system": false,
+      "conditions": {
+        "riskScore": {
+          "level": "HIGH"
+        },
+        "network": {
+          "connection": "ANYWHERE"
+        }
+      },
+      "actions": {
+        "appSignOn": {
+          "access": "ALLOW",
+          "verificationMethod": {
+            "type": "ASSURANCE",
+            "reauthenticateIn": "PT0S",
+            "constraints": [
+              {
+                "knowledge": {
+                  "types": [
+                    "PASSWORD"
+                  ]
+                },
+                "reauthenticateIn": "PT0S"
+              },
+              {
+                "possession": {
+                  "userPresence": "REQUIRED",
+                  "phishingResistant": "REQUIRED"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "_links": {
+        "self": {
+          "href": "https://example.okta.com/api/v1/policies/rst1d7xus97faIAgmti0/history/rsb1d7xus97faIAgmti/rules/rul5o1bcd47keNFq2xm"
+        }
+      },
+      "type": "ACCESS_POLICY"
+    }
+  ]
+}

@@ -41,11 +41,18 @@ _NARROWING = frozenset(
         ("getAllCrossAppAccessConnections", "resourceAppName"),
         ("getAllCrossAppAccessConnections", "status"),
         ("getRoleTargetsByUserIdAndRoleId", "assignmentType"),
+        ("listAgentPools", "limitPerPoolType"),
+        ("listAgentPools", "poolType"),
+        ("listAgentPoolsUpdates", "scheduled"),
+        ("listApiServiceIntegrationInstances", "type"),
         ("listAssociatedServersByTrustedType", "trusted"),
+        ("listEventHooks", "category"),
+        ("listEventHooks", "status"),
         ("listGroupPushMappings", "lastUpdated"),
         ("listGroupPushMappings", "sourceGroupId"),
         ("listGroupPushMappings", "status"),
         ("listIdentityProviders", "type"),
+        ("listInlineHooks", "type"),
         ("listLogEvents", "since"),
         ("listLogEvents", "until"),
         ("listPolicies", "type"),
@@ -582,6 +589,9 @@ def _check_handler_classes(domains: Mapping[str, Domain]) -> list[str]:
                     errors.append(
                         f"{where}: uses {op_id} but lacks data classes {sorted(missing)} of {names}"
                     )
+                # A handler reads the whole object, so it would pass on what `redact` hides.
+                if hiding := [f"{x.domain} {x.name}" for x in classified if x.entry.redact]:
+                    errors.append(f"{where}: uses {op_id}, which {', '.join(hiding)} redacts")
                 # An argument can raise a simple command's sensitivity, and the handler may send
                 # that parameter: a composite on such an operation must be sensitive already.
                 raised = sorted(

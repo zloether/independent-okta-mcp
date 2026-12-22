@@ -56,6 +56,10 @@ def test_commands(registry: Registry) -> None:
         "get-client-privileges": "getClientPrivilegesSetting",
         "list-yubikey-tokens": "listYubikeyOtpTokens",
         "get-yubikey-token": "getYubikeyOtpTokenById",
+        "list-features": "listFeatures",
+        "get-feature": "getFeature",
+        "list-feature-dependencies": "listFeatureDependencies",
+        "list-feature-dependents": "listFeatureDependents",
     }
     assert _commands(registry, "schemas") == {
         "list-mappings": "listProfileMappings",
@@ -174,6 +178,8 @@ def test_scope_sets(registry: Registry) -> None:
             assert got == {"okta.captchas.read"}
         elif name in YUBIKEY:
             assert got == {"okta.users.read"}
+        elif "feature" in name:
+            assert got == {"okta.features.read"}
         else:
             assert got == {"okta.orgs.read"}, name
     schema_scopes = {
