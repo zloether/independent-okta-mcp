@@ -731,7 +731,12 @@ class Executor:
 
     async def _composite(self, command: Command, options: _Options) -> str:
         """A handler command's result: whatever the handler returns, scrubbed and held to
-        `max_bytes` like a single resource."""
+        `max_bytes` like a single resource. The field limit filters its result paths, or, for a
+        command over another's items (`fields_of`), the items as the handler reads them: its
+        result has other paths, so there the limit must have been checked on the args."""
+        over_items = command.fields_op is not None
+        if over_items and not within_limit(command, options.args, options.result_fields):
+            raise RuntimeError("a field-limited call reached its handler unchecked")
         context = Context(
             command=command,
             client=self._client,
@@ -740,6 +745,7 @@ class Executor:
             org_url=self._org_url,
             max_bytes=self._max_bytes,
             on_user=None if options.grant is None else _on_user(options.grant),
+            fields=lambda: options.result_fields,
         )
         result = await self._handlers[cast(str, command.handler)](context, options.args)
         return item_result(
@@ -748,7 +754,7 @@ class Executor:
             links=False,
             cols=None,
             max_bytes=self._max_bytes,
-            fields=options.result_fields,
+            fields=None if over_items else options.result_fields,
         )
 
     async def _item(self, command: Command, options: _Options) -> str:

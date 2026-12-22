@@ -8,18 +8,25 @@ reviewable list of what a composite can read. An optional operation the service 
 scopes for raises `Unavailable`, which the handler reports as skipped instead of failing the call
 (`available` asks first). The caller's policy check has already passed before a handler runs.
 
+A command over another's items (`fields_of`: `logs count` over `logs list`'s events) gets those
+items scrubbed and cut to the caller's field limit, so nothing the handler makes of them can show
+what the other command would hide, whatever shape the result has.
+
 The paging token (`after`) is the paginator's; a handler can't set it.
 """
 
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
 
 import anyio
+import anyio.lowlevel
 
 from okta_mcp.attribution import record_target
 from okta_mcp.exec.envelope import DEADLINE_HEADROOM
+from okta_mcp.exec.output import FieldLimit, ScrubRules, limit_fields, scrub
 from okta_mcp.exec.params import build_url, path_segment
 from okta_mcp.exec.resolve import UserResolver
 from okta_mcp.logs import log_internal
@@ -35,6 +42,8 @@ INTERNAL = "internal error; the server log has the details"
 OUT_OF_TIME = "not read before the call's time limit"
 """The reason of a lookup `in_time` gave up."""
 
+_YIELD_EVERY = 25
+"""Items a `stream` hands over between two chances for other tasks to run."""
 _SERVER_PARAMS = frozenset({"after"})
 
 
@@ -124,6 +133,7 @@ class Context:
         org_url: str,
         max_bytes: int = 65536,
         on_user: Callable[[str, str], Awaitable[None]] | None = None,
+        fields: Callable[[], FieldLimit | None] = lambda: None,
     ) -> None:
         if command.handler is None:
             raise RuntimeError("a Context is for handler commands")
@@ -132,6 +142,8 @@ class Context:
         self._engine = engine
         self._resolver = resolver
         self._org_url = org_url
+        self._fields = fields
+        """The call's field limit now: a looked-up user can narrow it."""
         self._on_user = on_user
         """Embedded mode: decides the call again with a looked-up user's ID (raises
         `exec.authorize.Refused`), before the handler sees the user."""
@@ -145,6 +157,12 @@ class Context:
         a login no user has with anything but the resolver's `not_found` then: a refusal after
         the lookup answers `not_found` too, and anything else would tell the two apart."""
         return self._on_user is not None
+
+    @property
+    def fields(self) -> FieldLimit | None:
+        """With `fields_of`: the item fields the caller may see (`None`: all), for a handler to
+        say which of its columns are hidden. The items it reads are already cut to them."""
+        return self._fields()
 
     def available(self, operation_id: str) -> bool:
         """The command may call it and the service app holds its scopes."""
@@ -183,7 +201,7 @@ class Context:
         body = json_body(response)
         if body is None:
             raise UpstreamError(response.status_code, "Okta's response is not JSON")
-        return body
+        return self._shown(op)(body)
 
     async def items(
         self,
@@ -197,8 +215,28 @@ class Context:
     ) -> tuple[list[Any], bool]:
         """A list's first `max_items` items, following next links per `mode`. Returns them and
         whether Okta had more (no page past the one holding item `max_items` + 1 is fetched)."""
-        op = self._operation(operation_id)
         out: list[Any] = []
+        stream = self.stream(operation_id, path, params, mode=mode, items_key=items_key)
+        async with aclosing(stream) as items:
+            async for item in items:
+                if len(out) == max_items:
+                    return out, True
+                out.append(item)
+        return out, False
+
+    async def stream(
+        self,
+        operation_id: str,
+        path: Mapping[str, str] | None = None,
+        params: Mapping[str, str] | None = None,
+        *,
+        mode: Mode,
+        items_key: str | None = None,
+    ) -> AsyncGenerator[Any]:
+        """A list's items one at a time, for a handler that reduces more of them than it could
+        hold. Use it in `contextlib.aclosing`."""
+        op = self._operation(operation_id)
+        shown = self._shown(op)
         pages = paginate(
             self._client,
             self._url(op, path),
@@ -206,14 +244,26 @@ class Context:
             mode=mode,
             items_key=items_key,
         )
-        try:
-            async for item, _, _ in pages:
-                if len(out) == max_items:
-                    return out, True
-                out.append(item)
-        finally:
-            await pages.aclose()
-        return out, False
+        async with aclosing(pages):
+            async for item, _, index in pages:
+                if index % _YIELD_EVERY == 0:
+                    # A page can hold 1,000 items, each scrubbed here: let other calls run, and
+                    # this one's deadline apply.
+                    await anyio.lowlevel.checkpoint()
+                yield shown(item)
+
+    def _shown(self, op: Operation) -> Callable[[Any], Any]:
+        """What a handler gets of an item of `op`: as `fields_of`'s command would output it."""
+        of = self._command.fields_op
+        if of is None or op.operation_id != of:
+            return lambda item: item
+        rules: ScrubRules = self._engine.scrub
+
+        def shown(item: Any) -> Any:
+            item, limit = scrub(item, rules), self._fields()
+            return item if limit is None else limit_fields(item, limit)
+
+        return shown
 
     def _declared(self, operation_id: str) -> Operation:
         op = self._command.uses.get(operation_id)

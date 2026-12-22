@@ -582,11 +582,11 @@ domains:
       operations: [listLogEvents]
       kind: simple
       paginate: link
-      notes: --member-of and --count-by are post-v1 composite; page size max 1000
+      notes: --count-by is the composite `logs count`; --member-of is not carried over; page size max 1000
     timeline:
       operations: [listGroupUsers, listLogEvents]
       kind: composite
-      notes: Reshapes events into a per-user timeline; resolves --member-of with listGroupUsers
+      notes: Served as the composite `logs timeline`, one user at a time; --member-of (listGroupUsers) is not carried over
     login-failures:
       operations: [listLogEvents]
       kind: composite

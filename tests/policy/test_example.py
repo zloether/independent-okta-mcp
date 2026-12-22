@@ -97,6 +97,8 @@ def test_wildcards_reach_no_sensitive_command_unless_named(policy: Policy, full:
         ("logs", "list"),
         ("logs", "list-streams"),
         ("logs", "get-stream"),
+        ("logs", "count"),
+        ("logs", "timeline"),
         ("sessions", "get"),
         ("users", "get-risk"),
     }

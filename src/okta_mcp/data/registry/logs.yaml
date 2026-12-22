@@ -23,7 +23,7 @@ commands:
         arg_rule:
           attribute_expression: true
           # Most useful first: `okta_help` shows the set in this order.
-          attributes:
+          attributes: &filterable
             [eventType, outcome.result, outcome.reason,
              actor.id, actor.alternateId, actor.type, actor.displayName,
              target.id, target.alternateId, target.type, target.displayName,
@@ -64,3 +64,61 @@ commands:
     args:
       stream: {path_param: logStreamId, pattern: "^[A-Za-z0-9]{1,64}$"}
     data_classes: [org-config, audit-log]
+
+  # The two composites below (design §5.6) read `list`'s events and return no whole event.
+  # `fields_of: list` holds them to what the role may filter by and see in `list`: their
+  # `arg_rule`s name event fields, the role's `fields` for `list` apply here too, and the
+  # handler gets each event scrubbed and cut to those fields.
+  count:
+    handler: logs-count
+    fields_of: list
+    summary: Count events by one attribute
+    args:
+      # Showing how often each value occurs shows the values, so this is checked like a filter
+      # naming the attribute. Left out of the filterable set: unique per event or session (uuid,
+      # published, transaction.id, externalSessionId), and free text or names (displayMessage,
+      # rawUserAgent, alternateId and displayName: on a failed sign-in they hold whatever was
+      # typed, which can be a password). At most 20, so `okta_help` lists them all.
+      count_by:
+        required: true
+        allowed_values:
+          [eventType, outcome.result, outcome.reason, severity, actor.id, actor.type,
+           target.id, target.type, client.ipAddress, client.zone, client.device, client.id,
+           client.userAgent.browser, client.userAgent.os, client.geographicalContext.country,
+           client.geographicalContext.state, client.geographicalContext.city,
+           authenticationContext.credentialType, securityContext.asOrg, securityContext.isProxy]
+        arg_rule: {attribute_expression: true, one_attribute: true}
+        description: The event attribute whose values are counted; one your role may search by
+      since:
+        pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$'
+        description: Start, UTC (2026-01-02T03:04:05Z); default 7 days before until, at most 90 days ago
+      until:
+        pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$'
+        description: End, UTC; default now
+      filter:
+        max_length: 4096
+        arg_rule: {attribute_expression: true, attributes: *filterable}
+        description: Which events, as in logs list
+    uses:
+      required: [listLogEvents]
+    data_classes: [audit-log, pii, risk]
+
+  timeline:
+    handler: logs-timeline
+    fields_of: list
+    # It matches the user on these and orders by time.
+    needs_fields: [actor.id, target.id, published]
+    summary: One user's events in time order
+    args:
+      user:
+        required: true
+        description: User ID (00u…) or exact login
+      since:
+        pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$'
+        description: Start, UTC (2026-01-02T03:04:05Z); default 24 h before until, at most 90 days ago
+      until:
+        pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$'
+        description: End, UTC; default now
+    uses:
+      required: [getUser, listLogEvents]
+    data_classes: [audit-log, pii, risk]

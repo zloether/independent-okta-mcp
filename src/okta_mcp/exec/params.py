@@ -110,7 +110,7 @@ def check_args(command: Command, args: object) -> None:
             for name, value in cast(Mapping[object, object], args).items()
             if isinstance(name, str)
             and name in entry.args
-            and entry.args[name].query is not None
+            and (entry.args[name].query is not None or command.handler is not None)
             and not _encodable(value)
         }
     if problems:

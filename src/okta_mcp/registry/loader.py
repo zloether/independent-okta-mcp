@@ -8,7 +8,7 @@ import itertools
 import re
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from types import MappingProxyType
@@ -97,6 +97,8 @@ class Command:
     validator: Validator
     uses: Mapping[str, Operation] = field(default_factory=lambda: MappingProxyType({}))
     """Handler commands: operationId → operation, for every operation the handler may call."""
+    fields_op: str | None = None
+    """Handler commands with `fields_of`: that command's operationId."""
     optional: frozenset[str] = frozenset()
     """Handler commands: the `uses` it can do without when the service app lacks their scopes."""
 
@@ -205,9 +207,10 @@ def build_registry(docs: Mapping[str, Any], spec: SpecIndex) -> Registry:
         )
     errors.extend(_check_shared_operations(domains))
     errors.extend(_check_handler_classes(domains))
+    errors.extend(_check_fields_of(domains))
     if errors:
         raise RegistryError(errors)
-    return Registry(MappingProxyType(domains))
+    return Registry(MappingProxyType({n: _with_fields_op(d) for n, d in domains.items()}))
 
 
 def _command(
@@ -281,7 +284,7 @@ def _handler_command(
         line,
         make_validator(schema),
         MappingProxyType(ops),
-        frozenset(uses.optional),
+        optional=frozenset(uses.optional),
     )
 
 
@@ -332,6 +335,8 @@ def _check_args(entry: CommandEntry, op: Operation, errors: list[str]) -> None:
             and arg.allowed_values is None
         ):
             errors.append(f"arg {arg_name}: {arg.param} needs an arg_rule or allowed_values")
+        if arg.arg_rule is not None and arg.arg_rule.one_attribute:
+            errors.append(f"arg {arg_name}: one_attribute is only for handler commands")
         sensitive = entry.sensitivity == "sensitive"
         # Sensitivity has two levels, so a raise on a sensitive command is dead: every role
         # that may run it may pass the argument. Say so with `reviewed` (or `forbidden`).
@@ -378,21 +383,8 @@ def _check_args(entry: CommandEntry, op: Operation, errors: list[str]) -> None:
                 f"{', '.join(sorted(_EXPRESSIONS))}, not {arg.param}"
             )
         if arg.arg_rule is not None and arg.arg_rule.attributes is not None:
-            fields = op.response.fields
-            parents = {f.rsplit(".", 1)[0] for f in fields if "." in f}
             for attr in arg.arg_rule.attributes:
-                # A field without declared children, or a path under one (the spec's arrays,
-                # such as a log event's `target`, are leaves there). An object with declared
-                # children fails, and so does a misspelt name under one. A free-form object or
-                # an array of objects declares none, so it passes here: the registry's tests
-                # name those.
-                segments = attr.split(".")
-                under_leaf = any(
-                    (p := ".".join(segments[:i])) in fields and p not in parents
-                    for i in range(1, len(segments))
-                )
-                leaf = attr in fields and attr not in parents
-                if not _ATTRIBUTE.fullmatch(attr) or not (leaf or under_leaf):
+                if not _scalar_field(attr, op):
                     errors.append(
                         f"arg {arg_name}: arg_rule attributes: {attr!r} is not a field "
                         "without declared children, or a path under one"
@@ -435,6 +427,22 @@ def _check_args(entry: CommandEntry, op: Operation, errors: list[str]) -> None:
         if a in entry.unpaged_args:
             # One rule in one place: `resumable()` already never resumes an unpaged call.
             errors.append(f"unpaged_args are never resumed; drop {a} from resumable.unless_args")
+
+
+def _scalar_field(attr: str, op: Operation) -> bool:
+    """A field of the operation's response without declared children, or a path under one (the
+    spec's arrays, such as a log event's `target`, are leaves there). An object with declared
+    children isn't, nor is a misspelt name under one. A free-form object or an array of objects
+    declares none, so it passes here: the registry's tests name those."""
+    fields = op.response.fields
+    parents = {f.rsplit(".", 1)[0] for f in fields if "." in f}
+    segments = attr.split(".")
+    under_leaf = any(
+        (p := ".".join(segments[:i])) in fields and p not in parents
+        for i in range(1, len(segments))
+    )
+    leaf = attr in fields and attr not in parents
+    return _ATTRIBUTE.fullmatch(attr) is not None and (leaf or under_leaf)
 
 
 def _has_profile(op: Operation) -> bool:
@@ -614,6 +622,59 @@ def _check_handler_classes(domains: Mapping[str, Domain]) -> list[str]:
                         f"{where}: uses {op_id}, where an argument raises sensitivity "
                         f"({', '.join(raised)}), but isn't sensitive"
                     )
+    return errors
+
+
+def _with_fields_op(d: Domain) -> Domain:
+    """`d` with each `fields_of` resolved to its operation (checked by `_check_fields_of`)."""
+    commands = {
+        c.name: c
+        if c.entry.fields_of is None
+        else replace(c, fields_op=d.commands[c.entry.fields_of].op().operation_id)
+        for c in d.commands.values()
+    }
+    return replace(d, commands=MappingProxyType(commands))
+
+
+def _check_fields_of(domains: Mapping[str, Domain]) -> list[str]:
+    """`fields_of` names a simple command of the domain, on an operation the handler uses, and
+    its args may name no attribute that command's own expression args may not: a composite must
+    not match on, or show the values of, what its simple command keeps closed."""
+    errors: list[str] = []
+    for d in domains.values():
+        for c in d.commands.values():
+            if c.entry.fields_of is None:
+                continue
+            where = f"{c.domain} {c.name}"
+            of = d.commands.get(c.entry.fields_of)
+            if of is None or of.operation is None or of.operation.operation_id not in c.uses:
+                errors.append(
+                    f"{where}: fields_of {c.entry.fields_of} is not a simple command of the "
+                    "domain on an operation in uses"
+                )
+                continue
+            errors.extend(
+                f"{where}: needs_fields: {f!r} is not a field of {of.name}'s items"
+                for f in c.entry.needs_fields
+                if not _scalar_field(f, of.operation)
+            )
+            rules = [a.arg_rule for a in of.entry.args.values() if a.arg_rule is not None]
+            closed = [frozenset(r.attributes) for r in rules if r.attributes is not None]
+            for name, arg in c.entry.args.items():
+                if arg.arg_rule is None:
+                    continue
+                named = arg.allowed_values if arg.arg_rule.one_attribute else None
+                if arg.arg_rule.one_attribute and not named:
+                    errors.append(f"{where}: arg {name}: one_attribute needs allowed_values")
+                    continue
+                names = named or arg.arg_rule.attributes
+                if closed and names is None:
+                    errors.append(f"{where}: arg {name}: needs {of.name}'s closed attributes")
+                errors.extend(
+                    f"{where}: arg {name}: {a!r} is not a field {of.name} takes in an expression"
+                    for a in names or ()
+                    if not _scalar_field(a, of.operation) or any(a not in s for s in closed)
+                )
     return errors
 
 

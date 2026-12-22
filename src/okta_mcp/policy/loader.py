@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from okta_mcp.exec.authorize import covered
 from okta_mcp.exec.output import FieldLimit, ScrubRules, field_limit, load_scrub
 from okta_mcp.policy.expression import scrubbed
 from okta_mcp.policy.model import (
@@ -95,9 +96,9 @@ def build_policy(doc: Any, registry: Registry, scrub: ScrubRules | None = None) 
             groups=frozenset(entry.groups),
             allow=allow,
             allow_raised=allow_raised,
-            deny=_expand(entry.deny, registry, _EVERYWHERE),
+            deny=_with_composites(_expand(entry.deny, registry, _EVERYWHERE), registry),
             search_attributes=frozenset(entry.search_attributes),
-            fields=_limits(entry.fields, allow),
+            fields=_limits(entry.fields, allow, registry),
         )
     return Policy(MappingProxyType(roles), tuple(_warnings(parsed, roles, registry)), scrub)
 
@@ -147,14 +148,39 @@ def _unknown(where: str, patterns: Patterns, registry: Registry) -> list[str]:
     return errors
 
 
-def _limits(fields: FieldPatterns, allow: frozenset[Grant]) -> MappingProxyType[Grant, FieldLimit]:
-    """`Role.fields`: each allowed command's limit, from its own entry or its domain's `*`."""
-    out: dict[Grant, FieldLimit] = {}
-    for domain, command in allow:
+def _both(first: FieldLimit | None, second: FieldLimit | None) -> FieldLimit | None:
+    """What both limits return. Paths are compared by what they cover, so `actor` in one and
+    `actor.id` in the other leave `actor.id`: one author writes both, at different depths."""
+    if first is None or second is None:
+        return second if first is None else first
+    kept = [p for p in first if covered(".".join(p), second)]
+    seen = {tuple(k.lower() for k in p) for p in kept}
+    kept += [
+        p for p in second if covered(".".join(p), first) and tuple(k.lower() for k in p) not in seen
+    ]
+    return tuple(kept)
+
+
+def _limits(
+    fields: FieldPatterns, allow: frozenset[Grant], registry: Registry
+) -> MappingProxyType[Grant, FieldLimit]:
+    """`Role.fields`: each allowed command's limit, from its own entry or its domain's `*`. A
+    composite that reshapes another command's items (`fields_of`) is also held to the role's
+    limit on that command, so a field hidden there can't be read through the composite."""
+
+    def own(domain: str, command: str) -> FieldLimit | None:
         commands = fields.get(domain, {})
         paths = commands.get(command, commands.get(WILDCARD))
-        if paths is not None:
-            out[(domain, command)] = field_limit(paths)
+        return None if paths is None else field_limit(paths)
+
+    out: dict[Grant, FieldLimit] = {}
+    for domain, command in allow:
+        limit = own(domain, command)
+        of = registry.domains[domain].commands[command].entry.fields_of
+        if of is not None:
+            limit = _both(limit, own(domain, of))
+        if limit is not None:
+            out[(domain, command)] = limit
     return MappingProxyType(out)
 
 
@@ -182,6 +208,17 @@ def _expand(
                 or d.name in sensitive
             )
     return frozenset(grants)
+
+
+def _with_composites(grants: frozenset[Grant], registry: Registry) -> frozenset[Grant]:
+    """`grants` and every composite over one of them (`fields_of`): what a `deny` takes away and
+    a `fields` entry limits, so neither is undone by reading the same items another way."""
+    return grants | {
+        (domain, c.name)
+        for domain in {d for d, _ in grants}
+        for c in registry.domains[domain].commands.values()
+        if (domain, c.entry.fields_of) in grants
+    }
 
 
 def _allowed(
@@ -223,7 +260,8 @@ def _warnings(parsed: PolicyFile, roles: dict[str, Role], registry: Registry) ->
             warnings.extend(
                 f"{where}.deny.{domain}: {c!r} matches nothing any role allows"
                 for c in commands
-                if not _expand({domain: (c,)}, registry, _EVERYWHERE) & allowed_by_any
+                if not _with_composites(_expand({domain: (c,)}, registry, _EVERYWHERE), registry)
+                & allowed_by_any
             )
         if not role.allow - role.deny:
             warnings.append(f"{where}: grants nothing (its deny covers all of its allow)")
@@ -231,7 +269,8 @@ def _warnings(parsed: PolicyFile, roles: dict[str, Role], registry: Registry) ->
             warnings.extend(
                 f"{where}.fields.{domain}: {c!r} has no effect (this role doesn't allow it)"
                 for c in commands
-                if not _expand({domain: (c,)}, registry, _EVERYWHERE) & (role.allow - role.deny)
+                if not _with_composites(_expand({domain: (c,)}, registry, _EVERYWHERE), registry)
+                & (role.allow - role.deny)
             )
         if role.search_attributes and not any(
             arg.arg_rule is not None and arg.arg_rule.attribute_expression

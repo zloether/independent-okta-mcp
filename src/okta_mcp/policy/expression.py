@@ -10,6 +10,7 @@ means to Okta what it means here, or Okta rejects it.
 import re
 
 from okta_mcp.exec.output import ScrubRules
+from okta_mcp.registry.model import Arg
 
 _COMPARISONS = frozenset({"eq", "ne", "gt", "ge", "lt", "le", "sw", "co", "ew"})
 _LITERALS = frozenset({"true", "false", "null"})
@@ -89,6 +90,15 @@ def attribute(value: str) -> str:
     if not ATTRIBUTE.fullmatch(value) or value.lower() in WORDS:
         raise ExpressionError("give one attribute name, like profile.name")
     return value
+
+
+def named(arg: Arg, value: str) -> tuple[str, ...]:
+    """The attributes `value` names as `arg`, whose rule is an `attribute_expression`: one name
+    for a `sortBy` or a `one_attribute` arg, else those of an expression. Raises
+    `ExpressionError` as `attribute` and `attributes` do."""
+    if arg.query == "sortBy" or (arg.arg_rule is not None and arg.arg_rule.one_attribute):
+        return (attribute(value),)
+    return attributes(value)
 
 
 def scrubbed(attribute: str, rules: ScrubRules) -> bool:

@@ -687,6 +687,7 @@ async def test_a_login_is_decided_again_by_the_id_it_names(tmp_path: Path) -> No
     [
         ("okta_users", "get-groups", {}),
         ("okta_diagnostics", "login-failures", {}),
+        ("okta_logs", "timeline", {}),
         ("okta_diagnostics", "app-access", {"app": "0oa1payroll000000000"}),
     ],
 )
@@ -755,6 +756,60 @@ async def test_login_failures_skips_the_shortname_under_a_per_user_grant(tmp_pat
     assert envelope(result)["item"]["skipped"] == [
         {"check": "ambiguous_shortname", "reason": "not read under a per-user grant"}
     ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("args", "fields", "sent"),
+    [
+        ({"count_by": "eventType"}, ("eventType",), True),
+        ({"count_by": "eventType"}, None, True),
+        ({"count_by": "client.ipAddress"}, ("eventType",), False),
+        ({"count_by": "eventType", "filter": 'actor.id eq "x"'}, ("eventType",), False),
+        ({"count_by": "eventType"}, (), False),
+    ],
+)
+async def test_logs_count_by_a_field_the_grant_hides_is_refused(
+    tmp_path: Path, args: dict[str, str], fields: tuple[str, ...] | None, sent: bool
+) -> None:
+    okta = Okta()
+    rules = Rules({"alice": [("logs", "count")]}, Allow(fields=fields))
+    app = app_for(tmp_path, okta, rules)
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool("okta_logs", {"command": "count", "args": args})
+    if sent:
+        assert envelope(result)["item"]["window"]["complete"] is True
+        assert len(okta.gets) == 1
+    else:
+        assert envelope(result)["error"]["code"] == "forbidden_by_policy"
+        assert okta.gets == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("needed", [True, False])
+async def test_a_timeline_takes_the_limit_decided_by_id(tmp_path: Path, needed: bool) -> None:
+    """The second decision can narrow the limit after the lookup: columns follow it, and a
+    limit that hides what the timeline matches on refuses, reading no event."""
+    base = ("actor.id", "target.id", "published")
+
+    async def by_id(request: AuthorizationRequest) -> Allow | None:
+        if not request.resolved:
+            return Allow()
+        return Allow(fields=(*base, "eventType") if needed else ("eventType",))
+
+    okta = Okta()
+    app = app_for(tmp_path, okta, Rules({"alice": [("logs", "timeline")]}, by_id))
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool(
+            "okta_logs", {"command": "timeline", "args": {"user": LOGIN}}
+        )
+    if needed:
+        item = envelope(result)["item"]
+        assert item["cols"] == ["time", "event", "user_was", "on_id", "more_targets"]
+        assert "ip" in item["columns_hidden_from_your_role"]
+    else:
+        assert envelope(result)["error"]["code"] == "not_found"
+        assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}"]
 
 
 @pytest.mark.anyio

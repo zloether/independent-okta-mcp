@@ -686,12 +686,44 @@ _FAILURES: dict[str, tuple[dict[str, Any], str]] = {
     "handler-resumable": (_with(HANDLER, resumable=False), "never resumable"),
     "handler-arg-with-target": (
         _with(HANDLER, args={"user": {"path_param": "id", "description": "x"}}),
-        "take no path_param, query, resolve or arg_rule",
+        "take no path_param, query or resolve",
     ),
     "handler-arg-with-rule": (
         _with(HANDLER, args={"q": {"description": "x", "arg_rule": {"forbidden": True}}}),
-        "take no path_param, query, resolve or arg_rule",
+        "takes only an attribute_expression arg_rule, and only with fields_of",
     ),
+    "one-attribute-without-expression": (
+        _with(
+            HANDLER,
+            args={
+                "q": {"description": "x", "arg_rule": {"reviewed": "x" * 30, "one_attribute": True}}
+            },
+        ),
+        "one_attribute needs attribute_expression",
+    ),
+    "one-attribute-on-a-simple-command": (
+        _with(
+            GET_GROUPS,
+            args={
+                "user": {"path_param": "id"},
+                "after": {
+                    "query": "after",
+                    "arg_rule": {"attribute_expression": True, "one_attribute": True},
+                },
+            },
+        ),
+        "one_attribute is only for handler commands",
+    ),
+    "fields-of-on-a-simple-command": (
+        _with(GET_GROUPS, fields_of="cmd"),
+        "only for handler commands",
+    ),
+    "needs-fields-without-fields-of": (
+        _with(HANDLER, needs_fields=["id"]),
+        "needs_fields needs fields_of",
+    ),
+    "fields-of-unknown": (_with(HANDLER, fields_of="nope"), "fields_of nope is not a simple"),
+    "fields-of-itself": (_with(HANDLER, fields_of="cmd"), "fields_of cmd is not a simple"),
     "handler-arg-without-description": (
         _with(HANDLER, args={"user": {"required": True}}),
         "need a description",
@@ -1113,3 +1145,76 @@ def test_caveat_is_for_simple_lists(spec: SpecIndex) -> None:
         _build(spec, get=_with(GET, caveat="May be cut"))
     with pytest.raises(RegistryError, match="caveat: not for handler commands"):
         _build(spec, get=GET, probe=_with(HANDLER, caveat="May be cut"))
+
+
+COUNT: dict[str, Any] = {
+    "handler": "probe",
+    "fields_of": "list",
+    "summary": "Count",
+    "args": {
+        "by": {
+            "description": "x",
+            "allowed_values": ["eventType"],
+            "arg_rule": {"attribute_expression": True, "one_attribute": True},
+        },
+        "filter": {
+            "description": "x",
+            "arg_rule": {"attribute_expression": True, "attributes": ["eventType"]},
+        },
+    },
+    "uses": {"required": ["listLogEvents"]},
+    "data_classes": ["audit-log", "pii", "risk"],
+}
+ONE = {"attribute_expression": True, "one_attribute": True}
+
+
+def _logs_with(command: dict[str, Any]) -> dict[str, Any]:
+    listed = {
+        "operation": "listLogEvents",
+        "summary": "Events",
+        "args": {
+            "filter": {
+                "query": "filter",
+                "arg_rule": {"attribute_expression": True, "attributes": ["eventType", "uuid"]},
+            }
+        },
+        "paginate": "link",
+        "view": ["uuid"],
+        "data_classes": ["audit-log", "pii", "risk"],
+    }
+    commands = {"list": listed, "count": command}
+    return {"logs.yaml": {"domain": "logs", "description": "Logs.", "commands": commands}}
+
+
+def test_fields_of_resolves_to_the_operation(spec: SpecIndex) -> None:
+    count = build_registry(_logs_with(COUNT), spec).domains["logs"].commands["count"]
+    assert count.fields_op == "listLogEvents"
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"uses": {"required": ["getUser"]}}, "fields_of list is not a simple command"),
+        ({"needs_fields": ["nope"]}, "needs_fields: 'nope' is not a field"),
+        ({"needs_fields": ["actor"]}, "needs_fields: 'actor' is not a field"),
+        (
+            {"args": {"by": {"description": "x", "arg_rule": ONE}}},
+            "one_attribute needs allowed_values",
+        ),
+        # Never wider than what the simple command's own expression may name.
+        (
+            {"args": {"by": {"description": "x", "allowed_values": ["severity"], "arg_rule": ONE}}},
+            "'severity' is not a field list takes",
+        ),
+        (
+            {"args": {"f": {"description": "x", "arg_rule": {"attribute_expression": True}}}},
+            "needs list's closed attributes",
+        ),
+    ],
+)
+def test_a_composite_opens_nothing_its_simple_command_keeps_closed(
+    spec: SpecIndex, changes: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(RegistryError) as e:
+        build_registry(_logs_with({**copy.deepcopy(COUNT), **changes}), spec)
+    assert message in str(e.value)
