@@ -12,7 +12,7 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 - `logs count` (sensitive): how many System Log events have each value of one attribute (`count_by`: `eventType`, `outcome.reason`, `client.ipAddress`, …), in a window (default: 7 days) and optionally under a `filter`, counted on the server from at most the newest 9,999 events. A count that couldn't read them all says so first. `count_by` needs what a filter on that attribute needs: the role's `search_attributes`, and its field limit if it has one.
 - `logs timeline` (sensitive): one user's newest events (at most 200; default window: 24 hours) as short rows in time order: event type, outcome, app or other target, and the IP address when the user acted.
-- **On upgrade, a role with `logs: ["*"]` (or `"*": ["*"]`) and `logs` (or `"*"`) in `include_sensitive` gets both.** Neither shows an event field the role can't see in `logs list`: a `fields` limit on `logs list` holds for both. In embedded mode your authorizer must allow them, and its field limit names event fields for them.
+- **On upgrade, a role with `logs: ["*"]` (or `"*": ["*"]`) and `logs` (or `"*"`) in `include_sensitive` gets both.** Neither shows an event field the role can't see in `logs list`: a `fields` limit on `logs list` holds for both, and a role that denies `logs list` denies both. In embedded mode your authorizer must allow them, and its field limit names event fields for them.
 
 ### Changed
 

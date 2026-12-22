@@ -79,7 +79,9 @@ class Read:
     oldest: datetime | None = None
     """The last event read; None before one is, or when the caller may not see event times."""
     cut: str | None = None
-    """Why older matching events were left out; None when all were read."""
+    """Why the read stopped early; None when all matching events were read."""
+    more: bool = False
+    """With `cut`: older matching events are known to exist, not only possible."""
 
     @property
     def from_time(self) -> str | None:
@@ -135,6 +137,7 @@ async def newest(
                 async for item in items:
                     if read.events == max_events:
                         read.cut = f"only the newest {max_events} are read"
+                        read.more = True
                         return
                     event = as_dict(item)
                     each(event)

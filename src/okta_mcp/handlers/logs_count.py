@@ -78,9 +78,12 @@ def _headline(read: log_events.Read, by: str, distinct: int, rows: int) -> str:
             text = "No matching events in the window."
     else:
         back = f", back to {read.from_time}" if read.from_time else ""
+        older = (
+            "older ones aren't counted" if read.more else f"there may be older ones ({read.cut})"
+        )
         text = (
-            f"PARTIAL COUNT: only the newest {events}{back}, by {by}; older ones in the window "
-            "aren't counted, so these aren't totals."
+            f"PARTIAL COUNT: only the newest {events}{back}, by {by}; {older}, so these aren't "
+            "totals."
         )
     if rows < distinct:
         text += f" Only the {rows} most frequent of {distinct} values are listed."

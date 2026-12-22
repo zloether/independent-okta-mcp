@@ -96,7 +96,7 @@ def build_policy(doc: Any, registry: Registry, scrub: ScrubRules | None = None) 
             groups=frozenset(entry.groups),
             allow=allow,
             allow_raised=allow_raised,
-            deny=_expand(entry.deny, registry, _EVERYWHERE),
+            deny=_with_composites(_expand(entry.deny, registry, _EVERYWHERE), registry),
             search_attributes=frozenset(entry.search_attributes),
             fields=_limits(entry.fields, allow, registry),
         )
@@ -210,15 +210,15 @@ def _expand(
     return frozenset(grants)
 
 
-def _limited(domain: str, pattern: str, registry: Registry) -> frozenset[Grant]:
-    """The commands a `fields` entry limits: those it names, and composites over them."""
-    named = _expand({domain: (pattern,)}, registry, _EVERYWHERE)
-    over = {
+def _with_composites(grants: frozenset[Grant], registry: Registry) -> frozenset[Grant]:
+    """`grants` and every composite over one of them (`fields_of`): what a `deny` takes away and
+    a `fields` entry limits, so neither is undone by reading the same items another way."""
+    return grants | {
         (domain, c.name)
+        for domain in {d for d, _ in grants}
         for c in registry.domains[domain].commands.values()
-        if (domain, c.entry.fields_of) in named
+        if (domain, c.entry.fields_of) in grants
     }
-    return named | over
 
 
 def _allowed(
@@ -268,7 +268,8 @@ def _warnings(parsed: PolicyFile, roles: dict[str, Role], registry: Registry) ->
             warnings.extend(
                 f"{where}.fields.{domain}: {c!r} has no effect (this role doesn't allow it)"
                 for c in commands
-                if not _limited(domain, c, registry) & (role.allow - role.deny)
+                if not _with_composites(_expand({domain: (c,)}, registry, _EVERYWHERE), registry)
+                & (role.allow - role.deny)
             )
         if role.search_attributes and not any(
             arg.arg_rule is not None and arg.arg_rule.attribute_expression

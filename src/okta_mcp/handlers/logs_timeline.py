@@ -77,7 +77,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         if rows < len(events):
             # Trimmed to fit: what is shown starts at its own oldest event.
             span = log_events.Read(
-                read.since, read.until, rows, None, "the result is at its size limit"
+                read.since, read.until, rows, None, "the result is at its size limit", more=True
             )
             span.oldest = time_of(events[rows - 1][0]) if rows else read.until
         out: dict[str, Any] = {
@@ -142,7 +142,8 @@ def _headline(read: log_events.Read, newest: datetime | None) -> str:
         if read.events == 0:
             return "No events for this user in the window."
         return f"All {read.events} events for this user in the window, oldest first."
+    earlier = "there are earlier ones" if read.more else f"there may be earlier ones ({read.cut})"
     return (
-        f"PARTIAL TIMELINE: only the user's newest {read.events} events, oldest first; there are "
-        f"earlier ones. {_next_window(read, newest)}"
+        f"PARTIAL TIMELINE: only the user's newest {read.events} events, oldest first; "
+        f"{earlier}. {_next_window(read, newest)}"
     )

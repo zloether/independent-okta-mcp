@@ -22,7 +22,7 @@ from okta_mcp.handlers import log_events, logs_count, logs_timeline
 from okta_mcp.handlers.login_failures import TIMESTAMP
 from okta_mcp.okta.client import OktaClient, new_http_client
 from okta_mcp.okta.token import ServiceToken
-from okta_mcp.policy.engine import Engine
+from okta_mcp.policy.engine import Engine, Verdict
 from okta_mcp.policy.loader import build_policy
 from okta_mcp.registry.loader import Registry, load_registry
 from okta_mcp.registry.spec import SpecIndex, load_spec
@@ -302,6 +302,22 @@ async def test_a_limit_without_the_match_fields_refuses_the_timeline(
     assert org.requests == []
 
 
+def test_denying_list_denies_what_is_built_on_it(registry: Registry) -> None:
+    """Before these commands, `deny: {logs: [list]}` took away the whole System Log."""
+    deny = {"groups": [WILD], "allow": {"users": ["list"]}, "deny": {"logs": ["list"]}}
+    doc = {"version": 1, "roles": {"full": ROLES["full"], "no-log": deny}}
+    engine = Engine(build_policy(doc, registry), registry, SCOPES)
+    who = Principal(uid="u", sub="s", groups=frozenset({FULL, WILD}))
+    args = {"count": {"count_by": "eventType"}, "timeline": {"user": UID}, "list": {}}
+    for command, sent in args.items():
+        assert engine.check(who, "logs", command, sent) is Verdict.FORBIDDEN
+    # The other way round, only the one named goes.
+    deny["deny"] = {"logs": ["count"]}
+    engine = Engine(build_policy(doc, registry), registry, SCOPES)
+    assert engine.check(who, "logs", "count", args["count"]) is Verdict.FORBIDDEN
+    assert engine.check(who, "logs", "timeline", args["timeline"]) is Verdict.ALLOWED
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "window",
@@ -444,7 +460,7 @@ async def test_exactly_the_cap_is_whole(
 @pytest.mark.anyio
 @pytest.mark.parametrize("status", [429, 500, 403])
 async def test_a_page_that_fails_later_makes_it_partial(
-    ex: Executor, org: Org, status: int
+    ex: Executor, org: Org, status: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     org.events = [ev(n) for n in range(1500)]
     org.on_page = lambda p: httpx2.Response(status, json={}) if p == 1 else None
@@ -452,6 +468,13 @@ async def test_a_page_that_fails_later_makes_it_partial(
     assert out["headline"].startswith("PARTIAL COUNT")
     assert (out["events_counted"], out["window"]["complete"]) == (1000, False)
     assert "reading older events failed" in out["window"]["incomplete_because"]
+    # Older events may exist; the server doesn't know.
+    assert "there may be older ones (reading older events failed" in out["headline"]
+    org.events = org.events[:200]
+    org.on_page = lambda p: httpx2.Response(status, json={}) if p == 1 else None
+    monkeypatch.setattr(log_events, "_PAGE_MAX", 100)
+    line = await run(ex, "timeline", user=UID)
+    assert "newest 100 events, oldest first; there may be earlier ones (" in line["headline"]
 
 
 @pytest.mark.anyio
