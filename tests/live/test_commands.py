@@ -18,7 +18,9 @@ takes a key from `…/credentials/keys`). Policy history and branches exist only
 policies, so their policy is the org's first one, not the seeded password policy. A command whose
 IDs can't be found (an empty list, a list Okta refuses) is skipped and reported, not failed: the
 org has no such object. Likewise a command Okta answers with `E0000015` (the org lacks the
-feature) is reported, not failed. A missing seed of the last five fails this sweep by name.
+feature) is reported, not failed. One exception: a seed of the last five that is missing, or whose
+lookup fails for any reason, `E0000015` too, fails this sweep by name. Terraform made it, so the org
+had the feature.
 
 The report (`OKTA_LIVE_REPORT`, a JSON file) holds command names, codes, counts and key names.
 Never values.
