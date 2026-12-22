@@ -689,7 +689,7 @@ Design: §5.1–5.3, [T1](design/t1-tool-surface.md) · Depends: 3.3, 4.2
 
 **Problem.** Today the per-principal tool surface advertises every permitted command (filtered enum + synopsis) up front (3.3). As the registry grows across ~24 domains, that list and its synopses spend model context before any work is done — the T1 token-consciousness goal erodes as coverage grows.
 
-**Trigger.** `tests/test_tools.py` holds the full list to 50 KB (user decision, 2026-12-22; 47.8 KB with 5.8). When it fails, decide on this step before raising the number.
+**Trigger.** `tests/test_tools.py` holds the full list to 50 KB (user decision, 2026-12-22; 49.7 KB with 5.8). When it fails, decide on this step before raising the number.
 
 **Idea.** An *optional* mode (config flag, e.g. `MCP_TOOL_SURFACE=eager|progressive`; eager stays the default) where the model discovers commands on demand through a small fixed set of meta-tools (e.g. a catalog tool that lists domains/commands the principal may call, and a describe tool returning one command's synopsis + argument schema) instead of enumerating every command up front. Trades upfront context for a discovery round-trip.
 

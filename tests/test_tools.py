@@ -30,6 +30,7 @@ from okta_mcp.policy.loader import build_policy
 from okta_mcp.registry.loader import Domain, Registry, load_registry
 from okta_mcp.registry.schema import help_text
 from okta_mcp.registry.spec import Operation, load_spec
+from okta_mcp.resources import Resources
 from okta_mcp.tools import NO_ROLES, Text, Tools
 
 ORG = "https://example.okta.com"
@@ -540,12 +541,15 @@ def test_the_full_tool_list_fits_its_budget() -> None:
         "include_sensitive": ["*"],
         "search_attributes": ["*"],
     }
+    roles_doc = {"version": 1, "roles": {"all": everything}}
     tools = build(
         full,
         Okta(),
         scopes=every,
         roles={"all": everything},
         get_user=spec.operations["getUser"],
+        # The shipped guides add a line to each tool, as in `server.py`.
+        guides=Resources(full, Engine(build_policy(roles_doc, full), full, every)).guides,
     )
     listed = tools.list_tools(who(READERS))
     assert len(listed) == len(full.domains) + 2
