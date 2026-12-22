@@ -30,7 +30,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 6. Audit, limits, logging | 6.1–6.2 | ☑ |
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.6.0`; 8.7 whole-repo review fixes released in `0.6.0`; next 8.6 Stable) | ◐ |
-| 9. Composite commands (9.1 before 8.4) | 9.1–9.2, 9.4–9.5 | ☑ |
+| 9. Composite commands (9.1 before 8.4) | 9.1–9.5 | ☑ |
 | 10. Post-v1 enhancements (not release-blocking) | 10.1–10.6 (10.4's first milestone released in `0.3.0`, `Caller.labels`, `Allow.basis` and the Cognito reference in `0.5.0`; 10.5 and 10.6 released in `0.4.0`) | ◐ |
 
 **Ordering note vs design §15:** the MCP server (Phase 4) comes *before* bulk registry authoring (Phase 5), so two pilot domains run end to end early and every later registry entry can be smoke-tested through the real server.
@@ -654,10 +654,20 @@ Why one user has one app, or doesn't, for help desk, access reviews and offboard
 
 Verify: `uv run pytest tests/handlers/test_app_access.py tests/registry tests/test_resources.py`.
 
----
+### 9.3 Slow lookups in `diagnostics login-failures` 🔒 ☑
+Design: §5.6 (optional lookups in time), §6.5 · Depends: 9.1, 9.2 · Not release-blocking
+
+One slow optional lookup used up `MCP_CALL_TIMEOUT` and failed the call after its main answer was read.
+
+- [x] `exec/composite.in_time` and `cutoff`, shared with `app-access` (whose `_in_time` it replaces)
+- [x] Each wave of optional lookups gets half of the time left; the user and the main event read stay required
+- [x] Never a passed check or a firmer cause: an unread app leaves its assignment undecided, an unread policy list isn't "rule not found", an unread shortname or a cut event read isn't "no failed sign-ins"
+- [x] `/code-review` and `/security-review` (decisions log)
+
+Verify: `uv run pytest tests/exec/test_composite.py tests/handlers`: a hung lookup at each stage is skipped and later stages still run; a hung user or event read is `timeout`.
 
 ### 9.4 `logs count` 🔒 ☑
-Design: §5.6 (`fields_of`, `logs count`), §9.2, §9.3 · Depends: 9.1, 10.6 · Not release-blocking (9.3 is `login-failures`' slow lookups, its own PR)
+Design: §5.6 (`fields_of`, `logs count`), §9.2, §9.3 · Depends: 9.1, 10.6 · Not release-blocking
 
 - [x] **`fields_of`** in the registry: a composite over a simple command's items. Its args take `attribute_expression` rules (`one_attribute` for a single name), never wider than that command's; a role's limit on that command holds; `Context` hands over items scrubbed and limited; `needs_fields`
 - [x] `count_by`, `since`, `until`, `filter`; closed `count_by` list; several targets defined and said
@@ -675,6 +685,8 @@ Design: §5.6 (`logs timeline`) · Depends: 9.4 · Not release-blocking
 
 **Verify:** `uv run pytest tests/handlers/test_log_composites.py tests/test_embed.py`. A limit without `actor.id`, `target.id` or `published` refuses it; a limit narrowed by the second decision holds; a trimmed timeline's `covered` starts at its oldest shown row.
 Live: after a deploy, one user's day against `logs list`.
+
+---
 
 ## Phase 10 — Post-v1 enhancements
 

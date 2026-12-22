@@ -25,6 +25,7 @@ import anyio
 import anyio.lowlevel
 
 from okta_mcp.attribution import record_target
+from okta_mcp.exec.envelope import DEADLINE_HEADROOM
 from okta_mcp.exec.output import FieldLimit, ScrubRules, limit_fields, scrub
 from okta_mcp.exec.params import build_url, path_segment
 from okta_mcp.exec.resolve import UserResolver
@@ -38,6 +39,8 @@ from okta_mcp.registry.schema import InvalidArguments
 from okta_mcp.registry.spec import Operation
 
 INTERNAL = "internal error; the server log has the details"
+OUT_OF_TIME = "not read before the call's time limit"
+"""The reason of a lookup `in_time` gave up."""
 
 _YIELD_EVERY = 25
 """Items a `stream` hands over between two chances for other tasks to run."""
@@ -90,6 +93,31 @@ async def best_effort[T](
     except Exception as e:
         log_internal(log, what, e)
         return Skipped(INTERNAL)
+
+
+def cutoff(share: float = 1.0) -> float:
+    """When optional lookups started now must stop: after `share` of the time left until
+    `DEADLINE_HEADROOM` before the call's deadline. A handler that reads in waves gives each
+    but the last a share under 1, so one hung lookup can't leave the later waves no time."""
+    now = anyio.current_time()
+    left = anyio.current_effective_deadline() - DEADLINE_HEADROOM - now
+    return now + max(left, 0.0) * share
+
+
+async def in_time[T](
+    what: str,
+    job: Callable[[], Awaitable[T]],
+    log: logging.Logger,
+    *,
+    until: float | None = None,
+    invalid: str | None = None,
+) -> T | Skipped:
+    """`best_effort`, given up at `until` (default `cutoff()`), so a slow optional lookup is
+    skipped instead of failing, as `timeout`, a call whose main answer was already read. Not
+    for a lookup the answer needs: that one should fail the call."""
+    with anyio.move_on_at(cutoff() if until is None else until):
+        return await best_effort(what, job, log, invalid=invalid)
+    return Skipped(OUT_OF_TIME)
 
 
 class Context:

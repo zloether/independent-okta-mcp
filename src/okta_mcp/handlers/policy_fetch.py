@@ -11,11 +11,13 @@ Two waves, each of independent requests at once (bounded by the client's in-flig
    methods of the authenticators the rules name or the user has enrolled.
 
 Every lookup is optional: a scope the service app lacks, an Okta error or an ID that isn't one
-gives `Missing` (its reason in `skipped`), and the checks that needed it are undecided. Only IDs
-of the expected shape go into a path.
+gives `Missing` (its reason in `skipped`), and the checks that needed it are undecided. So does
+one that runs out of time: each wave but the last may use `WAVE_SHARE` of the time the call has
+left. Only IDs of the expected shape go into a path.
 """
 
 import logging
+import math
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -24,7 +26,7 @@ from typing import Any, cast
 
 import anyio
 
-from okta_mcp.exec.composite import Context, Skipped, best_effort
+from okta_mcp.exec.composite import Context, Skipped, cutoff, in_time
 from okta_mcp.handlers import device_eval
 from okta_mcp.handlers import policy_eval as pe
 from okta_mcp.handlers.eval_model import iso as _iso
@@ -33,6 +35,8 @@ _log = logging.getLogger(__name__)
 
 MAX_DENIALS = 3
 """Distinct denials (same rules and app) evaluated, newest first."""
+WAVE_SHARE = 0.5
+"""Of the time left, what one wave of optional lookups may use when another may follow it."""
 _POLICY_ID = re.compile(r"[A-Za-z0-9]{1,64}")
 _AUTHENTICATOR_ID = re.compile(r"aut[A-Za-z0-9]{17}")
 _POLICIES_PER_TYPE = 50
@@ -127,6 +131,11 @@ class _Store:
     """Results of the waves, and why any lookup is missing."""
 
     skipped: dict[str, str] = field(default_factory=dict[str, str])
+    until: float = math.inf
+    """When the current wave's lookups are given up."""
+
+    def wave(self, share: float = WAVE_SHARE) -> None:
+        self.until = cutoff(share)
 
     def missing(self, what: str, reason: str) -> pe.Missing:
         self.skipped.setdefault(what, reason)
@@ -135,10 +144,11 @@ class _Store:
 
 async def _guard(store: _Store, what: str, job: Callable[[], Awaitable[Any]]) -> Any:
     """`job()`, or `Missing` with the reason any lookup failure gives."""
-    found = await best_effort(
+    found = await in_time(
         f"diagnostics login-failures {what}",
         job,
         _log,
+        until=store.until,
         invalid="an ID from the event isn't one this server sends to Okta",
     )
     return store.missing(what, found.reason) if isinstance(found, Skipped) else found
@@ -274,7 +284,8 @@ async def evaluate(
             "verify events", "verify", "listLogEvents", None, params, _VERIFY_EVENTS
         )
 
-    # Wave 1.
+    # Wave 1: the last one when there is no denial to evaluate.
+    store.wave(WAVE_SHARE if chosen else 1.0)
     async with anyio.create_task_group() as tg:
         for pid in policy_ids:
             tg.start_soon(get_policy, pid)
@@ -295,6 +306,8 @@ async def evaluate(
     # Wave 2: rules of listed sign-on and enrollment policies, to place rules named without
     # their policy (the policy the event names first); authenticator methods.
     scan: list[str] = []
+    unlisted: list[str] = []
+    """Why a list to scan wasn't read: a rule not found in the rest isn't known to be absent."""
     if need_scan:
         names = {r.policy_name for r in refs if r.rule_id and not r.policy_id}
         for kind in ("OKTA_SIGN_ON", "MFA_ENROLL"):
@@ -307,6 +320,8 @@ async def evaluate(
                     # A listed policy stands in for a `getPolicy` that failed for the same ID.
                     if not isinstance(policy.get(_s(p.get("id"))), dict):
                         policy[_s(p.get("id"))] = p
+            elif isinstance(found, pe.Missing):
+                unlisted.append(f"the {kind} policies weren't read ({found.reason})")
     auths = _by_key(shared.get("authenticators"))
     wanted_keys: set[str] = set()
     for pid in policy_ids:
@@ -350,6 +365,7 @@ async def evaluate(
         )
         assurance[aid] = found if isinstance(found, pe.Missing) else pe.as_dict(found)
 
+    store.wave()
     async with anyio.create_task_group() as tg:
         for pid in scan:
             if pid not in rules:
@@ -372,6 +388,7 @@ async def evaluate(
     )
     budget = max(0, _ASSURANCE - len(assurance_ids))
     if more_ids[:budget]:
+        store.wave()
         async with anyio.create_task_group() as tg:
             for aid in more_ids[:budget]:
                 tg.start_soon(get_assurance, aid)
@@ -389,6 +406,7 @@ async def evaluate(
     posture_incomplete: str | None = None
     if device_eval.posture_check_names(read):
         found_checks: dict[str, Any] = {}
+        store.wave(1.0)  # the last one
 
         async def checks(key: str, operation: str) -> None:
             found_checks[key] = await fetch_list(
@@ -444,7 +462,7 @@ async def evaluate(
         posture_incomplete=posture_incomplete,
     )
     verify = shared.get("verify", pe.Missing("not read"))
-    out = [_evaluate_group(g, verify, policy, rules, scan, facts, cut) for g in chosen]
+    out = [_evaluate_group(g, verify, policy, rules, scan, unlisted, facts, cut) for g in chosen]
     if len(groups) > MAX_DENIALS:
         out.append({"not_evaluated": len(groups) - MAX_DENIALS, "note": "older distinct denials"})
     password = None
@@ -471,6 +489,7 @@ def _evaluate_group(
     policy: Mapping[str, Any],
     rules: Mapping[str, Any],
     scan: Sequence[str],
+    unlisted: Sequence[str],
     facts: pe.Facts,
     cut: set[str],
 ) -> dict[str, Any]:
@@ -492,7 +511,7 @@ def _evaluate_group(
     resolved: list[tuple[Mapping[str, Any], list[Mapping[str, Any]], Mapping[str, Any]]] = []
     unresolved: list[dict[str, Any]] = []
     for ref in group.refs():
-        found = _resolve(ref, policy, rules, scan)
+        found = _resolve(ref, policy, rules, scan, unlisted)
         if isinstance(found, str):
             unresolved.append(
                 {
@@ -560,7 +579,11 @@ def _evaluate_group(
 
 
 def _resolve(
-    ref: RuleRef, policy: Mapping[str, Any], rules: Mapping[str, Any], scan: Sequence[str]
+    ref: RuleRef,
+    policy: Mapping[str, Any],
+    rules: Mapping[str, Any],
+    scan: Sequence[str],
+    unlisted: Sequence[str],
 ) -> tuple[Mapping[str, Any], list[Mapping[str, Any]], Mapping[str, Any]] | str:
     """(policy, its rules in priority order, the rule), or why not."""
 
@@ -599,12 +622,12 @@ def _resolve(
             return cast(Mapping[str, Any], found), rs, rule
     if reasons:
         return reasons[0]
+    why = "rule not found in the global session or enrollment policies"
+    if unlisted:
+        why = f"the rule may exist: {unlisted[0]}"
     if ref.kind and ref.kind != "unknown":
-        return (
-            "rule not found in the global session or enrollment policies (the event names its "
-            f"policy as a {pe.clip(ref.kind)!r})"
-        )
-    return "rule not found in the global session or enrollment policies"
+        why += f" (the event names its policy as a {pe.clip(ref.kind)!r})"
+    return why
 
 
 def _priority(rule: Mapping[str, Any]) -> int:
