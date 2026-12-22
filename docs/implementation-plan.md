@@ -26,7 +26,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 2. Okta client & executor | 2.1–2.10 | ☑ |
 | 3. Policy & tool surface | 3.1–3.4 | ☑ |
 | 4. MCP server & auth | 4.1–4.6 | ☑ |
-| 5. Registry authoring (all domains) | 5.0–5.8 | ◐ |
+| 5. Registry authoring (all domains) | 5.0–5.9 | ◐ |
 | 6. Audit, limits, logging | 6.1–6.2 | ☑ |
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.6.0`; 8.7 whole-repo review fixes released in `0.6.0`; next 8.6 Stable) | ◐ |
@@ -404,6 +404,13 @@ Design: §5.1, §6.2, §9.2 · Depends: 5.1–5.6 · Not release-blocking
 - [ ] **Open, live:** `okta.breachedCredentialProtection.read` isn't offered by the deploy org (2026-12-22), so its command can't be checked there; policy history and branches need an Early Access feature that is off there; `agent-pools` `list-updates`, `get-update` and `get-update-settings`, and whether Okta sends a next link when `limitPerPoolType` cuts the list (no agents there); V14 on real integrations, trusted origins and log streams (none there). Hooks and features are done (decisions log)
 
 **Verify:** the batch checks above, plus `uv run pytest tests/registry/test_hooks_agents_features.py tests/exec/test_output.py`. No secret put in a hook's URL, header, authentication value or client secret, in an integration's `properties` or in a Splunk `token` leaves the server.
+
+### 5.9 A hint on Okta's 500 for `hooks get-public-key` ☑
+Design: §5.5 (`upstream_error`) · Depends: 5.8 · Not release-blocking
+
+- [x] Registry `hint_500`, for simple single-resource commands, added to the error on HTTP 500 only; same code, no extra request
+
+**Verify:** `uv run pytest tests/exec/test_executor.py tests/registry/test_loader.py -k "hint"`.
 
 ### 5.7 Full example policy ☑
 Design: §9.3 · Depends: 5.1–5.6

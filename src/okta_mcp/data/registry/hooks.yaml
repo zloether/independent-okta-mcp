@@ -55,4 +55,8 @@ commands:
     summary: The public JWK, by keyId
     args:
       key_id: {path_param: keyId, pattern: "^[A-Za-z0-9_-]{1,64}$"}
+    # Seen live 2026-12-22; the spec says 404.
+    hint_500: >-
+      Okta also answers 500 for a keyId it doesn't know: check that key_id is a keyId from
+      list-keys, not the key's id.
     data_classes: [credential-material]

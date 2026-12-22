@@ -315,7 +315,7 @@ All failures are `isError: true` with `{ "error": { "code", "message", "request_
 | `forbidden_by_policy` | Roles don't permit the command or an argument. One fixed sentence that does **not** reveal role names or other commands; for a permitted command refused with an expression argument it adds the caller's own `search_attributes` for that command |
 | `unavailable` | Service app lacks a required scope (never executed) |
 | `not_found` | Resolver found no user with that exact login or ID; or `users get` with an ID-shaped value got no user, or a user with another `id` |
-| `upstream_error` | Okta error; includes status and `errorSummary`. 401/403 rewritten to "contact the MCP administrator"; `E0000015` without a token challenge also names the likely cause (feature not enabled on the org, or the service app's role doesn't cover it) and is the one 401 that keeps the service token |
+| `upstream_error` | Okta error; includes status and `errorSummary`. 401/403 rewritten to "contact the MCP administrator"; `E0000015` without a token challenge also names the likely cause (feature not enabled on the org, or the service app's role doesn't cover it) and is the one 401 that keeps the service token. A single-resource command's `hint_500` in the registry is a fixed text added to its own request's HTTP 500 and no other status: `hooks get-public-key`, where Okta answers 500 for an unknown `keyId`. The code stays `upstream_error`: the server hasn't verified the cause |
 | `rate_limited` | Okta 429 beyond max wait, or per-principal limiter |
 | `timeout` | Per-call deadline exceeded (partial data returned only if resumable) |
 | `result_too_large` | Non-list result over `MCP_MAX_BYTES` |
