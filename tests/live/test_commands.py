@@ -62,7 +62,7 @@ _NOT_RUN = {
     ("realms", "list-operations"): "org doesn't offer okta.realmAssignments.read",
     ("security", "get-bot-protection-config"): "org doesn't offer okta.botProtection.read",
     ("users", "get-risk"): "org doesn't offer okta.userRisk.read",
-    # Scopes of plan 5.8, not granted on the CI org until their admin roles are checked.
+    # Scopes of plan 5.8, not granted on the CI org yet.
     ("agent-pools", "list"): "okta.agentPools.read not granted yet (plan 5.8)",
     ("apps", "list-integrations"): "okta.oauthIntegrations.read not granted yet (plan 5.8)",
     ("hooks", "list-event-hooks"): "okta.eventHooks.read not granted yet (plan 5.8)",
