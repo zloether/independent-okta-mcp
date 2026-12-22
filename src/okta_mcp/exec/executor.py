@@ -771,6 +771,10 @@ class Executor:
                 # (`_same_user`), so neither tells whether such a login exists.
                 if e.status == 404 and _gets_user(command) and _user_ids(command, options.args):
                     raise NotFound(NOT_FOUND) from None
+                # Only around this command's own request: a lookup's 500 says nothing of it.
+                if e.status == 500 and command.entry.hint_500 is not None:
+                    message = f"{str(e).removesuffix('.')}. {command.entry.hint_500}"
+                    raise UpstreamError(e.status, message) from None
                 raise
             body = json_body(response)
             if body is None:

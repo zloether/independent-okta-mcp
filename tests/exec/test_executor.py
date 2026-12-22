@@ -1579,3 +1579,72 @@ async def test_a_caveat_is_on_every_page(okta: Okta) -> None:
     rest = await run(ex, who(ANALYSTS), "agent-pools", "list", limit=2, cursor=first["next_cursor"])
     assert [r[0] for r in rest["rows"]] == ["p3"]
     assert rest["warnings"] == [caveat, RESUMED_WARNING]
+
+
+HINT = (
+    "Okta also answers 500 for a keyId it doesn't know: check that key_id is a keyId from "
+    "list-keys, not the key's id."
+)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("command", "arg", "status", "code", "message"),
+    [
+        (
+            "get-public-key",
+            "key_id",
+            500,
+            Code.UPSTREAM_ERROR,
+            f"Okta returned HTTP 500: Internal Server Error. {HINT}",
+        ),
+        ("get-public-key", "key_id", 404, Code.UPSTREAM_ERROR, None),
+        ("get-public-key", "key_id", 429, Code.RATE_LIMITED, None),
+        ("get-public-key", "key_id", 503, Code.UPSTREAM_ERROR, None),
+        (
+            "get-key",
+            "key",
+            500,
+            Code.UPSTREAM_ERROR,
+            "Okta returned HTTP 500: Internal Server Error",
+        ),
+    ],
+)
+async def test_the_500_hint_is_only_on_its_command_and_status(
+    okta: Okta, command: str, arg: str, status: int, code: Code, message: str | None
+) -> None:
+    """Okta answers 500, not 404, for a `keyId` it doesn't know: the error says so, without a
+    second request and without claiming it was that."""
+    okta.override = lambda _: httpx2.Response(
+        status, json={"errorCode": "E0000009", "errorSummary": "Internal Server Error"}
+    )
+    ex = make(
+        load_registry(load_spec()),
+        okta,
+        roles={
+            "r": {
+                "groups": [ANALYSTS],
+                "allow": {"hooks": ["*"]},
+                "include_sensitive": ["hooks"],
+            }
+        },
+        scopes=frozenset({"okta.inlineHooks.read"}),
+    )
+    out = await run(ex, who(ANALYSTS), "hooks", command, args={arg: "HKY1p7jWLndGQV9M60g4"})
+    failure = failed(out, code)
+    if message is None:
+        assert "keyId" not in failure.message
+    else:
+        assert failure.message == message
+    if status != 429:  # retried by the rate limiter
+        assert len(okta.requests) == 1
+
+
+def test_only_get_public_key_has_a_500_hint() -> None:
+    hinted = {
+        (d.name, c.name): c.entry.hint_500
+        for d in load_registry(load_spec()).domains.values()
+        for c in d.commands.values()
+        if c.entry.hint_500 is not None
+    }
+    assert hinted == {("hooks", "get-public-key"): HINT}

@@ -1147,6 +1147,15 @@ def test_caveat_is_for_simple_lists(spec: SpecIndex) -> None:
         _build(spec, get=GET, probe=_with(HANDLER, caveat="May be cut"))
 
 
+def test_hint_500_is_for_simple_single_resources(spec: SpecIndex) -> None:
+    build = _build(spec, get=_with(GET, hint_500="Check the ID."))
+    assert build.domains["users"].commands["get"].entry.hint_500 == "Check the ID."
+    with pytest.raises(RegistryError, match="hint_500: not for handler commands"):
+        _build(spec, get=GET, probe=_with(HANDLER, hint_500="Check the ID."))
+    with pytest.raises(RegistryError, match="hint_500 set on a list command"):
+        _build(spec, get=GET, **{"get-groups": _with(GET_GROUPS, hint_500="Check the ID.")})
+
+
 COUNT: dict[str, Any] = {
     "handler": "probe",
     "fields_of": "list",

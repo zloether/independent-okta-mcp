@@ -237,6 +237,10 @@ class CommandEntry(_Model):
     caveat: str | None = Field(default=None, min_length=1, max_length=250)
     """A warning on every result of a list command: how Okta may cut the list without saying so,
     where the server can't tell."""
+    hint_500: str | None = Field(default=None, min_length=1, max_length=250)
+    """Simple single-resource commands only: added to the error when Okta answers HTTP 500, where
+    Okta is known to do that for a mistake in the args. A likely cause, not a verified one, so
+    the error stays `upstream_error`."""
     okta_scopes_override: ScopesOverride | None = None
     response_override: ResponseOverride | None = None
     handler: str | None = Field(default=None, pattern=NAME)
@@ -288,6 +292,7 @@ class CommandEntry(_Model):
             "unpaged_args": bool(self.unpaged_args),
             "redact": bool(self.redact),
             "caveat": self.caveat is not None,
+            "hint_500": self.hint_500 is not None,
             "okta_scopes_override": self.okta_scopes_override is not None,
             "response_override": self.response_override is not None,
         }
