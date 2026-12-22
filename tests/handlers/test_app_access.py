@@ -745,3 +745,12 @@ async def test_a_membership_s_cut_rules_aren_t_complete(ex: Executor, org: Org) 
     assert out["paths"][0]["rules_total"] == 8
     assert out["complete"] is False
     assert out["skipped"] == [{"check": "group_membership", "reason": aa.RULES_CUT}]
+
+
+@pytest.mark.anyio
+async def test_a_failed_assignment_read_doesn_t_wait_for_slow_lists(ex: Executor, org: Org) -> None:
+    org.slow = f"/users/{UID}/groups"
+    org.override = refuse(f"/apps/{APP}/users/{UID}")
+    with anyio.fail_after(5):
+        out = await call(ex)
+    assert isinstance(out, Failure) and out.code is Code.UPSTREAM_ERROR

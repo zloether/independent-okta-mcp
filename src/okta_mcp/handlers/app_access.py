@@ -132,6 +132,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
             read["assignment"] = await _assignment(ctx, app_id, uid)
         except Exception as e:
             failed.append(e)
+            tg.cancel_scope.cancel()  # nothing else is worth waiting for
 
     async def optional(name: str, job: Callable[[], Awaitable[Any]]) -> None:
         read[name] = await _in_time(name, job)
