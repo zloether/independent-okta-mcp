@@ -187,6 +187,20 @@ async def _one(call: Call, domain: str, command: str, args: dict[str, Any], key:
     return ids[0]
 
 
+async def _named(
+    call: Call, domain: str, command: str, name: str, key: str = "id", **args: Any
+) -> str:
+    """The `key` of the one object called `name`, from a list with no search by name; else the
+    test session stops, as in `_one`."""
+    result = await call(domain, command, args, select=f"{key},name", limit=200)
+    if not result.ok:
+        pytest.exit(f"seed lookup {domain} {command} failed: {result.code}", returncode=2)
+    found = [r[0] for r in result.body.get("rows", []) if r[1] == name]
+    if len(found) != 1:
+        pytest.exit(f"seed {domain} {command}: {len(found)} matches, expected 1", returncode=2)
+    return found[0]
+
+
 @pytest.fixture(scope="session")
 async def seeds(call: Call) -> Seeds:
     login = f"{PREFIX}-known@{DOMAIN}"
@@ -197,12 +211,8 @@ async def seeds(call: Call) -> Seeds:
     paging = await _one(call, "groups", "list", {"q": f"{PREFIX}-paging"}, "profile.name")
     app = await _one(call, "apps", "list", {"q": f"{PREFIX}-bookmark"}, "label")
     rule = await _one(call, "groups", "list-rules", {"search": f"{PREFIX}-rule"}, "name")
-    policies = await call("policies", "list", {"type": "PASSWORD"}, select="id,name", limit=200)
-    if not policies.ok:
-        pytest.exit(f"seed policy lookup failed: {policies.code}", returncode=2)
-    named = [r[0] for r in policies.body.get("rows", []) if r[1] == f"{PREFIX}-password"]
-    if len(named) != 1:
-        pytest.exit(f"seed password policy: {len(named)} matches, expected 1", returncode=2)
+    policy = await _named(call, "policies", "list", f"{PREFIX}-password", type="PASSWORD")
+    hook_key = f"{PREFIX}-hook-key"
     return Seeds(
         user_login=login,
         user_id=user.body["item"]["id"],
@@ -210,7 +220,12 @@ async def seeds(call: Call) -> Seeds:
         paging_group_id=paging,
         rule_id=rule,
         app_id=app,
-        policy_id=named[0],
+        policy_id=policy,
+        origin_id=await _named(call, "security", "list-trusted-origins", f"{PREFIX}-origin"),
+        event_hook_id=await _named(call, "hooks", "list-event-hooks", f"{PREFIX}-event-hook"),
+        inline_hook_id=await _named(call, "hooks", "list-inline-hooks", f"{PREFIX}-inline-hook"),
+        hook_key_id=await _named(call, "hooks", "list-keys", hook_key),
+        hook_key_key_id=await _named(call, "hooks", "list-keys", hook_key, "keyId"),
     )
 
 
