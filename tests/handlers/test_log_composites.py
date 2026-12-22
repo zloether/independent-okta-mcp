@@ -3,6 +3,7 @@
 a field never learns."""
 
 import json
+import math
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -311,6 +312,10 @@ def test_denying_list_denies_what_is_built_on_it(registry: Registry) -> None:
     args = {"count": {"count_by": "eventType"}, "timeline": {"user": UID}, "list": {}}
     for command, sent in args.items():
         assert engine.check(who, "logs", command, sent) is Verdict.FORBIDDEN
+    assert not [w for w in build_policy(doc, registry).warnings if "deny" in w]
+    only_count = {**ROLES["full"], "allow": {"logs": ["count"]}}
+    narrow = build_policy({"version": 1, "roles": {"full": only_count, "no-log": deny}}, registry)
+    assert not [w for w in narrow.warnings if "deny" in w]
     # The other way round, only the one named goes.
     deny["deny"] = {"logs": ["count"]}
     engine = Engine(build_policy(doc, registry), registry, SCOPES)
@@ -469,12 +474,14 @@ async def test_a_page_that_fails_later_makes_it_partial(
     assert (out["events_counted"], out["window"]["complete"]) == (1000, False)
     assert "reading older events failed" in out["window"]["incomplete_because"]
     # Older events may exist; the server doesn't know.
-    assert "there may be older ones (reading older events failed" in out["headline"]
+    assert "there may be older ones, not read" in out["headline"]
     org.events = org.events[:200]
     org.on_page = lambda p: httpx2.Response(status, json={}) if p == 1 else None
     monkeypatch.setattr(log_events, "_PAGE_MAX", 100)
     line = await run(ex, "timeline", user=UID)
-    assert "newest 100 events, oldest first; there may be earlier ones (" in line["headline"]
+    assert (
+        "newest 100 events, oldest first; there may be earlier ones, not read" in line["headline"]
+    )
 
 
 @pytest.mark.anyio
@@ -621,6 +628,17 @@ async def test_a_timeline_trimmed_to_size_covers_what_it_shows(
     assert out["rows"][-1][0] == ts(0)
     assert out["window"]["covered"]["since"] == out["rows"][0][0]
     assert out["window"]["incomplete_because"] == "the result is at its size limit"
+
+
+def test_a_whole_result_that_fits_is_never_trimmed() -> None:
+    # Trimmed results say more (why, and how to go on), so size doesn't only grow with rows.
+    def build(rows: int) -> dict[str, Any]:
+        return {"rows": ["x" * 10] * rows} | ({"why": "y" * 200} if rows < 5 else {})
+
+    whole = len(json.dumps(build(5), separators=(",", ":")))
+    for budget in range(whole, whole + 200):
+        assert log_events.largest(build, 5, math.ceil(budget / 0.85)) == build(5)
+    assert len(log_events.largest(build, 5, math.ceil((whole - 1) / 0.85) - 1)["rows"]) == 0
 
 
 @pytest.mark.anyio

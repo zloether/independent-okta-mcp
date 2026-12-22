@@ -260,7 +260,8 @@ def _warnings(parsed: PolicyFile, roles: dict[str, Role], registry: Registry) ->
             warnings.extend(
                 f"{where}.deny.{domain}: {c!r} matches nothing any role allows"
                 for c in commands
-                if not _expand({domain: (c,)}, registry, _EVERYWHERE) & allowed_by_any
+                if not _with_composites(_expand({domain: (c,)}, registry, _EVERYWHERE), registry)
+                & allowed_by_any
             )
         if not role.allow - role.deny:
             warnings.append(f"{where}: grants nothing (its deny covers all of its allow)")

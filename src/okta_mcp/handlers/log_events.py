@@ -164,10 +164,17 @@ def largest(build: Callable[[int], dict[str, Any]], rows: int, max_bytes: int) -
     """`build(n)` for the most rows `n` (at most `rows`) that fits `max_bytes`, less a share for
     the envelope; `build(0)` when none does."""
     budget = int(max_bytes * _BUDGET_SHARE)
-    low, high = 0, rows
+
+    def fits(n: int) -> bool:
+        return len(json.dumps(build(n), separators=(",", ":"))) <= budget
+
+    # First, since a trimmed result also says why: it can be larger than the whole one.
+    if fits(rows):
+        return build(rows)
+    low, high = 0, rows - 1
     while low < high:
         n = (low + high + 1) // 2
-        if len(json.dumps(build(n), separators=(",", ":"))) <= budget:
+        if fits(n):
             low = n
         else:
             high = n - 1

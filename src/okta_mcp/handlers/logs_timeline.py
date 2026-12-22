@@ -142,7 +142,7 @@ def _headline(read: log_events.Read, newest: datetime | None) -> str:
         if read.events == 0:
             return "No events for this user in the window."
         return f"All {read.events} events for this user in the window, oldest first."
-    earlier = "there are earlier ones" if read.more else f"there may be earlier ones ({read.cut})"
+    earlier = "there are earlier ones" if read.more else "there may be earlier ones, not read"
     return (
         f"PARTIAL TIMELINE: only the user's newest {read.events} events, oldest first; "
         f"{earlier}. {_next_window(read, newest)}"
