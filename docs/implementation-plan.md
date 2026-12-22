@@ -700,8 +700,8 @@ Design: §5.6 (`logs timeline`) · Depends: 9.4 · Not release-blocking
 
 - [x] One user's events in time order, resolved through `Context.user` (embedded mode decides again by ID), with 9.4's caps, partial results and field limits
 - [x] Hidden columns left out and named; other people not named
-- [x] `leave_out_token_grants`: successful OAuth token grants left out in Okta's query, and said so (mocked tests only)
-- [ ] Live, before relying on it: Okta accepts the filter; which `app.oauth2` types fill a user's log, and how many are failed grants (`use_dpop_nonce` ones are routine); that a grant with no `outcome.result` stays in
+- [x] `leave_out_token_grants`: successful OAuth token grants left out in Okta's query, and said so
+- [x] Live: Okta accepts the filter and leaves out exactly those grants (2026-12-22, decisions log)
 - [ ] Follow-up, on demand: `--member-of` (backlog)
 
 **Verify:** `uv run pytest tests/handlers/test_log_composites.py tests/test_embed.py`. A limit without `actor.id`, `target.id` or `published` refuses it; a limit narrowed by the second decision holds; a trimmed timeline's `covered` starts at its oldest shown row.
