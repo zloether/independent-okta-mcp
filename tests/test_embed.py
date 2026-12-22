@@ -719,9 +719,9 @@ async def test_a_refusal_by_id_sends_nothing_after_the_lookup(
     assert (lines[0]["event"], lines[0]["reason"]) == ("tool_denied", "provider_refused")
     assert lines[1]["event"] == "tool_call"
     # The refusal after the lookup still names whom the caller asked for (plan 10.5 M2); the
-    # login nobody has names no one.
-    assert lines[0]["targets"] == {"user": USER}
-    assert "targets" not in lines[1]
+    # login nobody has names no one. An app ID is recorded as sent, either way.
+    assert lines[0]["targets"] == {"user": USER, **more}
+    assert lines[1].get("targets", {}) == more
 
 
 @pytest.mark.anyio

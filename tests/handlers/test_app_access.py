@@ -592,6 +592,8 @@ async def test_cut_lists_say_how_many_there_are(
     for size in (65536, 4096):
         out = await call(make(registry, spec, org, max_bytes=size))
         assert out["in_granting_groups_total"] == 30
+        assert out["complete"] is False
+        assert "in_granting_groups" in [s["check"] for s in out["skipped"]]
     org.assign("USER")
     for size in (65536, 4096):
         out = await call(make(registry, spec, org, max_bytes=size))
@@ -613,3 +615,60 @@ async def test_the_verdict_survives_the_smallest_limit(
     assert out["headline"].startswith("Assigned directly") and out["access"] == "assigned"
     assert out["skipped"] == ["app_groups", "sign_on_policy", "user_groups"]
     assert out["trimmed"] is True and out["complete"] is False
+
+
+@pytest.mark.anyio
+async def test_more_groups_than_shown_isn_t_complete(ex: Executor, org: Org) -> None:
+    org.app_groups = [group(n) for n in range(1, 31)]
+    out = await call(ex)
+    assert out["would_grant_total"] == 30 and len(out["would_grant"]) == 20
+    assert out["complete"] is False
+    assert [s["check"] for s in out["skipped"]] == ["would_grant"]
+    assert "the app's 30 groups" in out["headline"]
+
+
+@pytest.mark.anyio
+async def test_joining_another_group_isn_t_the_fix_for_one_that_failed(
+    ex: Executor, org: Org
+) -> None:
+    org.app_groups = [group(1), group(2)]
+    assert any("should give the app" in n for n in (await call(ex))["notes"])
+    org.user_groups = [group(1)]
+    out = await call(ex)
+    assert out["would_grant"] and out["in_granting_groups"]
+    assert not any("should give the app" in n for n in out["notes"])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["implicit", "managed_by_okta"])
+async def test_a_leftover_record_doesn_t_settle_access_without_assignment(
+    ex: Executor, org: Org, kind: str
+) -> None:
+    if kind == "implicit":
+        org.apps[0]["settings"] = {"implicitAssignment": True}
+    else:
+        org.apps[0]["name"] = "okta_enduser"
+    org.assign("USER", "REVOKED")
+    out = await call(ex)
+    assert out["access"] == kind
+    assert "can't be told" in out["headline"]
+    assert "no access" not in out["headline"] and "Blocked" not in out["headline"]
+    assert {"assignment_status": "undecided"}.items() <= {
+        c["check"]: c["result"] for c in out["checks"]
+    }.items()
+
+
+@pytest.mark.anyio
+async def test_a_label_that_can_t_be_sent_is_a_bad_argument(ex: Executor, org: Org) -> None:
+    out = await call(ex, app="\ud800x")
+    assert isinstance(out, Failure) and out.code == Code.INVALID_ARGUMENTS
+    assert "/apps" not in org.paths
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("user", [UID, "nobody@example.com"])
+async def test_a_failed_call_s_audit_line_names_the_app(ex: Executor, user: str) -> None:
+    with collect() as stats:
+        out = await call(ex, user=user, app=APP2)
+    assert isinstance(out, Failure) and out.code == Code.NOT_FOUND
+    assert stats.targets["app"] == APP2

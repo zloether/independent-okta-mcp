@@ -68,6 +68,9 @@ has them (everyone the dashboard, admins the Admin Console), and nothing on the 
 `implicitAssignment` is false and there may be no assignments. Listed by name, since catalog apps
 that are assigned as any other also start with `okta_` (`okta_org2org`)."""
 
+_CANT_TELL = frozenset({"implicit", "managed_by_okta"})
+"""`access` values where the user may have the app without an assignment."""
+
 _USER_OK = frozenset({"ACTIVE", "PASSWORD_EXPIRED", "RECOVERY"})
 """User statuses that don't take an app away (signing in may need a password change first)."""
 _USER_NOTES: Mapping[str, str] = {
@@ -102,6 +105,9 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         # Embedded mode's authorizer sees the arg as sent and is asked again only about the
         # user, so a label would hide which app it is deciding on.
         raise InvalidArguments(APP_ID_ONLY)
+    if APP_ID.fullmatch(str(args["app"])):
+        # Before any lookup, so the audit line of a refused or failed call names the app too.
+        record_target("app", str(args["app"]))
     user = await ctx.user("user", args["user"])
     uid = user.get("id")
     if not isinstance(uid, str) or not USER_ID.fullmatch(uid):
@@ -187,7 +193,14 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         name = "app_groups" if "user_groups" in unread else "would_grant"
         if not await _would_grant(ctx, uid, others, name, result, skipped):
             unread.add("group_rules")
-    result["checks"] = _checks(user, app, record)
+        for name in ("in_granting_groups", "would_grant", "app_groups"):
+            if f"{name}_total" in result:
+                reason = f"only {_GROUPS_SHOWN} are shown"
+                skipped.append({"check": name, "reason": reason})
+                unread.add("groups_shown")
+    # A leftover record doesn't block access that needs no assignment.
+    optional_record = result["access"] in _CANT_TELL
+    result["checks"] = _checks(user, app, record, leftover_blocks=not optional_record)
     if skipped:
         result["skipped"] = skipped
     result["complete"] = not unread
@@ -217,6 +230,10 @@ async def _app(ctx: Context, value: object) -> dict[str, Any]:
         return app
     if not value.strip():
         raise InvalidArguments("arg 'app' must not be empty")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise InvalidArguments("arg 'app' must be valid Unicode text") from None
     rows, more = await ctx.items(
         "listApplications",
         # Inactive apps too: left out by default, and "the app is inactive" is an answer.
@@ -443,7 +460,11 @@ def _policy_id(app: Mapping[str, Any]) -> str | None:
 
 
 def _checks(
-    user: Mapping[str, Any], app: Mapping[str, Any], assigned: Mapping[str, Any] | None
+    user: Mapping[str, Any],
+    app: Mapping[str, Any],
+    assigned: Mapping[str, Any] | None,
+    *,
+    leftover_blocks: bool,
 ) -> list[dict[str, Any]]:
     status = str_of(user.get("status"))
     rows = [_check("user_status", status, status in _USER_OK, _USER_NOTES.get(status))]
@@ -453,6 +474,8 @@ def _checks(
     if assigned is not None:
         status = str_of(assigned.get("status"))
         ok, meaning = _ASSIGNMENT.get(status, (None, "a status this server doesn't know"))
+        if status in _NO_ACCESS and not leftover_blocks:
+            ok = None
         rows.append(_check("assignment_status", status, ok, meaning))
     if assigned is not None and at(app, "visibility.hide.web") is True:
         rows.append(
@@ -536,7 +559,8 @@ def _headline(
     else:
         head = "Not assigned, and the app has no groups: it is assigned user by user"
     if at(result, "assignment.status") in _NO_ACCESS:
-        head += ". Okta still has a record of the user in the app, but it gives no access"
+        head += ". Okta still has a record of the user in the app"
+        head += "" if result["access"] in _CANT_TELL else ", but it gives no access"
     failing = [c for c in result["checks"] if c["result"] == "fail"]
     if failing:
         head += ". Blocked now by: " + ", ".join(c["check"] for c in failing)
@@ -565,7 +589,12 @@ def _notes(result: Mapping[str, Any]) -> list[str]:
             "app, not in Okta."
         )
         blocked = {c["check"] for c in result["checks"] if c["result"] == "fail"}
-        if result["access"] != "service_app" and not blocked & {"user_status", "app_status"}:
+        if (
+            result["access"] != "service_app"
+            # Already in a group that should have given it: another one isn't the fix.
+            and "in_granting_groups" not in result
+            and not blocked & {"user_status", "app_status"}
+        ):
             notes.append("Joining any would_grant group should give the app.")
     if "app_groups" in result:
         notes.append(
