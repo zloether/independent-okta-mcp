@@ -262,6 +262,9 @@ def test_risk_score() -> None:
     ("event", "ok"),
     [
         (ev(debugContext={"debugData": {"risk": "{reasons=x, level=HIGH}"}}), True),
+        # Whole and in any case, never the "H" of "High".
+        (ev(debugContext={"debugData": {"risk": "{reasons=x, level=High}"}}), True),
+        (ev(debugContext={"debugData": {"risk": "{level=HIGH_2}"}}), None),
         # What a live policy event has (plan 9.1), read as the result's causes read it.
         (
             ev(

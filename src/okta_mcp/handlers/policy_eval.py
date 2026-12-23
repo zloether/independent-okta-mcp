@@ -401,7 +401,7 @@ def _platform(cond: Mapping[str, Any], d: Denial, facts: Facts) -> list[Row]:
 
 def _risk_score(cond: Mapping[str, Any], d: Denial, facts: Facts) -> list[Row]:
     want = str_of(cond.get("level")).upper() or "ANY"
-    actual = event_risk(d.event).upper() or None
+    actual = event_risk(d.event) or None
     if want == "ANY":
         return [row("riskScore.level", "ANY", actual, True)]
     if actual is None:

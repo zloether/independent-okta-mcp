@@ -169,19 +169,19 @@ def iso(t: datetime) -> str:
 
 _BEHAVIOR_NAME = re.compile(r"[A-Za-z][A-Za-z0-9 _-]{0,60}")
 _BEHAVIOR = re.compile(rf"({_BEHAVIOR_NAME.pattern})=POSITIVE")
-_LEVEL = re.compile(r"[A-Z]+")
-_RISK_LEVEL = re.compile(rf"level=({_LEVEL.pattern})")
+_LEVEL = re.compile(r"[A-Za-z]+")
+_RISK_LEVEL = re.compile(rf"level=({_LEVEL.pattern})\b")
 
 
 def event_risk(event: Mapping[str, Any]) -> str:
-    """The event's risk level, or "" when it carries none: `securityContext`, else debugData's
-    `{level=HIGH, …}` text, else its `logOnlySecurityData` (policy events)."""
+    """The event's risk level in upper case, or "" when it has none: `securityContext`, else
+    debugData's `{level=HIGH, …}` text, else its `logOnlySecurityData` (policy events)."""
     if level := str_of(at(event, "securityContext.risk.level")):
-        return level
+        return level.upper()
     if match := _RISK_LEVEL.search(str_of(at(event, "debugContext.debugData.risk"))):
-        return match[1]
+        return match[1].upper()
     logged = str_of(at(_log_only(event), "risk.level"))
-    return logged if _LEVEL.fullmatch(logged) else ""
+    return logged.upper() if _LEVEL.fullmatch(logged) else ""
 
 
 def positive_behaviors(event: Mapping[str, Any]) -> list[str]:
