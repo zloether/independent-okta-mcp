@@ -208,6 +208,7 @@ def build_registry(docs: Mapping[str, Any], spec: SpecIndex) -> Registry:
     errors.extend(_check_shared_operations(domains))
     errors.extend(_check_handler_classes(domains))
     errors.extend(_check_fields_of(domains))
+    errors.extend(_check_same_data(domains))
     if errors:
         raise RegistryError(errors)
     return Registry(MappingProxyType({n: _with_fields_op(d) for n, d in domains.items()}))
@@ -677,6 +678,36 @@ def _check_fields_of(domains: Mapping[str, Domain]) -> list[str]:
                     for a in names or ()
                     if not _scalar_field(a, of.operation) or any(a not in s for s in closed)
                 )
+    return errors
+
+
+def _check_same_data(domains: Mapping[str, Domain]) -> list[str]:
+    """`same_data_as` names a simple command of the domain with no `same_data_as` of its own (the
+    policy loader follows one step), whose data classes this one covers, and its paths are in the
+    response: a wrong `under` would hide everything under a limit, a wrong `own` nothing."""
+    errors: list[str] = []
+    for d in domains.values():
+        for c in d.commands.values():
+            same = c.entry.same_data_as
+            if same is None or c.operation is None:  # the model refuses it on a handler command
+                continue
+            where = f"{c.domain} {c.name}: same_data_as"
+            of = d.commands.get(same.command)
+            if of is None or of.operation is None or of.entry.same_data_as is not None:
+                errors.append(
+                    f"{where} {same.command} is not a simple command of the domain without a "
+                    "same_data_as of its own"
+                )
+                continue
+            if missing := set(of.entry.data_classes) - set(c.entry.data_classes):
+                errors.append(f"{where}: lacks data classes {sorted(missing)} of {of.name}")
+            fields = c.operation.response.fields
+            prefix = "" if same.under is None else f"{same.under}."
+            errors.extend(
+                f"{where}: {path} is not in the {c.operation.operation_id} response schema"
+                for path in (*same.own, *(f"{prefix}{v}" for v in of.entry.view or ("id",)))
+                if not any(f == path or f.startswith(f"{path}.") for f in fields)
+            )
     return errors
 
 

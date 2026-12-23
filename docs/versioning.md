@@ -55,7 +55,7 @@ Wildcards are expanded against the registry of the version that runs, so **an up
 - `"*"` as a domain (`"*": ["*"]`) does the same in every domain, including a new domain, once `OKTA_SCOPES` has its scope (until then its commands show as `unavailable`).
 - A domain in the role's `include_sensitive` (or `include_sensitive: ["*"]`) extends that to new **sensitive** commands there. Without it, a new sensitive command reaches a role only by name.
 
-New commands come only in minor or major releases, never a patch, and each is listed under **Added** with its domain and its sensitivity. Before upgrading, read **Added** for each domain where a role allows `"*"` (every domain, for a role with a `"*"` domain); if a role shouldn't have a new command, list the commands it should have instead of `"*"`, or add a `deny`.
+New commands come only in minor or major releases, never a patch, and each is listed under **Added** with its domain and its sensitivity. Before upgrading, read **Added** for each domain where a role allows `"*"` (every domain, for a role with a `"*"` domain); if a role shouldn't have a new command, list the commands it should have instead of `"*"`, or add a `deny`. Where the registry marks a new command as another way to read what an existing one returns (`logs count` for `logs list`, `policies get-branch-rules` for `get-rules`), a role's `deny` and field limit on the existing one already hold for it.
 
 ## How changes are announced
 

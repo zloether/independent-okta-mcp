@@ -26,7 +26,7 @@ from typing import Any, cast
 
 import anyio
 
-from okta_mcp.exec.composite import Context, Skipped, cutoff, in_time
+from okta_mcp.exec.composite import WAVE_SHARE, Context, Skipped, cutoff, in_time
 from okta_mcp.handlers import device_eval
 from okta_mcp.handlers import policy_eval as pe
 from okta_mcp.handlers.eval_model import iso as _iso
@@ -35,8 +35,6 @@ _log = logging.getLogger(__name__)
 
 MAX_DENIALS = 3
 """Distinct denials (same rules and app) evaluated, newest first."""
-WAVE_SHARE = 0.5
-"""Of the time left, what one wave of optional lookups may use when another may follow it."""
 _POLICY_ID = re.compile(r"[A-Za-z0-9]{1,64}")
 _AUTHENTICATOR_ID = re.compile(r"aut[A-Za-z0-9]{17}")
 _POLICIES_PER_TYPE = 50

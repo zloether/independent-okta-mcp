@@ -34,7 +34,7 @@ from typing import Any, NamedTuple, cast
 
 import anyio
 
-from okta_mcp.exec.composite import Context, Skipped, cutoff, in_time
+from okta_mcp.exec.composite import WAVE_SHARE, Context, Skipped, cutoff, in_time
 from okta_mcp.exec.resolve import NOT_FOUND, USER_ID, NotFound
 from okta_mcp.handlers import device_eval, log_events, policy_fetch
 from okta_mcp.handlers import policy_eval as pe
@@ -254,7 +254,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     ]
     denials.sort(key=lambda raw: _str(raw.get("published")), reverse=True)
     # Only a denial's evaluation reads more after these: without one they may use all the time.
-    share = policy_fetch.WAVE_SHARE if denials else 1.0
+    share = WAVE_SHARE if denials else 1.0
     followed = anyio.Event()
 
     async def enrollments() -> Sequence[Mapping[str, Any]] | pe.Missing:
@@ -951,7 +951,7 @@ async def _shortname_events(
             max_items=_SHORT_MAX,
         ),
         _log,
-        until=cutoff(policy_fetch.WAVE_SHARE),
+        until=cutoff(WAVE_SHARE),
     )
     if isinstance(found, Skipped):
         return _Short([], start=start, why=found.reason, failed=True)

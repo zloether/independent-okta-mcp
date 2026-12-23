@@ -28,6 +28,7 @@ from okta_mcp.policy.model import (
     RoleEntry,
 )
 from okta_mcp.registry.loader import Registry, UniqueKeyLoader
+from okta_mcp.registry.model import SameData
 
 _EVERYWHERE = frozenset({WILDCARD})
 
@@ -96,7 +97,7 @@ def build_policy(doc: Any, registry: Registry, scrub: ScrubRules | None = None) 
             groups=frozenset(entry.groups),
             allow=allow,
             allow_raised=allow_raised,
-            deny=_with_composites(_expand(entry.deny, registry, _EVERYWHERE), registry),
+            deny=_with_same_data(_expand(entry.deny, registry, _EVERYWHERE), registry),
             search_attributes=frozenset(entry.search_attributes),
             fields=_limits(entry.fields, allow, registry),
         )
@@ -161,12 +162,21 @@ def _both(first: FieldLimit | None, second: FieldLimit | None) -> FieldLimit | N
     return tuple(kept)
 
 
+def _moved(limit: FieldLimit | None, same: SameData) -> FieldLimit | None:
+    """`limit`, on the items of `same.command`, as paths of the command that has `same`."""
+    if limit is None:
+        return None
+    under = () if same.under is None else tuple(same.under.split("."))
+    return (*((*under, *path) for path in limit), *field_limit(same.own))
+
+
 def _limits(
     fields: FieldPatterns, allow: frozenset[Grant], registry: Registry
 ) -> MappingProxyType[Grant, FieldLimit]:
     """`Role.fields`: each allowed command's limit, from its own entry or its domain's `*`. A
-    composite that reshapes another command's items (`fields_of`) is also held to the role's
-    limit on that command, so a field hidden there can't be read through the composite."""
+    composite that reshapes another command's items (`fields_of`), or a command that returns the
+    same data another way (`same_data_as`), is also held to the role's limit on that command, so
+    a field hidden there can't be read through it."""
 
     def own(domain: str, command: str) -> FieldLimit | None:
         commands = fields.get(domain, {})
@@ -176,9 +186,13 @@ def _limits(
     out: dict[Grant, FieldLimit] = {}
     for domain, command in allow:
         limit = own(domain, command)
-        of = registry.domains[domain].commands[command].entry.fields_of
-        if of is not None:
-            limit = _both(limit, own(domain, of))
+        entry = registry.domains[domain].commands[command].entry
+        if entry.fields_of is not None:
+            limit = _both(limit, own(domain, entry.fields_of))
+        if entry.same_data_as is not None:
+            limit = _both(
+                limit, _moved(own(domain, entry.same_data_as.command), entry.same_data_as)
+            )
         if limit is not None:
             out[(domain, command)] = limit
     return MappingProxyType(out)
@@ -210,14 +224,16 @@ def _expand(
     return frozenset(grants)
 
 
-def _with_composites(grants: frozenset[Grant], registry: Registry) -> frozenset[Grant]:
-    """`grants` and every composite over one of them (`fields_of`): what a `deny` takes away and
-    a `fields` entry limits, so neither is undone by reading the same items another way."""
+def _with_same_data(grants: frozenset[Grant], registry: Registry) -> frozenset[Grant]:
+    """`grants` and every command that reads the items of one of them another way (a composite's
+    `fields_of`, a simple command's `same_data_as`): what a `deny` takes away and a `fields`
+    entry limits, so neither is undone by that other way."""
     return grants | {
         (domain, c.name)
         for domain in {d for d, _ in grants}
         for c in registry.domains[domain].commands.values()
         if (domain, c.entry.fields_of) in grants
+        or (c.entry.same_data_as and (domain, c.entry.same_data_as.command) in grants)
     }
 
 
@@ -260,7 +276,7 @@ def _warnings(parsed: PolicyFile, roles: dict[str, Role], registry: Registry) ->
             warnings.extend(
                 f"{where}.deny.{domain}: {c!r} matches nothing any role allows"
                 for c in commands
-                if not _with_composites(_expand({domain: (c,)}, registry, _EVERYWHERE), registry)
+                if not _with_same_data(_expand({domain: (c,)}, registry, _EVERYWHERE), registry)
                 & allowed_by_any
             )
         if not role.allow - role.deny:
@@ -269,7 +285,7 @@ def _warnings(parsed: PolicyFile, roles: dict[str, Role], registry: Registry) ->
             warnings.extend(
                 f"{where}.fields.{domain}: {c!r} has no effect (this role doesn't allow it)"
                 for c in commands
-                if not _with_composites(_expand({domain: (c,)}, registry, _EVERYWHERE), registry)
+                if not _with_same_data(_expand({domain: (c,)}, registry, _EVERYWHERE), registry)
                 & (role.allow - role.deny)
             )
         if role.search_attributes and not any(

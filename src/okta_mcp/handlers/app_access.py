@@ -5,7 +5,8 @@ Order of work:
 1. The user (`getUser`, through the resolver's rules), then the app, by ID or exact label. One
    after the other, so a user the caller may not ask about answers before the app is read.
 2. At the same time: the user's assignment, the user's groups, the app's groups and the name of
-   the app's sign-on policy.
+   the app's sign-on policy. All but the assignment get half of the time left, so one that hangs
+   leaves the group rules (3) the rest.
 3. Assigned: the groups in both lists are what grants the app, and each one's membership is
    explained by its type or by the rules that manage it. Not assigned: the app's groups, each
    with the group rules that fill it.
@@ -26,7 +27,7 @@ from typing import Any, cast
 import anyio
 
 from okta_mcp.attribution import record_target
-from okta_mcp.exec.composite import Context, Skipped, in_time
+from okta_mcp.exec.composite import WAVE_SHARE, Context, Skipped, cutoff, in_time
 from okta_mcp.exec.resolve import USER_ID, NotFound
 from okta_mcp.handlers.eval_model import as_dict, as_list, at, clip, str_ids, str_of
 from okta_mcp.okta.client import UpstreamError
@@ -133,9 +134,11 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
             tg.cancel_scope.cancel()  # nothing else is worth waiting for
 
     async def optional(name: str, job: Callable[[], Awaitable[Any]]) -> None:
-        read[name] = await _in_time(name, job)
+        read[name] = await _in_time(name, job, until=until)
 
     policy_id = _policy_id(app)
+    # The group rules are read after these, so a hung one may not use all the time.
+    until = cutoff(WAVE_SHARE)
     async with anyio.create_task_group() as tg:
         tg.start_soon(assignment)
         tg.start_soon(optional, "user_groups", lambda: _user_groups(ctx, uid))
@@ -215,8 +218,10 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
 # --- reads -------------------------------------------------------------------------------
 
 
-async def _in_time[T](name: str, job: Callable[[], Awaitable[T]]) -> T | Skipped:
-    return await in_time(f"diagnostics app-access {name}", job, _log)
+async def _in_time[T](
+    name: str, job: Callable[[], Awaitable[T]], *, until: float | None = None
+) -> T | Skipped:
+    return await in_time(f"diagnostics app-access {name}", job, _log, until=until)
 
 
 async def _app(ctx: Context, value: object) -> dict[str, Any]:

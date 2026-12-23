@@ -717,6 +717,25 @@ async def test_a_slow_list_is_skipped_not_a_timeout(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("scope", ["GROUP", None])
+async def test_a_slow_first_read_leaves_time_for_the_group_rules(
+    registry: Registry, spec: SpecIndex, org: Org, scope: str | None
+) -> None:
+    org.app_groups = [group(1)]
+    org.rules = [rule(1, [1])]
+    org.managing = {gid(1): [{"id": f"0pr{1:017d}", "name": "Rule 1"}]}
+    if scope is not None:
+        org.assign(scope)
+        org.user_groups = [group(1)]
+    org.slow = f"/policies/{POLICY}"
+    # 1 s of it is the headroom: the first reads stop after 1 s, and the rules get the other.
+    out = await call(make(registry, spec, org, call_timeout=3))
+    assert {"check": "sign_on_policy", "reason": OUT_OF_TIME} in out["skipped"]
+    (row,) = out["would_grant" if scope is None else "paths"]
+    assert row["rules"][0]["name"] == "Rule 1"
+
+
+@pytest.mark.anyio
 async def test_a_slow_assignment_is_a_timeout(
     registry: Registry, spec: SpecIndex, org: Org
 ) -> None:

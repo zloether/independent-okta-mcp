@@ -214,6 +214,21 @@ class Resumable(_Model):
     unless_args: tuple[str, ...] = Field(min_length=1)
 
 
+_PATH = r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$"
+
+
+class SameData(_Model):
+    """A simple command that returns what another of its domain does, by another endpoint: a
+    policy's live branch is the policy `policies get` returns."""
+
+    command: str = Field(pattern=NAME)
+    under: str | None = Field(default=None, pattern=_PATH)
+    """Where in this command's items the other's item is (`policy`); unset, the item itself."""
+    own: tuple[Annotated[str, Field(pattern=_PATH)], ...] = ()
+    """Fields the other command's items don't have, so its field limit doesn't hide them. Any
+    not named here is hidden under such a limit."""
+
+
 class CommandEntry(_Model):
     operation: str | None = None
     """The one operation of a simple command. Exactly one of `operation` and `handler`."""
@@ -226,7 +241,7 @@ class CommandEntry(_Model):
     items_key: str | None = None
     view: tuple[str, ...] | None = Field(default=None, min_length=1)
     data_classes: tuple[DataClass, ...] = Field(min_length=1)
-    redact: tuple[Annotated[str, Field(pattern=r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$")], ...] = ()
+    redact: tuple[Annotated[str, Field(pattern=_PATH)], ...] = ()
     """Simple commands only: more paths to redact in this command's results, as in scrub.yaml's
     `paths`, for a key too common to redact everywhere."""
     resumable: bool | Resumable = True
@@ -241,6 +256,9 @@ class CommandEntry(_Model):
     """Simple single-resource commands only: added to the error when Okta answers HTTP 500, where
     Okta is known to do that for a mistake in the args. A likely cause, not a verified one, so
     the error stays `upstream_error`."""
+    same_data_as: SameData | None = None
+    """Simple commands only. In a policy file, a role's `deny` of the command named, and its field
+    limit there, hold for this one too, so a new way to read the same data undoes neither."""
     okta_scopes_override: ScopesOverride | None = None
     response_override: ResponseOverride | None = None
     handler: str | None = Field(default=None, pattern=NAME)
@@ -293,6 +311,7 @@ class CommandEntry(_Model):
             "redact": bool(self.redact),
             "caveat": self.caveat is not None,
             "hint_500": self.hint_500 is not None,
+            "same_data_as": self.same_data_as is not None,
             "okta_scopes_override": self.okta_scopes_override is not None,
             "response_override": self.response_override is not None,
         }

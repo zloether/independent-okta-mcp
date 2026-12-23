@@ -1156,6 +1156,39 @@ def test_hint_500_is_for_simple_single_resources(spec: SpecIndex) -> None:
         _build(spec, get=GET, **{"get-groups": _with(GET_GROUPS, hint_500="Check the ID.")})
 
 
+SAME = _with(GET_GROUPS, same_data_as={"command": "get"})
+
+
+@pytest.mark.parametrize(
+    ("commands", "message"),
+    [
+        ({"probe": _with(HANDLER, same_data_as={"command": "get"})}, "not for handler commands"),
+        ({"same": _with(SAME, same_data_as={"command": "nope"})}, "nope is not a simple command"),
+        ({"same": _with(SAME, same_data_as={"command": "same"})}, "same is not a simple command"),
+        (
+            {"probe": HANDLER, "same": _with(SAME, same_data_as={"command": "probe"})},
+            "not a simple",
+        ),
+        ({"same": _with(SAME, data_classes=["org-config"])}, "lacks data classes ['pii'] of get"),
+        (
+            {"same": _with(SAME, same_data_as={"command": "get", "under": "user"})},
+            "user.id is not in the listUserGroups response schema",
+        ),
+        (
+            {"same": _with(SAME, same_data_as={"command": "get", "own": ["nope"]})},
+            "nope is not in the listUserGroups response schema",
+        ),
+    ],
+)
+def test_same_data_as_is_checked(
+    spec: SpecIndex, commands: dict[str, dict[str, Any]], message: str
+) -> None:
+    _build(spec, get=GET, same=SAME)
+    with pytest.raises(RegistryError) as e:
+        _build(spec, get=GET, **commands)
+    assert message in str(e.value)
+
+
 COUNT: dict[str, Any] = {
     "handler": "probe",
     "fields_of": "list",
