@@ -16,10 +16,18 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server.auth.provider import AccessToken
 from mcp.shared.exceptions import MCPError
 from starlette.applications import Starlette
+from starlette.routing import Route
 
-from okta_mcp.app import NOT_READY, ORIGIN_REFUSED, build_app, serve_http, uvicorn_config
+from okta_mcp.app import (
+    NOT_READY,
+    ORIGIN_REFUSED,
+    build_app,
+    sdk_route,
+    serve_http,
+    uvicorn_config,
+)
 from okta_mcp.auth.principal import Principal, VerifiedToken
-from okta_mcp.config import Config, load_config
+from okta_mcp.config import MCP_PATH, Config, load_config
 from okta_mcp.exec.executor import INTERNAL
 from okta_mcp.okta.client import new_http_client
 from okta_mcp.policy.loader import PolicyError
@@ -548,7 +556,6 @@ def test_build_app_refuses_an_unexpected_sdk_endpoint() -> None:
     """If an SDK upgrade stops wrapping `/mcp` in `RequireAuthMiddleware`, or moves its PRM
     route, the app must not build with the SDK's challenge, or none."""
     from mcp.server.auth.middleware.bearer_auth import RequireAuthMiddleware
-    from starlette.routing import Route
 
     from okta_mcp.app import _gate_endpoint  # pyright: ignore[reportPrivateUsage]
 
@@ -564,6 +571,16 @@ def test_build_app_refuses_an_unexpected_sdk_endpoint() -> None:
         with pytest.raises(RuntimeError, match="one SDK route under"):
             _gate_endpoint(app, lambda: True, scope=SCOPE, public_url=PUBLIC)
         assert isinstance(wrapped.app, RequireAuthMiddleware)  # nothing changed before the raise
+
+
+def test_the_sdk_must_have_one_mcp_route() -> None:
+    async def bare(scope: object, receive: object, send: object) -> None: ...
+
+    one = Route(MCP_PATH, bare)
+    assert sdk_route(Starlette(routes=[one, Route("/other", bare)])) is one
+    for routes in ([], [Route("/other", bare)], [one, Route(MCP_PATH, bare)]):
+        with pytest.raises(RuntimeError, match="expected one SDK route at /mcp"):
+            sdk_route(Starlette(routes=routes))
 
 
 def test_verified_token_must_name_its_principal() -> None:

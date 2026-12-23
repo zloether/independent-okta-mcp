@@ -188,6 +188,15 @@ LIST = ("groups", "list")
 FIELDS = ("id", "profile.name")
 
 
+def test_build_app_refuses_an_sdk_that_moved_its_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rather than serve it without the identity gate."""
+    monkeypatch.setattr("okta_mcp.embed.MCP_PATH", "/moved")
+    with pytest.raises(RuntimeError, match="expected one SDK route at /mcp"):
+        app_for(tmp_path, Okta(), Rules({}))
+
+
 # --- the example: the milestone's acceptance test -----------------------------------------
 
 

@@ -39,7 +39,7 @@ from okta_mcp.policy.loader import load_policy
 from okta_mcp.registry.loader import Registry
 from okta_mcp.registry.spec import SpecIndex
 from okta_mcp.server import build_runtime, mcp_server
-from okta_mcp.tools import Text
+from okta_mcp.tools import Text, ToolOutcome
 
 PILOT = Path(__file__).parent / "policy" / "fixtures" / "pilot.yaml"
 ORG = "https://example.okta.com"
@@ -97,7 +97,7 @@ def line(
     out: io.StringIO,
     tool: object,
     arguments: object,
-    outcome: object,
+    outcome: ToolOutcome | None,
     principal: Principal | None = None,
     stats: CallStats | None = None,
 ) -> dict[str, Any]:
