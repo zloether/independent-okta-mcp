@@ -8,16 +8,11 @@ from urllib.parse import unquote
 
 import httpx2
 import pytest
+from _okta import make_engine, make_executor, okta_client
 from _samples import SAMPLES
 
 from okta_mcp.auth.principal import Principal
-from okta_mcp.exec.cursor import Cursors
 from okta_mcp.exec.executor import Call, Executor, Failure, Success
-from okta_mcp.exec.resolve import UserResolver
-from okta_mcp.okta.client import OktaClient, new_http_client
-from okta_mcp.okta.token import ServiceToken
-from okta_mcp.policy.engine import Engine
-from okta_mcp.policy.loader import build_policy
 from okta_mcp.registry.loader import Command, load_registry
 from okta_mcp.registry.spec import load_spec
 
@@ -34,17 +29,6 @@ COMMANDS = [
     c for d in REGISTRY.domains.values() for c in d.commands.values() if c.operation is not None
 ]
 SCOPES = frozenset(s for c in COMMANDS for ss in c.scope_sets for s in ss)
-
-
-class Tokens:
-    async def token(self) -> ServiceToken:
-        return ServiceToken("fake-token", "Bearer")
-
-    def invalidate(self, token: ServiceToken) -> None:
-        pass
-
-    def ready(self) -> bool:
-        return True
 
 
 def _value(command: Command, name: str) -> Any:
@@ -108,41 +92,22 @@ class Okta:
 
 
 def _executor(okta: Okta) -> tuple[Executor, Principal]:
-    client = OktaClient(
-        new_http_client(httpx2.MockTransport(okta)),
-        org_url=ORG,
-        tokens=Tokens(),
-        dpop=None,
-        max_inflight=10,
-        rate_limit_max_wait=10,
-        on_request=None,
-    )
+    client = okta_client(okta)
     group = "00g1testgroup0000000"
-    policy = build_policy(
-        {
-            "version": 1,
-            "roles": {
-                "all": {
-                    "groups": [group],
-                    "allow": {"*": ["*"]},
-                    "include_sensitive": ["*"],
-                    "search_attributes": ["*"],
-                }
-            },
-        },
+    roles = {
+        "all": {
+            "groups": [group],
+            "allow": {"*": ["*"]},
+            "include_sensitive": ["*"],
+            "search_attributes": ["*"],
+        }
+    }
+    executor = make_executor(
         REGISTRY,
-    )
-    executor = Executor(
-        registry=REGISTRY,
-        engine=Engine(policy, REGISTRY, SCOPES),
-        client=client,
-        cursors=Cursors(bytes(range(32))),
-        resolver=UserResolver(client, ORG, SPEC.operations["getUser"]),
-        org_url=ORG,
-        default_limit=50,
-        max_items=1000,
+        make_engine(REGISTRY, roles, SCOPES),
+        client,
+        get_user=SPEC.operations["getUser"],
         max_bytes=10_000_000,
-        call_timeout=30,
     )
     principal = Principal(
         uid="00u1caller0000000000", sub="c@example.com", groups=frozenset({group})

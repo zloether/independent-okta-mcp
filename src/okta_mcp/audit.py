@@ -48,10 +48,11 @@ from okta_mcp.attribution import CallStats as CallStats
 from okta_mcp.attribution import collect as collect
 from okta_mcp.attribution import record_sent as record_sent
 from okta_mcp.auth.principal import Principal
-from okta_mcp.exec.executor import Code, Failure, Success, tool_name
+from okta_mcp.exec.executor import PROVIDER_REFUSED, Code, Failure, Success, tool_name
 from okta_mcp.exec.output import REDACTED, ScrubRules, scrub
 from okta_mcp.policy.engine import Engine
 from okta_mcp.registry.loader import Registry
+from okta_mcp.tools import HELP, STATUS, ToolOutcome
 
 log = logging.getLogger(__name__)
 
@@ -68,8 +69,6 @@ DERIVED_KEY = (
     " and rotating the cursor key changes every hash"
 )
 
-_HELP = "okta_help"
-_STATUS = "okta_status"
 _OPTIONS = ("select", "links", "limit")
 
 ArgsMode = Literal["full", "hash"]
@@ -211,7 +210,7 @@ class AuditLog:
         self._now = now
         self._domains = {tool_name(d): d for d in registry.domains}
         self._redacted = _arg_names(engine.scrub)
-        self._tools = frozenset(self._domains) | {_HELP, _STATUS}
+        self._tools = frozenset(self._domains) | {HELP, STATUS}
 
     def start(self) -> float:
         return self._clock()
@@ -223,7 +222,7 @@ class AuditLog:
         principal: Principal,
         tool: object,
         arguments: object,
-        outcome: object,
+        outcome: ToolOutcome | None,
         started: float,
         stats: CallStats,
     ) -> None:
@@ -248,7 +247,7 @@ class AuditLog:
             line["labels"] = sorted(principal.labels)
         domain = self._domains.get(tool) if isinstance(tool, str) else None
         command = given.get("command")
-        if tool == _HELP:
+        if tool == HELP:
             target = given.get("tool")
             names = self._commands(self._domains.get(target) if isinstance(target, str) else None)
             known = {"tool": frozenset(self._domains), "command": names}
@@ -262,20 +261,19 @@ class AuditLog:
             line["outcome"] = "cancelled"
         elif isinstance(outcome, Failure):
             line["outcome"] = outcome.code.value
-            if outcome.reason == "provider_refused":
+            if outcome.reason == PROVIDER_REFUSED:
                 # Embedded mode: also a `not_found` answer after a login lookup (it hides that
                 # the login exists), still a denial here.
                 line["event"] = "tool_denied"
-                line["reason"] = "provider_refused"
+                line["reason"] = PROVIDER_REFUSED
             elif outcome.code is Code.FORBIDDEN_BY_POLICY:
                 line["event"] = "tool_denied"
                 line["reason"] = self._reason(principal, tool, domain, command, given)
         else:
             line["outcome"] = "ok"
-            text = cast(str, getattr(outcome, "text", ""))
-            line["bytes"] = len(text.encode())
+            line["bytes"] = len(outcome.text.encode())
             if isinstance(outcome, Success):
-                _envelope(line, text)
+                _envelope(line, outcome.text)
         if self._mode == "hash":
             line["key_id"] = self.key_id
         self._attribution(line, stats)
@@ -397,7 +395,7 @@ class AuditLog:
     ) -> Reason:
         """Which check refused it, from the same `Engine.permitted` the call used."""
         permitted = self._engine.permitted(principal)
-        if tool == _HELP:
+        if tool == HELP:
             # Help is refused only for a target the caller can't call or that doesn't exist;
             # the same reasons as a call to that target.
             target = given.get("tool")

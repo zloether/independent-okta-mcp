@@ -39,6 +39,10 @@ SENSITIVITY: Mapping[DataClass, Sensitivity] = MappingProxyType(
 )
 
 NAME = r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+_SEGMENT = r"[A-Za-z_][A-Za-z0-9_]*"
+ATTRIBUTE = re.compile(rf"{_SEGMENT}(?:\.{_SEGMENT})*")
+"""A dotted attribute name, as `policy/expression.py` reads one. ASCII only, spelled out: `\\w`
+would take letters and digits Okta might fold into ASCII ones."""
 
 
 def sensitivity_of(classes: tuple[DataClass, ...]) -> Sensitivity:
@@ -214,6 +218,37 @@ class Resumable(_Model):
     unless_args: tuple[str, ...] = Field(min_length=1)
 
 
+_PATH = r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$"
+
+
+class SameData(_Model):
+    """A simple command that returns what another of its domain does, by another endpoint: a
+    policy's live branch is the policy `policies get` returns."""
+
+    command: str = Field(pattern=NAME)
+    under: str | None = Field(default=None, pattern=_PATH)
+    """Where in this command's items the other's item is (`policy`); unset, the item itself."""
+    own: tuple[Annotated[str, Field(pattern=_PATH)], ...] = ()
+    """Fields the other command's items don't have, so its field limit doesn't hide them. Any
+    not named here is hidden under such a limit."""
+
+
+_HANDLER_FIELDS = frozenset(
+    {
+        "summary",
+        "args",
+        "data_classes",
+        "resumable",  # refused with its own message
+        "handler",
+        "uses",
+        "fields_of",
+        "needs_fields",
+    }
+)
+"""What a handler command may set. Any other field is refused, so one added for simple commands
+can't be set on a handler command and do nothing."""
+
+
 class CommandEntry(_Model):
     operation: str | None = None
     """The one operation of a simple command. Exactly one of `operation` and `handler`."""
@@ -226,7 +261,7 @@ class CommandEntry(_Model):
     items_key: str | None = None
     view: tuple[str, ...] | None = Field(default=None, min_length=1)
     data_classes: tuple[DataClass, ...] = Field(min_length=1)
-    redact: tuple[Annotated[str, Field(pattern=r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$")], ...] = ()
+    redact: tuple[Annotated[str, Field(pattern=_PATH)], ...] = ()
     """Simple commands only: more paths to redact in this command's results, as in scrub.yaml's
     `paths`, for a key too common to redact everywhere."""
     resumable: bool | Resumable = True
@@ -241,6 +276,9 @@ class CommandEntry(_Model):
     """Simple single-resource commands only: added to the error when Okta answers HTTP 500, where
     Okta is known to do that for a mistake in the args. A likely cause, not a verified one, so
     the error stays `upstream_error`."""
+    same_data_as: SameData | None = None
+    """Simple commands only. In a policy file, a role's `deny` of the command named, and its field
+    limit there, hold for this one too, so a new way to read the same data undoes neither."""
     okta_scopes_override: ScopesOverride | None = None
     response_override: ResponseOverride | None = None
     handler: str | None = Field(default=None, pattern=NAME)
@@ -281,22 +319,19 @@ class CommandEntry(_Model):
                         "commands (the spec gives them)"
                     )
             return self
+        self._check_handler()
+        return self
+
+    def _check_handler(self) -> None:
         if self.uses is None:
             raise ValueError("a handler command needs uses")
-        simple_only = {
-            "one_of_required": self.one_of_required is not None,
-            "paginate": self.paginate != "none",
-            "page_size": self.page_size is not None,
-            "items_key": self.items_key is not None,
-            "view": self.view is not None,
-            "unpaged_args": bool(self.unpaged_args),
-            "redact": bool(self.redact),
-            "caveat": self.caveat is not None,
-            "hint_500": self.hint_500 is not None,
-            "okta_scopes_override": self.okta_scopes_override is not None,
-            "response_override": self.response_override is not None,
-        }
-        if bad := [k for k, set_ in simple_only.items() if set_]:
+        bad = [
+            name
+            for name, info in type(self).model_fields.items()
+            if name not in _HANDLER_FIELDS
+            and getattr(self, name) != info.get_default(call_default_factory=True)
+        ]
+        if bad:
             raise ValueError(f"{', '.join(bad)}: not for handler commands")
         if self.resumable is not True:
             raise ValueError("resumable: handler commands are never resumable; leave it out")
@@ -321,7 +356,6 @@ class CommandEntry(_Model):
                 raise ValueError(f"arg {name}: max_length is for strings")
             if arg.type == "array" or arg.max_items is not None:
                 raise ValueError(f"arg {name}: handler args are strings, integers or booleans")
-        return self
 
     @field_validator("args")
     @classmethod

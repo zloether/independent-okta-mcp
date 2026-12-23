@@ -3,10 +3,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from okta_mcp.registry import loader
 from okta_mcp.registry.loader import RegistryError, build_registry, load_registry
-from okta_mcp.registry.model import SENSITIVITY
+from okta_mcp.registry.model import SENSITIVITY, CommandEntry
 from okta_mcp.registry.spec import SpecIndex, build_index, load_spec
 
 
@@ -942,13 +943,6 @@ def test_closed_attribute_sets_are_one_per_command(spec: SpecIndex) -> None:
     _build(spec, list=cmd)
 
 
-def test_attribute_pattern_matches_the_tokenizer() -> None:
-    from okta_mcp.policy.expression import ATTRIBUTE
-    from okta_mcp.registry.loader import _ATTRIBUTE  # pyright: ignore[reportPrivateUsage]
-
-    assert (_ATTRIBUTE.pattern, _ATTRIBUTE.flags) == (ATTRIBUTE.pattern, ATTRIBUTE.flags)
-
-
 LOGS = {
     "operation": "listLogEvents",
     "summary": "Logs",
@@ -1140,6 +1134,38 @@ def test_redact_holds_for_every_use_of_the_operation(spec: SpecIndex) -> None:
         _build(spec, list=searched)
 
 
+SIMPLE_ONLY: dict[str, Any] = {
+    "one_of_required": ["a", "b"],
+    "paginate": "link",
+    "page_size": 5,
+    "items_key": "x",
+    "view": ["id"],
+    "redact": ["profile"],
+    "unpaged_args": ["q"],
+    "caveat": "x",
+    "hint_500": "x",
+    "same_data_as": {"command": "get"},
+    "okta_scopes_override": {"scopes": ["okta.users.read"], "reason": "x"},
+    "response_override": {"kind": "list", "reason": "x"},
+}
+HANDLER_FIELDS = {
+    "handler", "uses", "summary", "args", "data_classes", "fields_of", "needs_fields",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "name", sorted(CommandEntry.model_fields.keys() - HANDLER_FIELDS - {"operation", "resumable"})
+)
+def test_a_handler_command_takes_only_the_handler_fields(name: str) -> None:
+    """A field added for simple commands fails here until it is in one of the lists above."""
+    with pytest.raises(ValidationError, match=f"{name}: not for handler commands"):
+        CommandEntry.model_validate(_with(HANDLER, **{name: SIMPLE_ONLY[name]}))
+
+
+def test_a_handler_command_may_spell_out_a_default() -> None:
+    CommandEntry.model_validate(_with(HANDLER, paginate="none", redact=[], view=None))
+
+
 def test_caveat_is_for_simple_lists(spec: SpecIndex) -> None:
     with pytest.raises(RegistryError, match="caveat set on a single-resource command"):
         _build(spec, get=_with(GET, caveat="May be cut"))
@@ -1154,6 +1180,67 @@ def test_hint_500_is_for_simple_single_resources(spec: SpecIndex) -> None:
         _build(spec, get=GET, probe=_with(HANDLER, hint_500="Check the ID."))
     with pytest.raises(RegistryError, match="hint_500 set on a list command"):
         _build(spec, get=GET, **{"get-groups": _with(GET_GROUPS, hint_500="Check the ID.")})
+
+
+SAME = _with(GET_GROUPS, same_data_as={"command": "get"})
+
+
+@pytest.mark.parametrize(
+    ("commands", "message"),
+    [
+        ({"probe": _with(HANDLER, same_data_as={"command": "get"})}, "not for handler commands"),
+        ({"same": _with(SAME, same_data_as={"command": "nope"})}, "nope is not a simple command"),
+        ({"same": _with(SAME, same_data_as={"command": "same"})}, "same is not a simple command"),
+        (
+            {"probe": HANDLER, "same": _with(SAME, same_data_as={"command": "probe"})},
+            "not a simple",
+        ),
+        ({"same": _with(SAME, data_classes=["org-config"])}, "lacks data classes ['pii'] of get"),
+        (
+            {"same": _with(SAME, same_data_as={"command": "get", "under": "user"})},
+            "user.id is not in the listUserGroups response schema",
+        ),
+        (
+            {"same": _with(SAME, same_data_as={"command": "get", "own": ["nope"]})},
+            "nope is not in the listUserGroups response schema",
+        ),
+        # What the other redacts is redacted here too.
+        (
+            {"get": _with(GET, redact=["profile"]), "same": SAME},
+            "doesn't redact ['profile'], as get does",
+        ),
+        # `own` is shown whatever the limit, so it may not name what the limit is for.
+        (
+            {"same": _with(SAME, same_data_as={"command": "get", "own": ["id"]})},
+            "own id is a field of get's items",
+        ),
+        (
+            {"same": _with(SAME, same_data_as={"command": "get", "own": ["profile"]})},
+            "own profile is a field of get's items",
+        ),
+        (
+            {
+                "same": _with(
+                    SAME, same_data_as={"command": "get", "under": "profile", "own": ["profile"]}
+                )
+            },
+            "own profile is a field of get's items",
+        ),
+    ],
+)
+def test_same_data_as_is_checked(
+    spec: SpecIndex, commands: dict[str, dict[str, Any]], message: str
+) -> None:
+    _build(spec, get=GET, same=SAME)
+    with pytest.raises(RegistryError) as e:
+        _build(spec, **{"get": GET, **commands})
+    assert message in str(e.value)
+
+
+def test_a_composite_isn_t_over_a_command_with_same_data_as(spec: SpecIndex) -> None:
+    probe = _with(HANDLER, fields_of="same", uses={"required": ["listUserGroups"]})
+    with pytest.raises(RegistryError, match="fields_of same, which has a same_data_as"):
+        _build(spec, get=GET, same=SAME, probe=probe)
 
 
 COUNT: dict[str, Any] = {

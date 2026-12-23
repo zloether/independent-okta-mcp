@@ -12,17 +12,12 @@ from typing import Any
 import anyio
 import httpx2
 import pytest
+from _okta import make_engine, make_executor, okta_client
 
 from okta_mcp.auth.principal import Principal
 from okta_mcp.exec.composite import OUT_OF_TIME, Context, Skipped, Unavailable, cutoff, in_time
-from okta_mcp.exec.cursor import Cursors
 from okta_mcp.exec.envelope import DEADLINE_HEADROOM
 from okta_mcp.exec.executor import INTERNAL, Call, Code, Executor, Failure, Success
-from okta_mcp.exec.resolve import UserResolver
-from okta_mcp.okta.client import OktaClient, new_http_client
-from okta_mcp.okta.token import ServiceToken
-from okta_mcp.policy.engine import Engine
-from okta_mcp.policy.loader import build_policy
 from okta_mcp.registry.loader import Registry, build_registry
 from okta_mcp.registry.schema import InvalidArguments
 from okta_mcp.registry.spec import SpecIndex, load_spec
@@ -75,17 +70,6 @@ APPS: dict[str, Any] = {
 }
 
 
-class Tokens:
-    async def token(self) -> ServiceToken:
-        return ServiceToken("fake-token", "Bearer")
-
-    def invalidate(self, token: ServiceToken) -> None:
-        pass
-
-    def ready(self) -> bool:
-        return True
-
-
 @pytest.fixture(scope="module")
 def spec() -> SpecIndex:
     return load_spec()
@@ -127,29 +111,15 @@ def make(
     scopes: frozenset[str] = SCOPES,
     fields: dict[str, Any] | None = None,
 ) -> Executor:
-    client = OktaClient(
-        new_http_client(httpx2.MockTransport(org)),
-        org_url=ORG,
-        tokens=Tokens(),
-        dpop=None,
-        max_inflight=10,
-        rate_limit_max_wait=10,
-    )
+    client = okta_client(org)
     roles: dict[str, Any] = {"r": {"groups": [GROUP], "allow": {"users": ["*"]}}}
     if fields is not None:
         roles["r"]["fields"] = fields
-    policy = build_policy({"version": 1, "roles": roles}, registry)
-    return Executor(
-        registry=registry,
-        engine=Engine(policy, registry, scopes),
-        client=client,
-        cursors=Cursors(bytes(range(32))),
-        resolver=UserResolver(client, ORG, spec.operations["getUser"]),
-        org_url=ORG,
-        default_limit=50,
-        max_items=1000,
-        max_bytes=65536,
-        call_timeout=30,
+    return make_executor(
+        registry,
+        make_engine(registry, roles, scopes),
+        client,
+        get_user=spec.operations["getUser"],
         handlers=handlers,
     )
 

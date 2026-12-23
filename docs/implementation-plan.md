@@ -400,8 +400,9 @@ Design: §5.1, §6.2, §9.2 · Depends: 5.1–5.6 · Not release-blocking
 - [x] Secrets: `scrub.yaml` `urls`, `channel.config.authScheme.value`; registry `redact` for integration `properties`; the Splunk token
 - [x] Fixtures, guides, catalogue, coverage report, okta-setup, changelog
 - [x] `/code-review` and `/security-review` (decisions log)
+- [x] A role's `deny` and field limit on `policies get`, `get-rules` and `get-rule` hold for the history and branch commands (`same_data_as`, 2026-12-23)
 - [ ] **V6, open:** whether a role below Super Admin is enough for `okta.trustedOrigins.read`, `okta.eventHooks.read`, `okta.inlineHooks.read`, `okta.agentPools.read`, `okta.oauthIntegrations.read` and `okta.features.read`, recorded as `SUPER_ADMIN` in `SCOPE_ROLES`; and any role for `okta.breachedCredentialProtection.read`, which stays out. The nightly sweep (8.2.1) can't settle it: its service app is a Super Admin
-- [ ] **Nightly coverage, written 2026-12-22, not yet run live:** the sweep runs the six scopes' commands, with a seeded trusted origin, event hook, inline hook and hook key to read (infra repo). It needs the CI org's apply and its `OKTA_SCOPES` secret first. Tick after a green run
+- [ ] **Nightly coverage, written 2026-12-22, not yet run live:** the sweep runs the six scopes' commands, with a seeded trusted origin, event hook, inline hook and hook key to read (infra repo). The CI org's Terraform was applied on 2026-12-23; its `OKTA_SCOPES` secret must be updated before this merges. Tick after a green run
 - [ ] **Open: check 3's canary has a blind spot** (`_known` in `tests/live/test_commands.py`; older than 5.8, found 2026-12-22): it counts every key under an object the spec names as known, so a new secret-like key inside, say, a hook's `channel.config` is neither failed nor reported. 187 of the 223 swept commands have such objects, so the fix needs a look at what it starts to report
 - [ ] **Open, live:** `okta.breachedCredentialProtection.read` isn't offered by the deploy org (2026-12-22), so its command can't be checked there; policy history and branches need an Early Access feature that is off there; `agent-pools` `list-updates`, `get-update` and `get-update-settings`, and whether Okta sends a next link when `limitPerPoolType` cuts the list (no agents there); V14 on real integrations, trusted origins and log streams (none there). Hooks and features are done (decisions log)
 
@@ -670,6 +671,7 @@ Why one user has one app, or doesn't, for help desk, access reviews and offboard
 - [x] **Assigned:** direct, or each group in both lists, with what manages the membership (rule, import, built-in, no rule found); user, app and assignment status; hidden icon; sign-on policy name
 - [x] **Not assigned:** the app's groups with the rules that fill them, rules that exclude the user, implicit assignment, a group that should have granted it
 - [x] Caps, `complete: false` and `skipped` when a list was cut or failed; result trimmed to `MCP_MAX_BYTES`
+- [x] The policy's name is read alongside the rest, so a slow one leaves time for the group rules (2026-12-23)
 - [x] Live check on the deploy org (2026-12-22, decisions log). Not seen live, the org has none: `imported` and `built_in` memberships, a would-grant group filled by a rule, a leftover app user record
 - [x] `/code-review` and `/security-review`, re-run on each round of fixes (2026-12-22, decisions log)
 
@@ -702,6 +704,8 @@ Design: §5.6 (`logs timeline`) · Depends: 9.4 · Not release-blocking
 
 - [x] One user's events in time order, resolved through `Context.user` (embedded mode decides again by ID), with 9.4's caps, partial results and field limits
 - [x] Hidden columns left out and named; other people not named
+- [x] `leave_out_token_grants`: successful OAuth token grants left out in Okta's query, and said so
+- [x] Live: Okta accepts the filter and leaves out exactly those grants (2026-12-22, decisions log)
 - [ ] Follow-up, on demand: `--member-of` (backlog)
 
 **Verify:** `uv run pytest tests/handlers/test_log_composites.py tests/test_embed.py`. A limit without `actor.id`, `target.id` or `published` refuses it; a limit narrowed by the second decision holds; a trimmed timeline's `covered` starts at its oldest shown row.
@@ -835,7 +839,6 @@ Verify: `uv run pytest tests/policy/ tests/exec/ tests/test_tools.py tests/test_
 | Item | Design | Notes |
 |---|---|---|
 | More composite commands: batch `get-factors`/`get-enrollments` (`ids[]`), `policies get-rules` multi-ID, `--member-of` for `logs count` and `logs timeline` (a group's members: a fan-out over users) | §5.6, §7.2 | The mechanism is 9.1's; each needs its own fan-out caps; okta-skills as behavioral reference only. Login diagnosis is 9.1 |
-| `logs timeline`: an option to leave out OAuth token events (`app.oauth2*`) | §5.6 | Next in line, in a PR of its own (user, 2026-12-22). Seen live: they fill much of the 200-event cap, so an admin's timeline covered 10 days. Filter in Okta's query, so they don't count toward the cap, and say in the headline that they were left out; failed grants may be worth keeping |
 | Path B (Cross App Access / ID-JAG) | §8.4 | V2, V12 |
 | Per-bucket 429 handling, proactive slowdown | §6.5, R6 | Only if logged 429s show starvation |
 | `/metrics` | §13 | |

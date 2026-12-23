@@ -5,7 +5,6 @@ guides) lands with the resources in step 3.4.
 """
 
 import itertools
-import re
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -18,7 +17,14 @@ import yaml
 from jsonschema.protocols import Validator
 from pydantic import ValidationError
 
-from okta_mcp.registry.model import HANDLER_STRING_MAX, CommandEntry, DomainFile, Sensitivity, Uses
+from okta_mcp.registry.model import (
+    ATTRIBUTE,
+    HANDLER_STRING_MAX,
+    CommandEntry,
+    DomainFile,
+    Sensitivity,
+    Uses,
+)
 from okta_mcp.registry.schema import build_schema, make_validator, synopsis
 from okta_mcp.registry.spec import Operation, SpecIndex
 
@@ -67,9 +73,6 @@ _NARROWING = frozenset(
 _EXPRESSIONS = frozenset({"filter", "search", "sortBy"})
 # Pagination and page size belong to the server (design §7.2), never to the caller.
 _RESERVED_QUERY = frozenset({"after", "limit"})
-# Dotted ASCII names: `policy/expression.ATTRIBUTE`, which can't be imported here (circular via
-# `exec.output`); a test holds the two equal.
-_ATTRIBUTE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
 class RegistryError(Exception):
@@ -208,6 +211,7 @@ def build_registry(docs: Mapping[str, Any], spec: SpecIndex) -> Registry:
     errors.extend(_check_shared_operations(domains))
     errors.extend(_check_handler_classes(domains))
     errors.extend(_check_fields_of(domains))
+    errors.extend(_check_same_data(domains))
     if errors:
         raise RegistryError(errors)
     return Registry(MappingProxyType({n: _with_fields_op(d) for n, d in domains.items()}))
@@ -442,7 +446,7 @@ def _scalar_field(attr: str, op: Operation) -> bool:
         for i in range(1, len(segments))
     )
     leaf = attr in fields and attr not in parents
-    return _ATTRIBUTE.fullmatch(attr) is not None and (leaf or under_leaf)
+    return ATTRIBUTE.fullmatch(attr) is not None and (leaf or under_leaf)
 
 
 def _has_profile(op: Operation) -> bool:
@@ -655,6 +659,8 @@ def _check_fields_of(domains: Mapping[str, Domain]) -> list[str]:
                     "domain on an operation in uses"
                 )
                 continue
+            if of.entry.same_data_as is not None:  # the policy loader follows one step
+                errors.append(f"{where}: fields_of {of.name}, which has a same_data_as")
             errors.extend(
                 f"{where}: needs_fields: {f!r} is not a field of {of.name}'s items"
                 for f in c.entry.needs_fields
@@ -677,6 +683,49 @@ def _check_fields_of(domains: Mapping[str, Domain]) -> list[str]:
                     for a in names or ()
                     if not _scalar_field(a, of.operation) or any(a not in s for s in closed)
                 )
+    return errors
+
+
+def _check_same_data(domains: Mapping[str, Domain]) -> list[str]:
+    """`same_data_as` names a simple command of the domain with no `same_data_as` of its own (the
+    policy loader follows one step), whose data classes this one covers, and its paths are in the
+    response: a wrong `under` would hide everything under a limit. An `own` path is shown whatever
+    the limit, so one that overlaps `under`, or a field the spec gives the other's items, is
+    refused. The spec leaves some fields out (a policy's `conditions`): review `own` by hand."""
+    errors: list[str] = []
+    for d in domains.values():
+        for c in d.commands.values():
+            same = c.entry.same_data_as
+            if same is None or c.operation is None:  # the model refuses it on a handler command
+                continue
+            where = f"{c.domain} {c.name}: same_data_as"
+            of = d.commands.get(same.command)
+            if of is None or of.operation is None or of.entry.same_data_as is not None:
+                errors.append(
+                    f"{where} {same.command} is not a simple command of the domain without a "
+                    "same_data_as of its own"
+                )
+                continue
+            if missing := set(of.entry.data_classes) - set(c.entry.data_classes):
+                errors.append(f"{where}: lacks data classes {sorted(missing)} of {of.name}")
+            prefixed = {r if same.under is None else f"{same.under}.{r}" for r in of.entry.redact}
+            if bare := prefixed - set(c.entry.redact):
+                errors.append(f"{where}: doesn't redact {sorted(bare)}, as {of.name} does")
+            fields = c.operation.response.fields
+            prefix = "" if same.under is None else f"{same.under}."
+            theirs = of.operation.response.fields if same.under is None else {same.under}
+            errors.extend(
+                f"{where}: own {path} is a field of {of.name}'s items"
+                for path in same.own
+                if any(
+                    f"{f}.".startswith(f"{path}.") or f"{path}.".startswith(f"{f}.") for f in theirs
+                )
+            )
+            errors.extend(
+                f"{where}: {path} is not in the {c.operation.operation_id} response schema"
+                for path in (*same.own, *(f"{prefix}{v}" for v in of.entry.view or ("id",)))
+                if not any(f == path or f.startswith(f"{path}.") for f in fields)
+            )
     return errors
 
 

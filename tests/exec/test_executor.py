@@ -12,10 +12,11 @@ import anyio
 import httpx2
 import pytest
 import yaml
+from _okta import CURSOR_KEY, FakeTokenProvider, make_engine, make_executor, okta_client
 
 from okta_mcp.auth.principal import Principal
-from okta_mcp.exec.authorize import Granted
-from okta_mcp.exec.cursor import RESUMED_WARNING, Cursors
+from okta_mcp.exec.authorize import Authorizer, Granted
+from okta_mcp.exec.cursor import RESUMED_WARNING, SEAL_OVERHEAD, Cursors
 from okta_mcp.exec.envelope import UNFOLLOWED_WARNING, UNPAGED_WARNING
 from okta_mcp.exec.executor import (  # pyright: ignore[reportPrivateUsage]
     CURSOR_MAX,
@@ -34,11 +35,10 @@ from okta_mcp.exec.executor import (  # pyright: ignore[reportPrivateUsage]
 from okta_mcp.exec.executor import _not_found as not_found_message  # pyright: ignore[reportPrivateUsage]
 from okta_mcp.exec.resolve import NOT_FOUND, UserResolver
 from okta_mcp.okta import ratelimit
-from okta_mcp.okta.client import OktaClient, new_http_client
+from okta_mcp.okta.client import new_http_client
 from okta_mcp.okta.ratelimit import RequestLimiter
 from okta_mcp.okta.token import ServiceToken, TokenError
 from okta_mcp.policy.engine import Engine, Verdict
-from okta_mcp.policy.loader import build_policy
 from okta_mcp.registry.loader import (
     REGISTRY,
     Domain,
@@ -50,23 +50,8 @@ from okta_mcp.registry.loader import (
 from okta_mcp.registry.schema import InvalidArguments
 from okta_mcp.registry.spec import SpecIndex, load_spec
 
-
-class FakeTokenProvider:
-    def __init__(self, token: ServiceToken | None = None) -> None:
-        self._token = token or ServiceToken("fake-token", "Bearer")
-
-    async def token(self) -> ServiceToken:
-        return self._token
-
-    def invalidate(self, token: ServiceToken) -> None:
-        pass
-
-    def ready(self) -> bool:
-        return True
-
-
 ORG = "https://example.okta.com"
-KEY = bytes(range(32))
+KEY = CURSOR_KEY
 CALLER = "00u1caller0000000000"
 ALICE = "00u1alice00000000000"
 GROUP = "00g1emaKYZTWRYYRRTSK"
@@ -257,20 +242,10 @@ def test_an_authorizer_needs_a_resolver_for_users_get(
     ex = make(registry, okta, spec=spec)
     users = registry.domains["users"]
     only = Registry({"users": Domain("users", users.description, {"get": users.commands["get"]})})
-    common: dict[str, Any] = {
-        "engine": ex._engine,  # pyright: ignore[reportPrivateUsage]
-        "client": ex._client,  # pyright: ignore[reportPrivateUsage]
-        "cursors": Cursors(KEY),
-        "resolver": None,
-        "org_url": ORG,
-        "default_limit": 50,
-        "max_items": 1000,
-        "max_bytes": 65536,
-        "call_timeout": 30,
-    }
-    Executor(registry=only, **common)  # no authorizer: `users get` sends the value as is
+    engine, client = ex._engine, ex._client  # pyright: ignore[reportPrivateUsage]
+    make_executor(only, engine, client)  # no authorizer: `users get` sends the value as is
     with pytest.raises(ValueError, match="needs a resolver"):
-        Executor(registry=only, authorizer=allow, **common)
+        make_executor(only, engine, client, authorizer=allow)
 
 
 def test_a_list_query_is_capped_so_its_cursor_comes_back(
@@ -278,7 +253,7 @@ def test_a_list_query_is_capped_so_its_cursor_comes_back(
 ) -> None:
     """Whatever `max_bytes` allows, a resumable list's query keeps its cursor under
     `CURSOR_MAX`, or the cursor the server hands out would be refused on the way back."""
-    monkeypatch.setattr("okta_mcp.exec.executor._CURSOR_QUERY_MAX", 100)
+    monkeypatch.setattr("okta_mcp.exec.executor._CURSOR_QUERY_MAX", 100 + SEAL_OVERHEAD)
     ex = make(registry, okta, spec=spec, max_bytes=10**6)
     command = registry.domains["groups"].commands["list"]
     ex._query_fits(command, {"search": "x" * 100})  # pyright: ignore[reportPrivateUsage]
@@ -300,29 +275,19 @@ def make(
     engine: Engine | None = None,
     spec: SpecIndex | None = None,
     with_resolver: bool = True,
+    authorizer: Authorizer | None = None,
 ) -> Executor:
-    client = OktaClient(
-        new_http_client(httpx2.MockTransport(okta)),
-        org_url=ORG,
-        tokens=tokens or FakeTokenProvider(),
-        dpop=None,
-        max_inflight=10,
-        rate_limit_max_wait=10,
-        on_request=on_request,
-    )
-    policy = build_policy({"version": 1, "roles": copy.deepcopy(roles or ROLES)}, registry)
+    client = okta_client(okta, tokens=tokens, on_request=on_request)
     get_user = (spec or load_spec()).operations["getUser"]
-    return Executor(
-        registry=registry,
-        engine=engine or Engine(policy, registry, scopes),
-        client=client,
-        cursors=Cursors(KEY),
-        resolver=UserResolver(client, executor_org, get_user) if with_resolver else None,
+    return make_executor(
+        registry,
+        engine or make_engine(registry, roles or ROLES, scopes),
+        client,
+        get_user=get_user if with_resolver else None,
         org_url=executor_org,
-        default_limit=50,
-        max_items=1000,
         max_bytes=max_bytes,
         call_timeout=call_timeout,
+        authorizer=authorizer,
     )
 
 
@@ -872,19 +837,9 @@ def test_tool_name() -> None:
 
 def test_default_limit_must_fit(registry: Registry, okta: Okta) -> None:
     ex = make(registry, okta)
+    engine, client = ex._engine, ex._client  # pyright: ignore[reportPrivateUsage]
     with pytest.raises(ValueError, match="default_limit"):
-        Executor(
-            registry=registry,
-            engine=ex._engine,  # pyright: ignore[reportPrivateUsage]
-            client=ex._client,  # pyright: ignore[reportPrivateUsage]
-            cursors=Cursors(KEY),
-            resolver=None,
-            org_url=ORG,
-            default_limit=51,
-            max_items=50,
-            max_bytes=65536,
-            call_timeout=30,
-        )
+        make_executor(registry, engine, client, default_limit=51, max_items=50)
 
 
 # --- resolver ---
@@ -1461,20 +1416,7 @@ async def test_embedded_mode_narrows_the_roles_field_limit(
     async def allow(*args: Any, **kwargs: Any) -> Granted:
         return Granted(fields=(("id",), ("profile",)))
 
-    base = make(registry, okta, roles=LIMITED, spec=spec)
-    ex = Executor(
-        registry=registry,
-        engine=base._engine,  # pyright: ignore[reportPrivateUsage]
-        client=base._client,  # pyright: ignore[reportPrivateUsage]
-        cursors=Cursors(KEY),
-        resolver=base._resolver,  # pyright: ignore[reportPrivateUsage]
-        org_url=ORG,
-        default_limit=50,
-        max_items=1000,
-        max_bytes=65536,
-        call_timeout=30,
-        authorizer=allow,
-    )
+    ex = make(registry, okta, roles=LIMITED, spec=spec, authorizer=allow)
     out = await run(ex, who(READERS), "groups", "get", args={"group": okta.groups[3]["id"]})
     # Both limits hold: only `id` is in both.
     assert out == {"untrusted": True, "item": {"id": okta.groups[3]["id"]}}

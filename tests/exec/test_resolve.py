@@ -3,11 +3,11 @@ from urllib.parse import unquote
 
 import httpx2
 import pytest
+from _okta import okta_client
 from test_params import PAYLOADS
 
 from okta_mcp.exec.resolve import USER_ID, NotFound, UserResolver
-from okta_mcp.okta.client import OktaClient, UpstreamError, new_http_client
-from okta_mcp.okta.token import ServiceToken
+from okta_mcp.okta.client import UpstreamError
 from okta_mcp.registry.loader import Command, build_registry
 from okta_mcp.registry.schema import InvalidArguments
 from okta_mcp.registry.spec import SpecIndex, load_spec
@@ -15,17 +15,6 @@ from okta_mcp.registry.spec import SpecIndex, load_spec
 ORG = "https://example.okta.com"
 ALICE = "00u1alice00000000000"
 LOGIN = "Alice@Example.com"
-
-
-class Tokens:
-    async def token(self) -> ServiceToken:
-        return ServiceToken("fake-token", "Bearer")
-
-    def invalidate(self, token: ServiceToken) -> None:
-        pass
-
-    def ready(self) -> bool:
-        return True
 
 
 class Okta:
@@ -74,14 +63,7 @@ def get_groups(spec: SpecIndex) -> Command:
 
 
 def resolver(spec: SpecIndex, okta: Okta) -> UserResolver:
-    client = OktaClient(
-        new_http_client(httpx2.MockTransport(okta)),
-        org_url=ORG,
-        tokens=Tokens(),
-        dpop=None,
-        max_inflight=4,
-        rate_limit_max_wait=1,
-    )
+    client = okta_client(okta, max_inflight=4, max_wait=1)
     return UserResolver(client, ORG, spec.operations["getUser"])
 
 

@@ -4,7 +4,7 @@ from typing import Any
 import httpx2
 import jwt
 import pytest
-from _fakes import FakeTokenProvider
+from _okta import FakeTokenProvider
 from jwt.algorithms import ECAlgorithm
 
 from okta_mcp.okta.client import OktaClient, OriginError, UpstreamError, new_http_client

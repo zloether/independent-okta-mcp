@@ -16,6 +16,7 @@ import anyio
 import httpx2
 import mcp_types as types
 import pytest
+from _keys import write_key
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from starlette.applications import Starlette
@@ -30,8 +31,6 @@ from okta_mcp.embed import (
 )
 from okta_mcp.exec.executor import FORBIDDEN
 from okta_mcp.exec.output import field_limit, limit_fields
-from okta_mcp.registry.loader import Registry, load_registry
-from okta_mcp.registry.spec import SpecIndex, load_spec
 from okta_mcp.tools import NO_GRANTS
 
 ORG = "https://example.okta.com"
@@ -96,22 +95,6 @@ class Okta:
         return httpx2.Response(404, json={"errorSummary": "Not found"})
 
 
-def write_key(tmp_path: Path) -> Path:
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import rsa
-
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    path = tmp_path / "key.pem"
-    path.write_bytes(
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
-    return path
-
-
 def env(tmp_path: Path, **extra: str) -> dict[str, str]:
     values = {
         "MCP_CURSOR_KEY": "A" * 44,
@@ -119,22 +102,13 @@ def env(tmp_path: Path, **extra: str) -> dict[str, str]:
         "OKTA_ORG_URL": ORG,
         "OKTA_SCOPES": "okta.groups.read okta.users.read okta.logs.read okta.apps.read",
         "OKTA_CLIENT_ID": "0oa1service000000000",
-        "OKTA_PRIVATE_KEY_FILE": str(write_key(tmp_path)),
+        "OKTA_PRIVATE_KEY_FILE": str(write_key(tmp_path / "key.pem")),
         "OKTA_DPOP": "false",
     }
     return {**values, **extra}
 
 
-@pytest.fixture(scope="module")
-def loaded() -> tuple[SpecIndex, Registry]:
-    spec = load_spec()
-    return spec, load_registry(spec)
-
-
-@pytest.fixture(autouse=True)
-def load_once(loaded: tuple[SpecIndex, Registry], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("okta_mcp.server.load_spec", lambda: loaded[0])
-    monkeypatch.setattr("okta_mcp.server.load_registry", lambda spec: loaded[1])
+pytestmark = pytest.mark.usefixtures("load_once")
 
 
 class HeaderIdentity:
@@ -212,6 +186,15 @@ def envelope(result: types.CallToolResult) -> dict[str, Any]:
 GET = ("groups", "get")
 LIST = ("groups", "list")
 FIELDS = ("id", "profile.name")
+
+
+def test_build_app_refuses_an_sdk_that_moved_its_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rather than serve it without the identity gate."""
+    monkeypatch.setattr("okta_mcp.embed.MCP_PATH", "/moved")
+    with pytest.raises(RuntimeError, match="expected one SDK route at /mcp"):
+        app_for(tmp_path, Okta(), Rules({}))
 
 
 # --- the example: the milestone's acceptance test -----------------------------------------
@@ -810,6 +793,25 @@ async def test_a_timeline_takes_the_limit_decided_by_id(tmp_path: Path, needed: 
     else:
         assert envelope(result)["error"]["code"] == "not_found"
         assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}"]
+
+
+@pytest.mark.anyio
+async def test_a_limit_decided_by_id_holds_for_leaving_out_token_grants(tmp_path: Path) -> None:
+    """Allowed until the lookup, then narrowed to hide what the option matches on."""
+    base = ("actor.id", "target.id", "published", "eventType")
+
+    async def by_id(request: AuthorizationRequest) -> Allow | None:
+        return Allow(fields=base) if request.resolved else Allow()
+
+    okta = Okta()
+    app = app_for(tmp_path, okta, Rules({"alice": [("logs", "timeline")]}, by_id))
+    args = {"user": LOGIN, "leave_out_token_grants": True}
+    async with serving(app), client_for(app, x_test_user="alice") as client:
+        result = await client.call_tool("okta_logs", {"command": "timeline", "args": args})
+    assert envelope(result)["error"]["code"] == "not_found"
+    assert [r.url.path for r in okta.gets] == [f"/api/v1/users/{LOGIN}"]
+    line = json.loads((tmp_path / "audit.log").read_text().splitlines()[0])
+    assert (line["event"], line["reason"]) == ("tool_denied", "provider_refused")
 
 
 @pytest.mark.anyio

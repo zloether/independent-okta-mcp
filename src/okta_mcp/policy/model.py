@@ -13,8 +13,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 
 from okta_mcp.exec.output import FieldLimit, ScrubRules, field_limit
-from okta_mcp.policy.expression import ATTRIBUTE, WORDS
-from okta_mcp.registry.model import NAME, ecma_pattern
+from okta_mcp.policy.expression import WORDS
+from okta_mcp.registry.model import ATTRIBUTE, NAME, ecma_pattern
 
 WILDCARD = "*"
 # IDs only: the claim carries group IDs, and a name could be taken by another group (§8.2).

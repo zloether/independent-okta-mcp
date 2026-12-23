@@ -1,7 +1,7 @@
 """Signed cursors for resuming a cut list (design §7.3, T1 D10).
 
-A cursor is `base64url(payload) + "." + base64url(tag)`, the tag being the first 128 bits of
-HMAC-SHA256 over the encoded payload with `MCP_CURSOR_KEY`. The payload binds the caller, tool,
+A cursor is `base64url(nonce + sealed payload) + "." + base64url(tag)`, the tag being the first 128
+bits of HMAC-SHA256 over the first part with `MCP_CURSOR_KEY`. The payload binds the caller, tool,
 command and a hash of the original args, and holds the resolved path params, the **query string**
 of the page the last delivered item came from, how many of that page's items were delivered, and
 the `request_id` of the call the chain of pages started from (for the audit log, plan 10.5).
@@ -11,10 +11,9 @@ with the cursor's path params (through the same character rule as a first call) 
 plus the stored query, so even a cursor signed with a leaked key can't send the service token
 off the operation's path. The tag is checked before the payload is decoded.
 
-Sealed cursors (embedded mode, `okta_mcp.embed`) encrypt the payload with AES-256-GCM under a
-key derived from `MCP_CURSOR_KEY`, so the caller can't read the page's query or the resolved
-path params, which may hold values a field limit hides. The outer format and the HMAC tag are
-the same; the tag is still checked first.
+Every payload is sealed: encrypted with AES-256-GCM under a key derived from `MCP_CURSOR_KEY`, so
+the caller can't read the page's query or the resolved path params, which may hold values a field
+limit hides. The tag covers the sealed text and is still checked first.
 """
 
 import base64
@@ -50,6 +49,8 @@ _NONCE_BYTES = 12
 _SEAL_LABEL = b"okta-mcp cursor seal v1"
 """Derives the encryption key from the cursor key (HMAC-SHA256 as the KDF), so the HMAC key
 and the AES key are never the same bytes."""
+SEAL_OVERHEAD = -(-(_NONCE_BYTES + 16) * 4 // 3)
+"""Characters sealing adds to a cursor (nonce and GCM tag, base64), for budgets."""
 _KEYS = frozenset("vutcapqser")
 _INVALID = "cursor is not valid for this call; run the command again without it"
 NOT_VALID = _INVALID
@@ -129,32 +130,20 @@ class Cursors:
     """Issues and verifies cursors with one key. Rotating the key (new key, restart) voids the
     cursors outstanding, which callers handle by running the command again."""
 
-    def __init__(
-        self, key: bytes, *, clock: Callable[[], float] = time.time, seal: bool = False
-    ) -> None:
-        """`seal`: encrypt each payload (embedded mode)."""
+    def __init__(self, key: bytes, *, clock: Callable[[], float] = time.time) -> None:
         if len(key) < 32:
             raise ValueError("cursor key must be at least 32 bytes")
         self._key = key
         self._clock = clock
-        self._aead = AESGCM(hmac.digest(key, _SEAL_LABEL, "sha256")) if seal else None
-
-    @property
-    def overhead(self) -> int:
-        """Characters sealing adds to a cursor (nonce and GCM tag, base64), for budgets."""
-        return 0 if self._aead is None else -(-(_NONCE_BYTES + 16) * 4 // 3)
+        self._aead = AESGCM(hmac.digest(key, _SEAL_LABEL, "sha256"))
 
     def _encode(self, payload: bytes) -> str:
-        if self._aead is None:
-            return _b64(payload)
         nonce = os.urandom(_NONCE_BYTES)
         return _b64(nonce + self._aead.encrypt(nonce, payload, None))
 
     def _decode(self, body: str) -> bytes | None:
         raw = _unb64(body)
-        if raw is None or self._aead is None:
-            return raw
-        if len(raw) < _NONCE_BYTES:
+        if raw is None or len(raw) < _NONCE_BYTES:
             return None
         try:
             return self._aead.decrypt(raw[:_NONCE_BYTES], raw[_NONCE_BYTES:], None)
@@ -231,7 +220,7 @@ class Cursors:
         ):
             raise CursorError(_INVALID)
         raw = self._decode(body)
-        # None for an authentic cursor of another format version, or sealed and not
+        # None for an authentic cursor of another format version, or an unsealed one
         payload = None if raw is None else _payload(raw)
         if payload is None or (payload["u"], payload["t"], payload["c"]) != (uid, tool, command):
             raise CursorError(_INVALID)

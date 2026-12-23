@@ -16,11 +16,10 @@ from importlib.resources import files
 from types import MappingProxyType
 from typing import Any, Literal, cast
 
-SPEC = files("okta_mcp") / "data" / "specs" / "management-minimal.yaml"
-"""The pinned upstream file, byte for byte (its sha256 is in `PINNED.json`)."""
 SPEC_JSON = files("okta_mcp") / "data" / "specs" / "management-minimal.json"
-"""The same document as JSON, written by `scripts/update-spec.py`; `tests/test_spec_pin.py`
-checks the two are equal. Parsing it takes milliseconds, the YAML about a second."""
+"""The pinned upstream file, `management-minimal.yaml` (its sha256 is in `PINNED.json`), as JSON,
+written by `scripts/update-spec.py`; `tests/test_spec_pin.py` checks the two are equal. Parsing
+it takes milliseconds, the YAML about a second."""
 _METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 
 

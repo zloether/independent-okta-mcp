@@ -45,10 +45,10 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.routing import Mount, Route
+from starlette.routing import Mount
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from okta_mcp.app import OriginGuard, health_routes, ready_or_not
+from okta_mcp.app import OriginGuard, health_routes, ready_or_not, sdk_route
 from okta_mcp.attribution import record_basis
 from okta_mcp.auth.principal import Principal
 from okta_mcp.config import MCP_PATH, ConfigError, load_config
@@ -401,13 +401,6 @@ class _Authorize:
         return Granted(fields=None if result.fields is None else field_limit(result.fields))
 
 
-def _gate(app: Starlette, gate: Callable[[ASGIApp], ASGIApp]) -> None:
-    routes = [r for r in app.router.routes if isinstance(r, Route) and r.path == MCP_PATH]
-    if len(routes) != 1:
-        raise RuntimeError(f"expected one SDK route at {MCP_PATH}, found {len(routes)}")
-    routes[0].app = gate(routes[0].app)
-
-
 def build_app(
     *,
     identity: IdentityProvider,
@@ -448,7 +441,8 @@ def build_app(
         # As in `okta_mcp.app`: `OriginGuard` does this, for every route.
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
-    _gate(mcp, lambda endpoint: _IdentityGate(endpoint, identity, authorization, bounded))
+    route = sdk_route(mcp)
+    route.app = _IdentityGate(route.app, identity, authorization, bounded)
     has_token = ready_or_not(runtime.tokens.ready)
 
     @asynccontextmanager

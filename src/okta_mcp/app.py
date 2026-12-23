@@ -198,6 +198,15 @@ class ReadyGate:
         await self.app(scope, receive, send)
 
 
+def sdk_route(app: Starlette) -> Route:
+    """The SDK app's one `/mcp` route, whose endpoint a gate then wraps. Raises `RuntimeError` if
+    there isn't exactly one: an SDK upgrade that moves it must not leave it served ungated."""
+    routes = [r for r in app.router.routes if isinstance(r, Route) and r.path == MCP_PATH]
+    if len(routes) != 1:
+        raise RuntimeError(f"expected one SDK route at {MCP_PATH}, found {len(routes)}")
+    return routes[0]
+
+
 def _gate_endpoint(
     app: Starlette, ready: Callable[[], bool], *, scope: str, public_url: str
 ) -> None:
@@ -205,17 +214,15 @@ def _gate_endpoint(
     `ReadyGate(RequireToken(endpoint))`, and drop the SDK's PRM route (the outer app serves
     PRM, `prm_routes`). Both must be found exactly as expected, or the app doesn't build: an
     SDK upgrade that changes them must not leave `/mcp` with the SDK's challenge or none."""
-    routes = [r for r in app.router.routes if isinstance(r, Route) and r.path == MCP_PATH]
-    if len(routes) != 1:
-        raise RuntimeError(f"expected one SDK route at {MCP_PATH}, found {len(routes)}")
-    sdk = routes[0].app
+    route = sdk_route(app)
+    sdk = route.app
     if not isinstance(sdk, RequireAuthMiddleware):
         raise RuntimeError(f"expected the SDK's RequireAuthMiddleware at {MCP_PATH}")
     prm = [r for r in app.router.routes if isinstance(r, Route) and r.path.startswith(PRM_PATH)]
     if len(prm) != 1:
         raise RuntimeError(f"expected one SDK route under {PRM_PATH}, found {len(prm)}")
     require = RequireToken(sdk.app, scope=scope, public_url=public_url)
-    routes[0].app = ReadyGate(require, ready)
+    route.app = ReadyGate(require, ready)
     app.router.routes.remove(prm[0])
 
 
