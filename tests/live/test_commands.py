@@ -11,11 +11,16 @@ whose name looks secret- or credential-like and whose value isn't redacted (V14)
 other new keys.
 
 Path IDs come from the seed data where the path is a seeded object's (`/users/{}`,
-`/groups/{}`, `/apps/{}`, `/policies/{}`, `/groups/rules/{}`), else from the first item of the
-list command one path segment up (`/authorizationServers/{}/credentials/keys/{}` takes a key
-from `…/credentials/keys`). A command whose IDs can't be found (an empty list, a list Okta
-refuses) is skipped and reported, not failed: the org has no such object. Likewise a command
-Okta answers with `E0000015` (the org lacks the feature) is reported, not failed.
+`/groups/{}`, `/apps/{}`, `/policies/{}`, `/groups/rules/{}`, `/trustedOrigins/{}`,
+`/eventHooks/{}`, `/inlineHooks/{}`, `/hook-keys/{}`, `/hook-keys/public/{}`), else from the
+first item of the list command one path segment up (`/authorizationServers/{}/credentials/keys/{}`
+takes a key from `…/credentials/keys`). Policy history and branches exist only for access
+policies, so their policy is the org's first one, not the seeded password policy. A command whose
+IDs can't be found (an empty list, a list Okta refuses) is skipped and reported, not failed: the
+org has no such object. Likewise a command Okta answers with `E0000015` (the org lacks the
+feature) is reported, not failed. One exception: a seed of the last five that is missing, or whose
+lookup fails for any reason, `E0000015` too, fails this sweep by name. Terraform made it, so the org
+had the feature.
 
 The report (`OKTA_LIVE_REPORT`, a JSON file) holds command names, codes, counts and key names.
 Never values.
@@ -30,7 +35,7 @@ from typing import Any
 
 import pytest
 from _hygiene import redact_ids
-from _live import PAGING_SIZE, Call, Refusals, Seeds
+from _live import PAGING_SIZE, PREFIX, Call, Refusals, Seeds
 
 from okta_mcp.exec.output import REDACTED
 from okta_mcp.okta.paginate import paginate
@@ -51,8 +56,8 @@ _DEFAULTS = {("policies", "list", "type"): "PASSWORD"}
 # type only inside `$id`, and their `type` is the JSON Schema's (`object`). From the spec's
 # `LogStreamType` enum.
 _PATH_VALUES = {("schemas", "get-log-stream-schema"): ["aws_eventbridge"]}
-# Not called at all on the CI org (user decision, 2026-11-22): it will never have what these
-# need, so a refusal would say nothing about the server.
+# Not called at all on the CI org (user decision, 2026-11-22): it doesn't have what these need, so
+# a refusal would say nothing about the server.
 _NOT_RUN = {
     ("org-settings", "list-support-cases"): "needs an Okta support contract (plan 5.5)",
     # The CI org doesn't offer these scopes, so the server refuses them before calling Okta.
@@ -62,20 +67,28 @@ _NOT_RUN = {
     ("realms", "list-operations"): "org doesn't offer okta.realmAssignments.read",
     ("security", "get-bot-protection-config"): "org doesn't offer okta.botProtection.read",
     ("users", "get-risk"): "org doesn't offer okta.userRisk.read",
-    # Scopes of plan 5.8, not granted on the CI org yet.
-    ("agent-pools", "list"): "okta.agentPools.read not granted yet (plan 5.8)",
-    ("apps", "list-integrations"): "okta.oauthIntegrations.read not granted yet (plan 5.8)",
-    ("hooks", "list-event-hooks"): "okta.eventHooks.read not granted yet (plan 5.8)",
-    ("hooks", "list-inline-hooks"): "okta.inlineHooks.read not granted yet (plan 5.8)",
-    ("hooks", "list-keys"): "okta.inlineHooks.read not granted yet (plan 5.8)",
-    ("org-settings", "list-features"): "okta.features.read not granted yet (plan 5.8)",
+    # No admin role is recorded for this scope, so the app's Terraform module, which makes the CI
+    # org's grants, refuses it (plan 5.8, V6).
     ("security", "get-breached-credential-config"): (
-        "okta.breachedCredentialProtection.read not granted yet (plan 5.8)"
+        "okta.breachedCredentialProtection.read can't be granted by the setup tools (plan 5.8)"
     ),
-    ("security", "list-trusted-origins"): "okta.trustedOrigins.read not granted yet (plan 5.8)",
 }
 # A failure here is the harness's or the config's, not the org's: it fails check 2.
 _FATAL = ("invalid_arguments", "internal_error", "unavailable", "rate_limited", "timeout")
+_ACCESS_POLICY_ONLY = re.compile(r"/api/v1/policies/\{[^}]+\}/(history|branches)(/|$)")
+"""Paths whose policy must be an `ACCESS_POLICY` one (spec)."""
+_SEEDED = {
+    "/api/v1/trustedOrigins": ("security", "list-trusted-origins", "origin", "id"),
+    "/api/v1/eventHooks": ("hooks", "list-event-hooks", "event-hook", "id"),
+    "/api/v1/inlineHooks": ("hooks", "list-inline-hooks", "inline-hook", "id"),
+    "/api/v1/hook-keys": ("hooks", "list-keys", "hook-key", "id"),
+    # No list at this path, and it takes a key's `keyId`, not its `id`: Okta answers 500 for a
+    # `keyId` it doesn't know.
+    "/api/v1/hook-keys/public": ("hooks", "list-keys", "hook-key", "keyId"),
+}
+"""Path prefix → where its seed is found: list command, name after the seed prefix, and the key
+that holds the path value. Looked up by the sweep, not by the `seeds` fixture, which stops every
+live test when one is missing: only the sweep needs these."""
 _ID_KEYS = ("id", "kid", "client_id", "type", "label", "name", "contactType")
 """Where a list item keeps the value its child path takes, tried in order after the
 placeholder's own name (`{clientId}` → `clientId`, `client_id`)."""
@@ -133,6 +146,8 @@ class Ids:
             "/api/v1/groups/rules": seeds.rule_id,
         }
         self.why: str = ""
+        self.missing: dict[str, str] = {}
+        """Seeds not found, by list command: check-2 failures. Fixed text, a code or a count."""
 
     async def path_values(self, template: str) -> list[str] | None:
         """A value for each placeholder of `template`, in order, or None (`why` says which
@@ -141,8 +156,16 @@ class Ids:
         for m in _PLACEHOLDER.finditer(template):
             prefix_template = template[: m.start()].rstrip("/")
             prefix = _fill(prefix_template, values)
-            if prefix not in self._cache:
-                self._cache[prefix] = await self._first_id(prefix_template, values, m.group(1))
+            extra: dict[str, Any] = {}
+            if not values and _ACCESS_POLICY_ONLY.match(template):
+                extra = {"type": "ACCESS_POLICY"}
+                prefix += "?type=ACCESS_POLICY"
+            if prefix not in self._cache and prefix in _SEEDED:
+                self._cache[prefix] = await self._seeded_id(prefix)
+            elif prefix not in self._cache:
+                self._cache[prefix] = await self._first_id(
+                    prefix_template, values, m.group(1), extra
+                )
             value = self._cache[prefix]
             if value is None:
                 self.why = f"no id under {_shape(prefix_template)}"
@@ -150,14 +173,29 @@ class Ids:
             values.append(value)
         return values
 
-    async def _first_id(self, prefix_template: str, values: list[str], param: str) -> str | None:
+    async def _seeded_id(self, prefix: str) -> str | None:
+        domain, command, suffix, key = _SEEDED[prefix]
+        result = await self._call(domain, command, {}, select=f"{key},name", limit=200)
+        if not result.ok:
+            self.missing[f"{domain} {command}"] = f"seed {suffix}: lookup failed ({result.code})"
+            return None
+        rows = result.body.get("rows", [])
+        found = [r[0] for r in rows if r[1] == f"{PREFIX}-{suffix}" and isinstance(r[0], str)]
+        if len(found) != 1:
+            self.missing[f"{domain} {command}"] = f"seed {suffix}: {len(found)} found, expected 1"
+            return None
+        return found[0]
+
+    async def _first_id(
+        self, prefix_template: str, values: list[str], param: str, extra: dict[str, Any]
+    ) -> str | None:
         lister = LISTS.get(_shape(prefix_template))
         if lister is None or lister.operation is None:
             return None
         args = _args_for(lister, values)
         if args is None:
             return None
-        result = await self._call(lister.domain, lister.name, args, select="*", limit=1)
+        result = await self._call(lister.domain, lister.name, args | extra, select="*", limit=1)
         if not result.ok:
             return None
         items = result.body.get("items") or []
@@ -319,6 +357,8 @@ async def test_every_command(call: Call, seeds: Seeds, refusals: Refusals) -> No
                     sweep.secret_like.setdefault(name, []).append(path)
         if new:
             sweep.new_keys[name] = sorted(new)
+    for name, why in ids.missing.items():
+        sweep.failed.setdefault(name, why)
     _report(sweep)
     print(
         f"ran {len(sweep.ran)}, answered {len(sweep.ok)}, skipped {len(sweep.skipped)}, "
