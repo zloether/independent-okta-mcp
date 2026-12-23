@@ -1156,6 +1156,67 @@ def test_hint_500_is_for_simple_single_resources(spec: SpecIndex) -> None:
         _build(spec, get=GET, **{"get-groups": _with(GET_GROUPS, hint_500="Check the ID.")})
 
 
+SAME = _with(GET_GROUPS, same_data_as={"command": "get"})
+
+
+@pytest.mark.parametrize(
+    ("commands", "message"),
+    [
+        ({"probe": _with(HANDLER, same_data_as={"command": "get"})}, "not for handler commands"),
+        ({"same": _with(SAME, same_data_as={"command": "nope"})}, "nope is not a simple command"),
+        ({"same": _with(SAME, same_data_as={"command": "same"})}, "same is not a simple command"),
+        (
+            {"probe": HANDLER, "same": _with(SAME, same_data_as={"command": "probe"})},
+            "not a simple",
+        ),
+        ({"same": _with(SAME, data_classes=["org-config"])}, "lacks data classes ['pii'] of get"),
+        (
+            {"same": _with(SAME, same_data_as={"command": "get", "under": "user"})},
+            "user.id is not in the listUserGroups response schema",
+        ),
+        (
+            {"same": _with(SAME, same_data_as={"command": "get", "own": ["nope"]})},
+            "nope is not in the listUserGroups response schema",
+        ),
+        # What the other redacts is redacted here too.
+        (
+            {"get": _with(GET, redact=["profile"]), "same": SAME},
+            "doesn't redact ['profile'], as get does",
+        ),
+        # `own` is shown whatever the limit, so it may not name what the limit is for.
+        (
+            {"same": _with(SAME, same_data_as={"command": "get", "own": ["id"]})},
+            "own id is a field of get's items",
+        ),
+        (
+            {"same": _with(SAME, same_data_as={"command": "get", "own": ["profile"]})},
+            "own profile is a field of get's items",
+        ),
+        (
+            {
+                "same": _with(
+                    SAME, same_data_as={"command": "get", "under": "profile", "own": ["profile"]}
+                )
+            },
+            "own profile is a field of get's items",
+        ),
+    ],
+)
+def test_same_data_as_is_checked(
+    spec: SpecIndex, commands: dict[str, dict[str, Any]], message: str
+) -> None:
+    _build(spec, get=GET, same=SAME)
+    with pytest.raises(RegistryError) as e:
+        _build(spec, **{"get": GET, **commands})
+    assert message in str(e.value)
+
+
+def test_a_composite_isn_t_over_a_command_with_same_data_as(spec: SpecIndex) -> None:
+    probe = _with(HANDLER, fields_of="same", uses={"required": ["listUserGroups"]})
+    with pytest.raises(RegistryError, match="fields_of same, which has a same_data_as"):
+        _build(spec, get=GET, same=SAME, probe=probe)
+
+
 COUNT: dict[str, Any] = {
     "handler": "probe",
     "fields_of": "list",

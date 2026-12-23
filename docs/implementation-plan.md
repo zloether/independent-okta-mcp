@@ -400,6 +400,7 @@ Design: §5.1, §6.2, §9.2 · Depends: 5.1–5.6 · Not release-blocking
 - [x] Secrets: `scrub.yaml` `urls`, `channel.config.authScheme.value`; registry `redact` for integration `properties`; the Splunk token
 - [x] Fixtures, guides, catalogue, coverage report, okta-setup, changelog
 - [x] `/code-review` and `/security-review` (decisions log)
+- [x] A role's `deny` and field limit on `policies get`, `get-rules` and `get-rule` hold for the history and branch commands (`same_data_as`, 2026-12-23)
 - [ ] **V6, open:** whether a role below Super Admin is enough for `okta.trustedOrigins.read`, `okta.eventHooks.read`, `okta.inlineHooks.read`, `okta.agentPools.read`, `okta.oauthIntegrations.read` and `okta.features.read`, recorded as `SUPER_ADMIN` in `SCOPE_ROLES`; and any role for `okta.breachedCredentialProtection.read`, which stays out. The CI org doesn't grant the six yet, so `tests/live/test_commands.py` doesn't run their commands
 - [ ] **Open, live:** `okta.breachedCredentialProtection.read` isn't offered by the deploy org (2026-12-22), so its command can't be checked there; policy history and branches need an Early Access feature that is off there; `agent-pools` `list-updates`, `get-update` and `get-update-settings`, and whether Okta sends a next link when `limitPerPoolType` cuts the list (no agents there); V14 on real integrations, trusted origins and log streams (none there). Hooks and features are done (decisions log)
 
@@ -668,6 +669,7 @@ Why one user has one app, or doesn't, for help desk, access reviews and offboard
 - [x] **Assigned:** direct, or each group in both lists, with what manages the membership (rule, import, built-in, no rule found); user, app and assignment status; hidden icon; sign-on policy name
 - [x] **Not assigned:** the app's groups with the rules that fill them, rules that exclude the user, implicit assignment, a group that should have granted it
 - [x] Caps, `complete: false` and `skipped` when a list was cut or failed; result trimmed to `MCP_MAX_BYTES`
+- [x] The policy's name is read alongside the rest, so a slow one leaves time for the group rules (2026-12-23)
 - [x] Live check on the deploy org (2026-12-22, decisions log). Not seen live, the org has none: `imported` and `built_in` memberships, a would-grant group filled by a rule, a leftover app user record
 - [x] `/code-review` and `/security-review`, re-run on each round of fixes (2026-12-22, decisions log)
 

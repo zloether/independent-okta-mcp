@@ -9,6 +9,8 @@ description: Read Okta policies, their rules and app mappings (read-only).
 # History and branches: Okta offers both only for `ACCESS_POLICY` policies (Early Access, Identity
 # Engine). Their rules are what `get-rules` returns, at another time or not yet live. The GET that
 # previews a promotion needs okta.policies.manage, so it is excluded (catalogue).
+# One branch is the live policy, so each command names the one it matches (`same_data_as`): a
+# role's deny or field limit on that one holds here too.
 commands:
   list:
     operation: listPolicies
@@ -78,6 +80,7 @@ commands:
     args:
       policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
     view: [id, policy.name, policy.status, policy.lastUpdated]
+    same_data_as: {command: get, under: policy, own: [id]}
     data_classes: [org-config]
 
   get-history:
@@ -86,6 +89,7 @@ commands:
     args:
       policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
       branch: {path_param: branchId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    same_data_as: {command: get, under: policy, own: [id]}
     data_classes: [org-config]
 
   get-history-rules:
@@ -95,6 +99,7 @@ commands:
       policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
       branch: {path_param: branchId, pattern: "^[A-Za-z0-9]{1,64}$"}
     view: [id, name, type, status, priority, system]
+    same_data_as: {command: get-rules}
     data_classes: [org-config]
 
   list-branches:
@@ -103,6 +108,7 @@ commands:
     args:
       policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
     view: [branchInformation.id, branchInformation.status, name, status, lastUpdated]
+    same_data_as: {command: get, own: [branchInformation.id, branchInformation.status]}
     data_classes: [org-config]
 
   get-branch:
@@ -111,6 +117,7 @@ commands:
     args:
       policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
       branch: {path_param: branchId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    same_data_as: {command: get, own: [branchInformation.id, branchInformation.status]}
     data_classes: [org-config]
 
   get-branch-rules:
@@ -120,6 +127,7 @@ commands:
       policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
       branch: {path_param: branchId, pattern: "^[A-Za-z0-9]{1,64}$"}
     view: [id, name, type, status, priority, system]
+    same_data_as: {command: get-rules}
     data_classes: [org-config]
 
   get-branch-rule:
@@ -129,4 +137,5 @@ commands:
       policy: {path_param: policyId, pattern: "^[A-Za-z0-9]{1,64}$"}
       branch: {path_param: branchId, pattern: "^[A-Za-z0-9]{1,64}$"}
       rule: {path_param: ruleId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    same_data_as: {command: get-rule}
     data_classes: [org-config]
