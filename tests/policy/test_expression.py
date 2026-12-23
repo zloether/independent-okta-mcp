@@ -3,12 +3,12 @@ import pytest
 
 from okta_mcp.exec.output import ScrubRules, load_scrub
 from okta_mcp.policy.expression import (
-    ATTRIBUTE,
     ExpressionError,
     attribute,
     attributes,
     scrubbed,
 )
+from okta_mcp.registry.model import ATTRIBUTE
 
 
 @pytest.mark.parametrize(
