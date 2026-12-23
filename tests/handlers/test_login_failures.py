@@ -2415,16 +2415,17 @@ def _verify_at(minutes_before_ten: int) -> dict[str, Any]:
 
 def test_a_cut_verify_read_covers_only_windows_after_its_oldest_event() -> None:
     from okta_mcp.handlers import policy_eval as pe
-    from okta_mcp.handlers.policy_fetch import _window
+    from okta_mcp.handlers.policy_fetch import _Read, _window
 
     read = [_verify_at(m) for m in range(50)]  # 10:00 back to 09:11, newest first
     newest = datetime(2026, 11, 14, 10, 0, tzinfo=UTC)
     older = datetime(2026, 11, 14, 8, 0, tzinfo=UTC)
-    assert len(_window(read, newest, cut=True)) == 31
-    missing = _window(read, older, cut=True)
+    covered = _window(_Read(read, cut=True), newest)
+    assert isinstance(covered, list) and len(covered) == 31
+    missing = _window(_Read(read, cut=True), older)
     assert isinstance(missing, pe.Missing) and "more verify events" in missing.reason
-    assert _window(read, older, cut=False) == []
-    assert isinstance(_window([], newest, cut=True), pe.Missing)
+    assert _window(_Read(read), older) == []
+    assert isinstance(_window(_Read([], cut=True), newest), pe.Missing)
 
 
 @pytest.mark.anyio

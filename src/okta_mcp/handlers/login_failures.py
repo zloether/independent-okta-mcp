@@ -264,24 +264,17 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         finally:
             followed.set()
 
-    found: dict[str, Any] = {}
+    evaluated: list[policy_fetch.Evaluation] = []
 
     async def policies() -> None:
-        found["value"] = await policy_fetch.evaluate(
-            ctx,
-            user,
-            denials,
-            {cause: len(g.events) for cause, g in groups.items()},
-            enrollments,
-            now,
-        )
+        causes = {cause: len(g.events) for cause, g in groups.items()}
+        evaluated.append(await policy_fetch.evaluate(ctx, user, denials, causes, enrollments, now))
 
     async with anyio.create_task_group() as tg:
         tg.start_soon(follow)
         tg.start_soon(policies)
-    evaluations, password, missing = cast(
-        tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, str]], found["value"]
-    )
+    (evaluation,) = evaluated
+    evaluations = evaluation.denials
     result["causes"] = [g.render() for g in sorted(groups.values(), key=_order)]
     # The label an assignment check read now, over the one the event recorded.
     apps = [a for c in result["causes"] for a in c.get("apps", ())]
@@ -292,10 +285,11 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     result["checks"] = checks
     if evaluations:
         result["policy_evaluation"] = evaluations
-    if password is not None:
-        result["password_policy"] = password
+    if evaluation.password is not None:
+        result["password_policy"] = evaluation.password
     skipped += [
-        {"check": f"policy evaluation: {what}", "reason": why} for what, why in missing.items()
+        {"check": f"policy evaluation: {what}", "reason": why}
+        for what, why in evaluation.skipped.items()
     ]
     if skipped:
         result["skipped"] = skipped
