@@ -22,10 +22,10 @@ from test_embed import (  # pyright: ignore[reportMissingImports]
     env,
     envelope,
     http_for,
-    load_once,  # noqa: F401  # pyright: ignore[reportUnusedImport]  # autouse fixture
-    loaded,  # noqa: F401  # pyright: ignore[reportUnusedImport]  # its fixture
     serving,
 )
+
+pytestmark = pytest.mark.usefixtures("load_once")
 
 HERE = Path(__file__).parent.parent / "examples" / "cognito"
 ISSUER = "https://cognito-idp.example.com/us-east-2_Example"

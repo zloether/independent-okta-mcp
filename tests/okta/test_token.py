@@ -9,7 +9,7 @@ import anyio
 import httpx2
 import jwt
 import pytest
-from _fakes import FakeTokenProvider
+from _okta import FakeTokenProvider
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from jwt.algorithms import ECAlgorithm

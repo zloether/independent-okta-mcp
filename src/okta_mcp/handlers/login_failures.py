@@ -39,6 +39,7 @@ from okta_mcp.exec.resolve import NOT_FOUND, USER_ID, NotFound
 from okta_mcp.handlers import device_eval, log_events, policy_fetch
 from okta_mcp.handlers import policy_eval as pe
 from okta_mcp.handlers.eval_model import at as _at
+from okta_mcp.handlers.eval_model import event_risk, positive_behaviors
 from okta_mcp.handlers.eval_model import iso as _iso
 from okta_mcp.handlers.eval_model import str_of as _str
 from okta_mcp.handlers.eval_model import targets as _targets
@@ -158,10 +159,6 @@ _DEVICE_FIELDS = (
     "secure_hardware_present",
     "jailbreak",
 )
-_BEHAVIOR_NAME = re.compile(r"[A-Za-z][A-Za-z0-9 _-]{0,60}")
-_BEHAVIOR = re.compile(rf"({_BEHAVIOR_NAME.pattern})=POSITIVE")
-_LEVEL = re.compile(r"[A-Z]+")
-_RISK_LEVEL = re.compile(rf"level=({_LEVEL.pattern})")
 
 
 def _now() -> datetime:
@@ -267,24 +264,17 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         finally:
             followed.set()
 
-    found: dict[str, Any] = {}
+    evaluated: list[policy_fetch.Evaluation] = []
 
     async def policies() -> None:
-        found["value"] = await policy_fetch.evaluate(
-            ctx,
-            user,
-            denials,
-            {cause: len(g.events) for cause, g in groups.items()},
-            enrollments,
-            now,
-        )
+        causes = {cause: len(g.events) for cause, g in groups.items()}
+        evaluated.append(await policy_fetch.evaluate(ctx, user, denials, causes, enrollments, now))
 
     async with anyio.create_task_group() as tg:
         tg.start_soon(follow)
         tg.start_soon(policies)
-    evaluations, password, missing = cast(
-        tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, str]], found["value"]
-    )
+    (evaluation,) = evaluated
+    evaluations = evaluation.denials
     result["causes"] = [g.render() for g in sorted(groups.values(), key=_order)]
     # The label an assignment check read now, over the one the event recorded.
     apps = [a for c in result["causes"] for a in c.get("apps", ())]
@@ -295,10 +285,11 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     result["checks"] = checks
     if evaluations:
         result["policy_evaluation"] = evaluations
-    if password is not None:
-        result["password_policy"] = password
+    if evaluation.password is not None:
+        result["password_policy"] = evaluation.password
     skipped += [
-        {"check": f"policy evaluation: {what}", "reason": why} for what, why in missing.items()
+        {"check": f"policy evaluation: {what}", "reason": why}
+        for what, why in evaluation.skipped.items()
     ]
     if skipped:
         result["skipped"] = skipped
@@ -739,45 +730,11 @@ def _authenticators(events: list[_Event]) -> dict[str, int]:
 
 
 def _risk(events: list[_Event]) -> dict[str, int]:
-    levels: list[str] = []
-    for e in events:
-        level = _str(_at(e.raw, "securityContext.risk.level"))
-        if not level:
-            match = _RISK_LEVEL.search(_str(_at(e.raw, "debugContext.debugData.risk")))
-            level = match[1] if match else ""
-        if not level:
-            logged = _str(_at(_log_only(e), "risk.level"))
-            level = logged if _LEVEL.fullmatch(logged) else ""
-        if level:
-            levels.append(_cap(level))
-    return _top(levels)
+    return _top(_cap(level) for e in events if (level := event_risk(e.raw)))
 
 
 def _behaviors(events: list[_Event]) -> dict[str, int]:
-    """Behavior detections that were positive (`New Device`, `New Geo-Location`, …): a
-    `{name=VALUE, …}` string on most events, JSON in `logOnlySecurityData` on a policy one."""
-    found: list[str] = []
-    for e in events:
-        text = _str(_at(e.raw, "debugContext.debugData.behaviors"))
-        found.extend(m.strip() for m in _BEHAVIOR.findall(text))
-        logged = None if text else _log_only(e).get("behaviors")
-        if isinstance(logged, dict):
-            found.extend(
-                name
-                for name, value in cast(dict[str, Any], logged).items()
-                if value == "POSITIVE" and _BEHAVIOR_NAME.fullmatch(name)
-            )
-    return _top(_cap(f) for f in found)
-
-
-def _log_only(e: _Event) -> dict[str, Any]:
-    """`debugData.logOnlySecurityData`: a JSON object as a string, or {} when it isn't one."""
-    text = _at(e.raw, "debugContext.debugData.logOnlySecurityData")
-    try:
-        value = json.loads(text) if isinstance(text, str) else None
-    except (ValueError, RecursionError):
-        return {}
-    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+    return _top(_cap(name) for e in events for name in positive_behaviors(e.raw))
 
 
 def _clients(events: list[_Event]) -> list[dict[str, Any]]:

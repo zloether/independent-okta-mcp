@@ -39,6 +39,10 @@ SENSITIVITY: Mapping[DataClass, Sensitivity] = MappingProxyType(
 )
 
 NAME = r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+_SEGMENT = r"[A-Za-z_][A-Za-z0-9_]*"
+ATTRIBUTE = re.compile(rf"{_SEGMENT}(?:\.{_SEGMENT})*")
+"""A dotted attribute name, as `policy/expression.py` reads one. ASCII only, spelled out: `\\w`
+would take letters and digits Okta might fold into ASCII ones."""
 
 
 def sensitivity_of(classes: tuple[DataClass, ...]) -> Sensitivity:
@@ -229,6 +233,22 @@ class SameData(_Model):
     not named here is hidden under such a limit."""
 
 
+_HANDLER_FIELDS = frozenset(
+    {
+        "summary",
+        "args",
+        "data_classes",
+        "resumable",  # refused with its own message
+        "handler",
+        "uses",
+        "fields_of",
+        "needs_fields",
+    }
+)
+"""What a handler command may set. Any other field is refused, so one added for simple commands
+can't be set on a handler command and do nothing."""
+
+
 class CommandEntry(_Model):
     operation: str | None = None
     """The one operation of a simple command. Exactly one of `operation` and `handler`."""
@@ -299,23 +319,19 @@ class CommandEntry(_Model):
                         "commands (the spec gives them)"
                     )
             return self
+        self._check_handler()
+        return self
+
+    def _check_handler(self) -> None:
         if self.uses is None:
             raise ValueError("a handler command needs uses")
-        simple_only = {
-            "one_of_required": self.one_of_required is not None,
-            "paginate": self.paginate != "none",
-            "page_size": self.page_size is not None,
-            "items_key": self.items_key is not None,
-            "view": self.view is not None,
-            "unpaged_args": bool(self.unpaged_args),
-            "redact": bool(self.redact),
-            "caveat": self.caveat is not None,
-            "hint_500": self.hint_500 is not None,
-            "same_data_as": self.same_data_as is not None,
-            "okta_scopes_override": self.okta_scopes_override is not None,
-            "response_override": self.response_override is not None,
-        }
-        if bad := [k for k, set_ in simple_only.items() if set_]:
+        bad = [
+            name
+            for name, info in type(self).model_fields.items()
+            if name not in _HANDLER_FIELDS
+            and getattr(self, name) != info.get_default(call_default_factory=True)
+        ]
+        if bad:
             raise ValueError(f"{', '.join(bad)}: not for handler commands")
         if self.resumable is not True:
             raise ValueError("resumable: handler commands are never resumable; leave it out")
@@ -340,7 +356,6 @@ class CommandEntry(_Model):
                 raise ValueError(f"arg {name}: max_length is for strings")
             if arg.type == "array" or arg.max_items is not None:
                 raise ValueError(f"arg {name}: handler args are strings, integers or booleans")
-        return self
 
     @field_validator("args")
     @classmethod

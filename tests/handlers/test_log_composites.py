@@ -13,16 +13,13 @@ import anyio
 import anyio.lowlevel
 import httpx2
 import pytest
+from _okta import make_engine, make_executor, okta_client
 
 from okta_mcp.auth.principal import Principal
-from okta_mcp.exec.cursor import Cursors
 from okta_mcp.exec.envelope import DEADLINE_HEADROOM
 from okta_mcp.exec.executor import Call, Code, Executor, Failure, Success
-from okta_mcp.exec.resolve import UserResolver
 from okta_mcp.handlers import log_events, logs_count, logs_timeline
 from okta_mcp.handlers.login_failures import TIMESTAMP
-from okta_mcp.okta.client import OktaClient, new_http_client
-from okta_mcp.okta.token import ServiceToken
 from okta_mcp.policy.engine import Engine, Verdict
 from okta_mcp.policy.loader import build_policy
 from okta_mcp.registry.loader import Registry, load_registry
@@ -119,17 +116,6 @@ def target(kind: str, tid: str, name: str = "n", alt: str = "a") -> dict[str, An
     return {"type": kind, "id": tid, "displayName": name, "alternateId": alt}
 
 
-class Tokens:
-    async def token(self) -> ServiceToken:
-        return ServiceToken("fake-token", "Bearer")
-
-    def invalidate(self, token: ServiceToken) -> None:
-        pass
-
-    def ready(self) -> bool:
-        return True
-
-
 class Org:
     """Events newest first, paged as Okta does. Filters are recorded, not applied."""
 
@@ -189,23 +175,12 @@ def org() -> Org:
 def make(
     registry: Registry, spec: SpecIndex, org: Org, *, timeout: float = 30, max_bytes: int = 65536
 ) -> Executor:
-    client = OktaClient(
-        new_http_client(httpx2.MockTransport(org)),
-        org_url=ORG,
-        tokens=Tokens(),
-        dpop=None,
-        max_inflight=10,
-        rate_limit_max_wait=0,
-    )
-    return Executor(
-        registry=registry,
-        engine=Engine(build_policy({"version": 1, "roles": ROLES}, registry), registry, SCOPES),
-        client=client,
-        cursors=Cursors(bytes(range(32))),
-        resolver=UserResolver(client, ORG, spec.operations["getUser"]),
-        org_url=ORG,
-        default_limit=50,
-        max_items=1000,
+    client = okta_client(org, max_wait=0)
+    return make_executor(
+        registry,
+        make_engine(registry, ROLES, SCOPES),
+        client,
+        get_user=spec.operations["getUser"],
         max_bytes=max_bytes,
         call_timeout=timeout,
     )

@@ -19,7 +19,7 @@ left. Only IDs of the expected shape go into a path.
 import logging
 import math
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -29,7 +29,7 @@ import anyio
 from okta_mcp.exec.composite import Context, Skipped, cutoff, in_time
 from okta_mcp.handlers import device_eval
 from okta_mcp.handlers import policy_eval as pe
-from okta_mcp.handlers.eval_model import iso as _iso
+from okta_mcp.handlers.eval_model import iso, str_of
 
 _log = logging.getLogger(__name__)
 
@@ -51,6 +51,8 @@ _METHODS = 10
 _ASSURANCE_ID = re.compile(r"dae[A-Za-z0-9]{17}")
 _ASSURANCE = 20
 _POSTURE = 200
+_SCANNED_TYPES = ("OKTA_SIGN_ON", "MFA_ENROLL")
+_PASSWORD = "PASSWORD"  # noqa: S105  (a policy type)
 _PASSWORD_CAUSES = frozenset({"invalid_credentials", "locked_out", "password_expired"})
 
 
@@ -82,14 +84,14 @@ class DenialGroup:
             if kind == "Rule":
                 out.append(
                     RuleRef(
-                        _s(t.get("id")) or None,
-                        _s(detail.get("policyId")) or None,
-                        _s(detail.get("policyName")) or None,
-                        _s(t.get("alternateId")) or None,
+                        str_of(t.get("id")) or None,
+                        str_of(detail.get("policyId")) or None,
+                        str_of(detail.get("policyName")) or None,
+                        str_of(t.get("alternateId")) or None,
                     )
                 )
-            elif isinstance(kind, str) and "Policy" in kind and _s(t.get("id")):
-                out.append(RuleRef(None, _s(t.get("id")), _s(t.get("displayName")) or None))
+            elif isinstance(kind, str) and "Policy" in kind and str_of(t.get("id")):
+                out.append(RuleRef(None, str_of(t.get("id")), str_of(t.get("displayName")) or None))
         return out
 
 
@@ -99,7 +101,7 @@ def app_ref(target: Mapping[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, source in (("id", "id"), ("name", "alternateId"), ("type", "displayName")):
         # Okta sometimes records "unknown" for a label it couldn't resolve: no name, not that.
-        if (value := _s(target.get(source))) and not (key == "name" and value == "unknown"):
+        if (value := str_of(target.get(source))) and not (key == "name" and value == "unknown"):
             out[key] = pe.clip(value)
     return out
 
@@ -109,9 +111,9 @@ def denial_groups(events: Sequence[Mapping[str, Any]]) -> list[DenialGroup]:
     groups: dict[tuple[tuple[str, ...], str | None], DenialGroup] = {}
     for e in events:  # newest first
         ts = pe.targets(e)
-        rules = tuple(sorted(_s(t.get("id")) for t in ts if t.get("type") == "Rule"))
+        rules = tuple(sorted(str_of(t.get("id")) for t in ts if t.get("type") == "Rule"))
         app = next((t for t in ts if t.get("type") == "AppInstance"), None)
-        key = (rules, _s(app.get("id")) if app else None)
+        key = (rules, str_of(app.get("id")) if app else None)
         if key not in groups:
             groups[key] = DenialGroup([], rules, app)
         elif (
@@ -126,32 +128,341 @@ def denial_groups(events: Sequence[Mapping[str, Any]]) -> list[DenialGroup]:
     return list(groups.values())
 
 
-@dataclass
-class _Store:
-    """Results of the waves, and why any lookup is missing."""
+@dataclass(frozen=True)
+class _Read:
+    """A list Okta returned."""
 
-    skipped: dict[str, str] = field(default_factory=dict[str, str])
-    until: float = math.inf
-    """When the current wave's lookups are given up."""
+    items: list[dict[str, Any]]
+    cut: bool = False
+    """It had more than its cap: `items` may be incomplete."""
 
-    def wave(self, share: float = WAVE_SHARE) -> None:
-        self.until = cutoff(share)
 
-    def missing(self, what: str, reason: str) -> pe.Missing:
+@dataclass(frozen=True)
+class Evaluation:
+    denials: list[dict[str, Any]]
+    password: dict[str, Any] | None
+    """The password policy section; None when no cause calls for it."""
+    skipped: dict[str, str]
+    """Lookup → why it wasn't made."""
+
+
+@dataclass(frozen=True)
+class _Scan:
+    """Where to look for the rules that events name without their policy."""
+
+    policy_ids: list[str] = field(default_factory=list[str])
+    """Global session and enrollment policies, those the events name first."""
+    unlisted: list[str] = field(default_factory=list[str])
+    """Why a list to scan wasn't read: a rule not found in the rest isn't known to be absent."""
+
+
+_NOT_READ = pe.Missing("not read")
+
+
+class _Fetch:
+    """One evaluation's lookups: each result, `Missing` until it is read, and why any failed."""
+
+    def __init__(self, ctx: Context, uid: str) -> None:
+        self._ctx = ctx
+        self._uid = uid
+        self._until = math.inf
+        """When the current wave's lookups are given up."""
+        self.skipped: dict[str, str] = {}
+        self.policies: dict[str, Mapping[str, Any] | pe.Missing] = {}
+        self.rules: dict[str, _Read | pe.Missing] = {}
+        """By policy ID."""
+        self.listed: dict[str, _Read | pe.Missing] = {}
+        """Policies by type."""
+        self.zones: _Read | pe.Missing = _NOT_READ
+        self.groups: _Read | pe.Missing = _NOT_READ
+        self.membership: _Read | pe.Missing = _NOT_READ
+        self.authenticators: _Read | pe.Missing = _NOT_READ
+        self.verify: _Read | pe.Missing = _NOT_READ
+        self.methods: dict[str, _Read | pe.Missing] = {}
+        """By authenticator ID."""
+        self.assurance: dict[str, Mapping[str, Any] | pe.Missing] = {}
+        self.posture: Mapping[str, Mapping[str, Any]] | pe.Missing | None = None
+        self.posture_incomplete: str | None = None
+
+    # --- waves ---------------------------------------------------------------------------
+
+    def _wave(self, share: float = WAVE_SHARE) -> None:
+        self._until = cutoff(share)
+
+    async def named_by_events(
+        self,
+        chosen: Sequence[DenialGroup],
+        policy_ids: Sequence[str],
+        *,
+        scan: bool,
+        password: bool,
+    ) -> None:
+        """Wave 1: what the events name and the user's own state. The last one when there is no
+        denial to evaluate."""
+        self._wave(WAVE_SHARE if chosen else 1.0)
+        async with anyio.create_task_group() as tg:
+            for pid in policy_ids:
+                tg.start_soon(self._get_policy, pid)
+                tg.start_soon(self._get_rules, pid)
+            if scan:
+                for kind in _SCANNED_TYPES:
+                    tg.start_soon(self._list_policies, kind)
+            if password:
+                tg.start_soon(self._list_policies, _PASSWORD)
+            if chosen:
+                tg.start_soon(self._get_zones)
+                tg.start_soon(self._get_membership, chosen)
+                tg.start_soon(self._get_authenticators)
+                tg.start_soon(self._get_verify, chosen)
+            tg.start_soon(self._get_groups)
+
+    def scan(self, names: Collection[str | None]) -> _Scan:
+        """The listed policies to search, `names` (what the events call them) first."""
+        out = _Scan()
+        for kind in _SCANNED_TYPES:
+            found = self.listed[kind]
+            if isinstance(found, pe.Missing):
+                out.unlisted.append(f"the {kind} policies weren't read ({found.reason})")
+                continue
+            items = sorted(found.items, key=lambda p: p.get("name") not in names)
+            out.policy_ids.extend(
+                pid for p in items[:_SCANNED_POLICIES] if (pid := str_of(p.get("id")))
+            )
+            for p in items:
+                # A listed policy stands in for a `getPolicy` that failed for the same ID.
+                pid = str_of(p.get("id"))
+                if isinstance(self.policies.get(pid, _NOT_READ), pe.Missing):
+                    self.policies[pid] = p
+        return out
+
+    async def named_by_rules(
+        self,
+        policy_ids: Sequence[str],
+        scan: _Scan,
+        enrolled: Sequence[Mapping[str, Any]] | pe.Missing,
+    ) -> None:
+        """Wave 2: the rules of the policies to scan, the methods of the authenticators the
+        rules name or the user has enrolled, and the device assurance policies the rules name
+        (slice 3), those of the rules this wave reads in a wave of their own."""
+        assurance = self._assurance_named(policy_ids)
+        self._wave()
+        async with anyio.create_task_group() as tg:
+            for pid in scan.policy_ids:
+                if pid not in self.rules:
+                    tg.start_soon(self._get_rules, pid)
+            for aid in self._authenticator_ids(policy_ids, enrolled)[:_METHODS]:
+                tg.start_soon(self._get_methods, aid)
+            for aid in assurance[:_ASSURANCE]:
+                tg.start_soon(self._get_assurance, aid)
+        more = [a for a in self._assurance_named(scan.policy_ids) if a not in assurance]
+        if room := more[: max(0, _ASSURANCE - len(assurance))]:
+            self._wave()
+            async with anyio.create_task_group() as tg:
+                for aid in room:
+                    tg.start_soon(self._get_assurance, aid)
+        for aid in [*assurance, *more][_ASSURANCE:]:
+            self.assurance[aid] = self._missing(
+                "device assurance", f"more than {_ASSURANCE} assurance policies"
+            )
+
+    async def posture_checks(self) -> None:
+        """Wave 3, only when an assurance policy requires advanced posture checks: their
+        definitions (custom and built-in), for names and remediation text. An org without
+        posture checks makes no request here and needs no scope for them."""
+        read = [a for a in self.assurance.values() if not isinstance(a, pe.Missing)]
+        if not device_eval.posture_check_names(read):
+            return
+        found: dict[str, _Read | pe.Missing] = {}
+
+        async def one(key: str, operation: str) -> None:
+            found[key] = await self._list("device posture checks", operation, cap=_POSTURE)
+
+        self._wave(1.0)  # the last one
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(one, "custom", "listDevicePostureChecks")
+            tg.start_soon(one, "builtin", "listDefaultDevicePostureChecks")
+        partial = sorted(k for k, v in found.items() if isinstance(v, pe.Missing) or v.cut)
+        if partial:
+            self.posture_incomplete = (
+                f"the {' and '.join(partial)} posture check list wasn't fully read"
+            )
+        custom, builtin = (_index(found[k], "variableName") for k in ("custom", "builtin"))
+        if isinstance(custom, pe.Missing):
+            self.posture = custom if isinstance(builtin, pe.Missing) else builtin
+        else:
+            self.posture = custom if isinstance(builtin, pe.Missing) else {**custom, **builtin}
+
+    def _authenticator_ids(
+        self, policy_ids: Sequence[str], enrolled: Sequence[Mapping[str, Any]] | pe.Missing
+    ) -> list[str]:
+        """The authenticators the rules name or the user has enrolled."""
+        known = _index(self.authenticators, "key")
+        if isinstance(known, pe.Missing):
+            return []
+        keys: set[str] = set()
+        for r in self._rules_of(policy_ids):
+            keys |= pe.authenticator_ids_named(r)
+        if not isinstance(enrolled, pe.Missing):
+            keys |= {str_of(e.get("key")) for e in enrolled if e.get("status") == "ACTIVE"}
+        ids = [str_of(known[k].get("id")) for k in sorted(keys) if k in known]
+        return [a for a in ids if _AUTHENTICATOR_ID.fullmatch(a)]
+
+    def _assurance_named(self, policy_ids: Sequence[str]) -> list[str]:
+        """The device assurance policies those policies' rules name, each once."""
+        return sorted({a for r in self._rules_of(policy_ids) for a in pe.assurance_ids_named(r)})
+
+    def _rules_of(self, policy_ids: Sequence[str]) -> list[dict[str, Any]]:
+        read = [self.rules.get(pid) for pid in policy_ids]
+        return [r for found in read if isinstance(found, _Read) for r in found.items]
+
+    # --- lookups -------------------------------------------------------------------------
+
+    def _missing(self, what: str, reason: str) -> pe.Missing:
         self.skipped.setdefault(what, reason)
         return pe.Missing(reason)
 
+    async def _guard[T](self, what: str, job: Callable[[], Awaitable[T]]) -> T | pe.Missing:
+        """`job()`, or `Missing` with the reason any lookup failure gives."""
+        found = await in_time(
+            f"diagnostics login-failures {what}",
+            job,
+            _log,
+            until=self._until,
+            invalid="an ID from the event isn't one this server sends to Okta",
+        )
+        return self._missing(what, found.reason) if isinstance(found, Skipped) else found
 
-async def _guard(store: _Store, what: str, job: Callable[[], Awaitable[Any]]) -> Any:
-    """`job()`, or `Missing` with the reason any lookup failure gives."""
-    found = await in_time(
-        f"diagnostics login-failures {what}",
-        job,
-        _log,
-        until=store.until,
-        invalid="an ID from the event isn't one this server sends to Okta",
-    )
-    return store.missing(what, found.reason) if isinstance(found, Skipped) else found
+    async def _list(
+        self,
+        what: str,
+        operation: str,
+        path: Mapping[str, str] | None = None,
+        params: Mapping[str, str] | None = None,
+        *,
+        cap: int,
+    ) -> _Read | pe.Missing:
+        async def job() -> _Read:
+            items, more = await self._ctx.items(operation, path, params, mode="link", max_items=cap)
+            return _Read([pe.as_dict(x) for x in items], bool(more))
+
+        return await self._guard(what, job)
+
+    async def _get_policy(self, pid: str) -> None:
+        if not _POLICY_ID.fullmatch(pid):
+            self.policies[pid] = self._missing("policy", "a policy ID on the event isn't one")
+            return
+        found = await self._guard("policy", lambda: self._ctx.get("getPolicy", {"policyId": pid}))
+        if isinstance(found, dict):
+            self.policies[pid] = cast(dict[str, Any], found)
+        else:
+            missing = isinstance(found, pe.Missing)
+            self.policies[pid] = found if missing else pe.Missing("policy not read")
+
+    async def _get_rules(self, pid: str) -> None:
+        if not _POLICY_ID.fullmatch(pid):
+            self.rules[pid] = self._missing("policy rules", "a policy ID on the event isn't one")
+            return
+        self.rules[pid] = await self._list(
+            "policy rules", "listPolicyRules", {"policyId": pid}, cap=_RULES_PER_POLICY
+        )
+
+    async def _list_policies(self, kind: str) -> None:
+        self.listed[kind] = await self._list(
+            f"{kind} policies", "listPolicies", params={"type": kind}, cap=_POLICIES_PER_TYPE
+        )
+
+    async def _get_zones(self) -> None:
+        self.zones = await self._list("network zones", "listNetworkZones", cap=_ZONES)
+
+    async def _get_groups(self) -> None:
+        self.groups = await self._list(
+            "user groups", "listUserGroups", {"id": self._uid}, cap=_GROUPS
+        )
+
+    async def _get_membership(self, chosen: Sequence[DenialGroup]) -> None:
+        """Group changes since the oldest denial."""
+        firsts = _times(g.events[-1] for g in chosen)
+        if not firsts:
+            self.membership = _Read([])
+            return
+        params = {
+            "filter": f'eventType sw "group.user_membership." and target.id eq "{self._uid}"',
+            "since": iso(min(firsts)),
+            "sortOrder": "DESCENDING",
+            "limit": str(_MEMBERSHIP_EVENTS + 1),
+        }
+        self.membership = await self._list(
+            "group membership changes", "listLogEvents", params=params, cap=_MEMBERSHIP_EVENTS
+        )
+
+    async def _get_authenticators(self) -> None:
+        self.authenticators = await self._list("authenticators", "listAuthenticators", cap=100)
+
+    async def _get_verify(self, chosen: Sequence[DenialGroup]) -> None:
+        # One query over every denial's lookback window (the System Log's rate limit is low);
+        # each denial takes its own window in memory.
+        times = _times(g.event for g in chosen)
+        if not times:
+            self.verify = pe.Missing("the denials have no timestamp")
+            return
+        params = {
+            "filter": f'eventType eq "user.authentication.verify" and actor.id eq "{self._uid}"',
+            "since": iso(min(times) - _VERIFY_LOOKBACK),
+            "until": iso(max(times) + timedelta(seconds=1)),
+            "sortOrder": "DESCENDING",
+            "limit": str(_VERIFY_EVENTS + 1),
+        }
+        self.verify = await self._list(
+            "verify events", "listLogEvents", params=params, cap=_VERIFY_EVENTS
+        )
+
+    async def _get_methods(self, aid: str) -> None:
+        self.methods[aid] = await self._list(
+            "authenticator methods", "listAuthenticatorMethods", {"authenticatorId": aid}, cap=50
+        )
+
+    async def _get_assurance(self, aid: str) -> None:
+        # IDs from Okta, shape-checked.
+        if not _ASSURANCE_ID.fullmatch(aid):
+            self.assurance[aid] = self._missing(
+                "device assurance", "an assurance ID in a rule isn't one"
+            )
+            return
+        found = await self._guard(
+            "device assurance",
+            lambda: self._ctx.get("getDeviceAssurancePolicy", {"deviceAssuranceId": aid}),
+        )
+        self.assurance[aid] = found if isinstance(found, pe.Missing) else pe.as_dict(found)
+
+    # --- what the evaluator reads --------------------------------------------------------
+
+    def groups_now(self) -> frozenset[str] | pe.Missing:
+        if isinstance(self.groups, pe.Missing):
+            return self.groups
+        return frozenset(str_of(g.get("id")) for g in self.groups.items) - {""}
+
+    def facts(
+        self, user: Mapping[str, Any], enrolled: Sequence[Mapping[str, Any]] | pe.Missing
+    ) -> pe.Facts:
+        if isinstance(self.membership, pe.Missing):
+            membership: Sequence[Mapping[str, Any]] | pe.Missing = self.membership
+        elif self.membership.cut:
+            membership = pe.Missing("more group membership changes than were read")
+        else:
+            membership = self.membership.items
+        return pe.Facts(
+            user=user,
+            zones=_index(self.zones, "id"),
+            groups_now=self.groups_now(),
+            groups_complete=not _is_cut(self.groups),
+            membership_events=membership,
+            authenticators=_index(self.authenticators, "key"),
+            methods={aid: _index(found, "type") for aid, found in self.methods.items()},
+            enrollments=enrolled,
+            assurance=self.assurance,
+            posture_checks=self.posture,
+            posture_incomplete=self.posture_incomplete,
+        )
 
 
 async def evaluate(
@@ -161,341 +472,58 @@ async def evaluate(
     causes: Mapping[str, int],
     enrollments: Callable[[], Awaitable[Sequence[Mapping[str, Any]] | pe.Missing]],
     now: datetime,
-) -> tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, str]]:
-    """(per-denial evaluations, the password policy section or None, skipped lookups).
-    `enrollments` waits for the user's enrollments, which the slice-1 follow-up reads: wave 1
+) -> Evaluation:
+    """`enrollments` waits for the user's enrollments, which the slice-1 follow-up reads: wave 1
     runs alongside it, and only wave 2 waits."""
-    uid = cast(str, user["id"])
-    store = _Store()
     groups = denial_groups(deny_events)
     chosen = groups[:MAX_DENIALS]
     refs = [r for g in chosen for r in g.refs()]
-    policy_ids = sorted({r.policy_id for r in refs if r.policy_id})
-    need_scan = any(r.rule_id and not r.policy_id for r in refs)
+    unplaced = [r for r in refs if r.rule_id and not r.policy_id]
     need_password = (
         bool(causes.keys() & _PASSWORD_CAUSES) or user.get("status") == "PASSWORD_EXPIRED"
     )
     if not chosen and not need_password:
-        return [], None, {}
-    times = [t for g in chosen if (t := pe.time_of(g.event.get("published"))) is not None]
-    firsts = [pe.time_of(g.events[-1].get("published")) for g in chosen]
-    oldest = min((t for t in firsts if t is not None), default=None)
+        return Evaluation([], None, {})
+    policy_ids = sorted({r.policy_id for r in refs if r.policy_id})
 
-    policy: dict[str, Any] = {}
-    rules: dict[str, Any] = {}
-    listed: dict[str, Any] = {}
-    shared: dict[str, Any] = {}
-    cut: set[str] = set()
-    """Lists that had more than their cap: what was read may be incomplete."""
-
-    async def fetch_list(
-        what: str,
-        key: str,
-        operation: str,
-        path: Mapping[str, str] | None,
-        params: Mapping[str, str] | None,
-        cap: int,
-    ) -> Any:
-        async def job() -> list[Any]:
-            items, more = await ctx.items(operation, path, params, mode="link", max_items=cap)
-            if more:
-                cut.add(key)
-            return items
-
-        return await _guard(store, what, job)
-
-    async def get_policy(pid: str) -> None:
-        if not _POLICY_ID.fullmatch(pid):
-            policy[pid] = store.missing("policy", "a policy ID on the event isn't one")
-            return
-        policy[pid] = await _guard(store, "policy", lambda: ctx.get("getPolicy", {"policyId": pid}))
-
-    async def get_rules(pid: str) -> None:
-        if not _POLICY_ID.fullmatch(pid):
-            rules[pid] = store.missing("policy rules", "a policy ID on the event isn't one")
-            return
-        rules[pid] = await fetch_list(
-            "policy rules",
-            f"rules:{pid}",
-            "listPolicyRules",
-            {"policyId": pid},
-            None,
-            _RULES_PER_POLICY,
-        )
-
-    async def list_type(kind: str) -> None:
-        listed[kind] = await fetch_list(
-            f"{kind} policies",
-            f"policies:{kind}",
-            "listPolicies",
-            None,
-            {"type": kind},
-            _POLICIES_PER_TYPE,
-        )
-
-    async def zones() -> None:
-        shared["zones"] = await fetch_list(
-            "network zones", "zones", "listNetworkZones", None, None, _ZONES
-        )
-
-    async def user_groups() -> None:
-        shared["groups"] = await fetch_list(
-            "user groups", "groups", "listUserGroups", {"id": uid}, None, _GROUPS
-        )
-
-    async def membership() -> None:
-        if oldest is None:
-            shared["membership"] = []
-            return
-        params = {
-            "filter": f'eventType sw "group.user_membership." and target.id eq "{uid}"',
-            "since": _iso(oldest),
-            "sortOrder": "DESCENDING",
-            "limit": str(_MEMBERSHIP_EVENTS + 1),
-        }
-        shared["membership"] = await fetch_list(
-            "group membership changes",
-            "membership",
-            "listLogEvents",
-            None,
-            params,
-            _MEMBERSHIP_EVENTS,
-        )
-
-    async def authenticators() -> None:
-        shared["authenticators"] = await fetch_list(
-            "authenticators", "authenticators", "listAuthenticators", None, None, 100
-        )
-
-    async def verify_events() -> None:
-        # One query over every denial's lookback window (the System Log's rate limit is low);
-        # each denial takes its own window in memory.
-        if not times:
-            shared["verify"] = pe.Missing("the denials have no timestamp")
-            return
-        params = {
-            "filter": f'eventType eq "user.authentication.verify" and actor.id eq "{uid}"',
-            "since": _iso(min(times) - _VERIFY_LOOKBACK),
-            "until": _iso(max(times) + timedelta(seconds=1)),
-            "sortOrder": "DESCENDING",
-            "limit": str(_VERIFY_EVENTS + 1),
-        }
-        shared["verify"] = await fetch_list(
-            "verify events", "verify", "listLogEvents", None, params, _VERIFY_EVENTS
-        )
-
-    # Wave 1: the last one when there is no denial to evaluate.
-    store.wave(WAVE_SHARE if chosen else 1.0)
-    async with anyio.create_task_group() as tg:
-        for pid in policy_ids:
-            tg.start_soon(get_policy, pid)
-            tg.start_soon(get_rules, pid)
-        if need_scan:
-            tg.start_soon(list_type, "OKTA_SIGN_ON")
-            tg.start_soon(list_type, "MFA_ENROLL")
-        if need_password:
-            tg.start_soon(list_type, "PASSWORD")
-        if chosen:
-            tg.start_soon(zones)
-            tg.start_soon(membership)
-            tg.start_soon(authenticators)
-            tg.start_soon(verify_events)
-        tg.start_soon(user_groups)
+    fetch = _Fetch(ctx, cast(str, user["id"]))
+    await fetch.named_by_events(chosen, policy_ids, scan=bool(unplaced), password=need_password)
     enrolled = await enrollments()
+    scan = fetch.scan({r.policy_name for r in unplaced}) if unplaced else _Scan()
+    await fetch.named_by_rules(policy_ids, scan, enrolled)
+    await fetch.posture_checks()
 
-    # Wave 2: rules of listed sign-on and enrollment policies, to place rules named without
-    # their policy (the policy the event names first); authenticator methods.
-    scan: list[str] = []
-    unlisted: list[str] = []
-    """Why a list to scan wasn't read: a rule not found in the rest isn't known to be absent."""
-    if need_scan:
-        names = {r.policy_name for r in refs if r.rule_id and not r.policy_id}
-        for kind in ("OKTA_SIGN_ON", "MFA_ENROLL"):
-            found = listed.get(kind)
-            if isinstance(found, list):
-                items = [pe.as_dict(p) for p in cast(list[Any], found)]
-                items.sort(key=lambda p: p.get("name") not in names)
-                scan += [_s(p.get("id")) for p in items[:_SCANNED_POLICIES] if _s(p.get("id"))]
-                for p in items:
-                    # A listed policy stands in for a `getPolicy` that failed for the same ID.
-                    if not isinstance(policy.get(_s(p.get("id"))), dict):
-                        policy[_s(p.get("id"))] = p
-            elif isinstance(found, pe.Missing):
-                unlisted.append(f"the {kind} policies weren't read ({found.reason})")
-    auths = _by_key(shared.get("authenticators"))
-    wanted_keys: set[str] = set()
-    for pid in policy_ids:
-        for r in _list(rules.get(pid)):
-            wanted_keys |= pe.authenticator_ids_named(pe.as_dict(r))
-    if not isinstance(enrolled, pe.Missing):
-        wanted_keys |= {_s(e.get("key")) for e in enrolled if e.get("status") == "ACTIVE"}
-    methods: dict[str, Any] = {}
-
-    async def get_methods(aid: str) -> None:
-        methods[aid] = await fetch_list(
-            "authenticator methods",
-            f"methods:{aid}",
-            "listAuthenticatorMethods",
-            {"authenticatorId": aid},
-            None,
-            50,
-        )
-
-    # Device assurance policies the rules name (slice 3); IDs from Okta, shape-checked.
-    assurance_ids = sorted(
-        {
-            a
-            for pid in policy_ids
-            for r in _list(rules.get(pid))
-            for a in pe.assurance_ids_named(pe.as_dict(r))
-        }
-    )
-    assurance: dict[str, Mapping[str, Any] | pe.Missing] = {}
-
-    async def get_assurance(aid: str) -> None:
-        if not _ASSURANCE_ID.fullmatch(aid):
-            assurance[aid] = store.missing(
-                "device assurance", "an assurance ID in a rule isn't one"
-            )
-            return
-        found = await _guard(
-            store,
-            "device assurance",
-            lambda: ctx.get("getDeviceAssurancePolicy", {"deviceAssuranceId": aid}),
-        )
-        assurance[aid] = found if isinstance(found, pe.Missing) else pe.as_dict(found)
-
-    store.wave()
-    async with anyio.create_task_group() as tg:
-        for pid in scan:
-            if pid not in rules:
-                tg.start_soon(get_rules, pid)
-        if isinstance(auths, dict):
-            ids = [_s(auths[k].get("id")) for k in sorted(wanted_keys) if k in auths]
-            for aid in [a for a in ids if _AUTHENTICATOR_ID.fullmatch(a)][:_METHODS]:
-                tg.start_soon(get_methods, aid)
-        for aid in assurance_ids[:_ASSURANCE]:
-            tg.start_soon(get_assurance, aid)
-    # Rules placed by scanning were read in this wave: their assurance policies next.
-    more_ids = sorted(
-        {
-            a
-            for pid in scan
-            for r in _list(rules.get(pid))
-            for a in pe.assurance_ids_named(pe.as_dict(r))
-        }
-        - set(assurance_ids)
-    )
-    budget = max(0, _ASSURANCE - len(assurance_ids))
-    if more_ids[:budget]:
-        store.wave()
-        async with anyio.create_task_group() as tg:
-            for aid in more_ids[:budget]:
-                tg.start_soon(get_assurance, aid)
-    assurance_ids += more_ids
-    for aid in assurance_ids[_ASSURANCE:]:
-        assurance[aid] = store.missing(
-            "device assurance", f"more than {_ASSURANCE} assurance policies"
-        )
-
-    # Wave 3, only when an assurance policy requires advanced posture checks: their
-    # definitions (custom and built-in), for names and remediation text. An org without
-    # posture checks makes no request here and needs no scope for them.
-    read = [a for a in assurance.values() if not isinstance(a, pe.Missing)]
-    posture: Mapping[str, Mapping[str, Any]] | pe.Missing | None = None
-    posture_incomplete: str | None = None
-    if device_eval.posture_check_names(read):
-        found_checks: dict[str, Any] = {}
-        store.wave(1.0)  # the last one
-
-        async def checks(key: str, operation: str) -> None:
-            found_checks[key] = await fetch_list(
-                "device posture checks", f"posture:{key}", operation, None, None, _POSTURE
-            )
-
-        async with anyio.create_task_group() as tg:
-            tg.start_soon(checks, "custom", "listDevicePostureChecks")
-            tg.start_soon(checks, "builtin", "listDefaultDevicePostureChecks")
-        lists: list[list[Any]] = [
-            cast(list[Any], v) for v in found_checks.values() if isinstance(v, list)
-        ]
-        partial = [k for k, v in found_checks.items() if isinstance(v, pe.Missing)]
-        partial += [k for k in ("custom", "builtin") if f"posture:{k}" in cut]
-        if partial:
-            posture_incomplete = (
-                f"the {' and '.join(sorted(set(partial)))} posture check list wasn't fully read"
-            )
-        if lists:
-            posture = {
-                _s(c.get("variableName")): c
-                for items in lists
-                for c in (pe.as_dict(x) for x in items)
-                if _s(c.get("variableName"))
-            }
-        else:
-            posture = next(v for v in found_checks.values() if isinstance(v, pe.Missing))
-
-    # Facts.
-    raw_groups = shared.get("groups")
-    if isinstance(raw_groups, list):
-        groups_now: frozenset[str] | pe.Missing = frozenset(
-            _s(pe.as_dict(g).get("id")) for g in cast(list[Any], raw_groups)
-        ) - {""}
-    else:
-        groups_now = raw_groups if isinstance(raw_groups, pe.Missing) else pe.Missing("not read")
-    membership_events = _events(shared.get("membership"))
-    if "membership" in cut:
-        membership_events = pe.Missing("more group membership changes than were read")
-    facts = pe.Facts(
-        user=user,
-        zones=_by_id(shared.get("zones")),
-        groups_now=groups_now,
-        groups_complete="groups" not in cut,
-        membership_events=membership_events,
-        authenticators=auths if isinstance(auths, dict) else (auths or pe.Missing("not read")),
-        methods={
-            aid: (_by_type(m) if not isinstance(m, pe.Missing) else m) for aid, m in methods.items()
-        },
-        enrollments=enrolled,
-        assurance=assurance,
-        posture_checks=posture,
-        posture_incomplete=posture_incomplete,
-    )
-    verify = shared.get("verify", pe.Missing("not read"))
-    out = [_evaluate_group(g, verify, policy, rules, scan, unlisted, facts, cut) for g in chosen]
+    facts = fetch.facts(user, enrolled)
+    out = [_evaluate_group(g, fetch, scan, facts) for g in chosen]
     if len(groups) > MAX_DENIALS:
         out.append({"not_evaluated": len(groups) - MAX_DENIALS, "note": "older distinct denials"})
-    password = None
-    if need_password:
-        found = listed.get("PASSWORD")
-        if isinstance(found, pe.Missing):
-            password = {"evaluated": False, "note": found.reason}
-        else:
-            current = None if isinstance(groups_now, pe.Missing) else groups_now
-            password = pe.password_policy(
-                [pe.as_dict(p) for p in _list(found)],
-                current,
-                user,
-                causes,
-                now,
-                complete="groups" not in cut and "policies:PASSWORD" not in cut,
-            )
-    return out, password, store.skipped
+    password = _password(fetch, user, causes, now) if need_password else None
+    return Evaluation(out, password, fetch.skipped)
+
+
+def _password(
+    fetch: _Fetch, user: Mapping[str, Any], causes: Mapping[str, int], now: datetime
+) -> dict[str, Any]:
+    found = fetch.listed[_PASSWORD]
+    if isinstance(found, pe.Missing):
+        return {"evaluated": False, "note": found.reason}
+    current = fetch.groups_now()
+    return pe.password_policy(
+        found.items,
+        None if isinstance(current, pe.Missing) else current,
+        user,
+        causes,
+        now,
+        complete=not _is_cut(fetch.groups) and not found.cut,
+    )
 
 
 def _evaluate_group(
-    group: DenialGroup,
-    verify_events: Any,
-    policy: Mapping[str, Any],
-    rules: Mapping[str, Any],
-    scan: Sequence[str],
-    unlisted: Sequence[str],
-    facts: pe.Facts,
-    cut: set[str],
+    group: DenialGroup, fetch: _Fetch, scan: _Scan, facts: pe.Facts
 ) -> dict[str, Any]:
     event = group.event
     t = pe.time_of(event.get("published"))
-    verify, by = _match_verify(event, _window(verify_events, t, cut="verify" in cut))
+    verify, by = _match_verify(event, _window(fetch.verify, t))
     denial = pe.Denial(event=event, at=t, verify_events=verify, verify_by=by)
     if isinstance(facts.groups_now, pe.Missing):
         denial.groups_note = facts.groups_now.reason
@@ -511,7 +539,7 @@ def _evaluate_group(
     resolved: list[tuple[Mapping[str, Any], list[Mapping[str, Any]], Mapping[str, Any]]] = []
     unresolved: list[dict[str, Any]] = []
     for ref in group.refs():
-        found = _resolve(ref, policy, rules, scan, unlisted)
+        found = _resolve(ref, fetch, scan)
         if isinstance(found, str):
             unresolved.append(
                 {
@@ -544,14 +572,14 @@ def _evaluate_group(
     notes = [
         f"policy {pid} has more rules than were read ({_RULES_PER_POLICY}): candidates and the "
         "rule itself may be missing"
-        for pid in sorted({_s(p.get("id")) for p, _, _ in resolved} - {""})
-        if f"rules:{pid}" in cut
+        for pid in sorted({str_of(p.get("id")) for p, _, _ in resolved} - {""})
+        if _is_cut(fetch.rules.get(pid))
     ]
-    if any(k.startswith("policies:") for k in cut) and any(
+    if any(_is_cut(found) for found in fetch.listed.values()) and any(
         u.get("reason", "").startswith("rule not found") for u in unresolved
     ):
         notes.append(f"more than {_POLICIES_PER_TYPE} policies of a type: not all were searched")
-    if "zones" in cut:
+    if _is_cut(fetch.zones):
         notes.append(f"more than {_ZONES} network zones: a zone not read is undecided")
     if notes:
         out["notes"] = notes
@@ -579,25 +607,20 @@ def _evaluate_group(
 
 
 def _resolve(
-    ref: RuleRef,
-    policy: Mapping[str, Any],
-    rules: Mapping[str, Any],
-    scan: Sequence[str],
-    unlisted: Sequence[str],
+    ref: RuleRef, fetch: _Fetch, scan: _Scan
 ) -> tuple[Mapping[str, Any], list[Mapping[str, Any]], Mapping[str, Any]] | str:
     """(policy, its rules in priority order, the rule), or why not."""
 
     def ordered(pid: str) -> list[Mapping[str, Any]] | str:
-        found = rules.get(pid)
+        found = fetch.rules.get(pid, _NOT_READ)
         if isinstance(found, pe.Missing):
             return found.reason
-        items = [pe.as_dict(r) for r in _list(found)]
-        return sorted(items, key=_priority)
+        return sorted(found.items, key=_priority)
 
     if ref.policy_id:
-        p = policy.get(ref.policy_id)
-        if not isinstance(p, dict):
-            return p.reason if isinstance(p, pe.Missing) else "policy not read"
+        p = fetch.policies.get(ref.policy_id, _NOT_READ)
+        if isinstance(p, pe.Missing):
+            return p.reason
         rs = ordered(ref.policy_id)
         if isinstance(rs, str):
             return rs
@@ -605,26 +628,26 @@ def _resolve(
             # A policy named without a rule: its context, through its highest-priority rule.
             if not rs:
                 return "the policy has no rules"
-            return cast(Mapping[str, Any], p), rs, rs[0]
+            return p, rs, rs[0]
         rule = next((r for r in rs if r.get("id") == ref.rule_id), None)
-        return (cast(Mapping[str, Any], p), rs, rule) if rule else "rule not in its policy now"
+        return (p, rs, rule) if rule else "rule not in its policy now"
     reasons: list[str] = []
-    for pid in scan:
+    for pid in scan.policy_ids:
         rs = ordered(pid)
         if isinstance(rs, str):
             reasons.append(rs)
             continue
         rule = next((r for r in rs if r.get("id") == ref.rule_id), None)
         if rule is not None:
-            found = policy.get(pid)
-            if not isinstance(found, dict):
+            found = fetch.policies.get(pid, _NOT_READ)
+            if isinstance(found, pe.Missing):
                 return "the rule's policy wasn't read"
-            return cast(Mapping[str, Any], found), rs, rule
+            return found, rs, rule
     if reasons:
         return reasons[0]
     why = "rule not found in the global session or enrollment policies"
-    if unlisted:
-        why = f"the rule may exist: {unlisted[0]}"
+    if scan.unlisted:
+        why = f"the rule may exist: {scan.unlisted[0]}"
     if ref.kind and ref.kind != "unknown":
         why += f" (the event names its policy as a {pe.clip(ref.kind)!r})"
     return why
@@ -635,11 +658,12 @@ def _priority(rule: Mapping[str, Any]) -> int:
     return value if isinstance(value, int) else 10**9
 
 
-def _match_verify(event: Mapping[str, Any], found: Any) -> tuple[Any, str | None]:
+def _match_verify(
+    event: Mapping[str, Any], found: list[dict[str, Any]] | pe.Missing
+) -> tuple[list[dict[str, Any]] | pe.Missing, str | None]:
     """Only verify events of the same sign-in count: same transaction, else same root session."""
     if isinstance(found, pe.Missing):
         return found, None
-    events = [pe.as_dict(e) for e in _list(found)]
     for by, path in (
         ("transaction.id", "transaction.id"),
         ("rootSessionId", "authenticationContext.rootSessionId"),
@@ -647,61 +671,44 @@ def _match_verify(event: Mapping[str, Any], found: Any) -> tuple[Any, str | None
         want = pe.at(event, path)
         if not want:
             continue
-        matched = [e for e in events if pe.at(e, path) == want]
+        matched = [e for e in found if pe.at(e, path) == want]
         if matched:
             return matched, by
     return [], None
 
 
-def _window(found: Any, t: datetime | None, *, cut: bool = False) -> Any:
-    """The verify events in one denial's lookback window. `cut`: the read stopped at its cap,
-    newest first, so a window reaching back past the oldest event read may be missing some."""
+def _window(found: _Read | pe.Missing, t: datetime | None) -> list[dict[str, Any]] | pe.Missing:
+    """The verify events in one denial's lookback window. When the read stopped at its cap,
+    newest first, a window reaching back past the oldest event read may be missing some."""
     if isinstance(found, pe.Missing):
         return found
     if t is None:
         return pe.Missing("the denial has no timestamp")
-    if cut:
-        read = [p for e in _list(found) if (p := pe.time_of(pe.as_dict(e).get("published")))]
+    if found.cut:
+        read = _times(found.items)
         if not read or t - _VERIFY_LOOKBACK <= min(read):
             return pe.Missing(
                 f"the user has more verify events than were read ({_VERIFY_EVENTS}); "
                 "this denial's may be among those not read"
             )
-    out: list[Any] = []
-    for e in _list(found):
-        published = pe.time_of(pe.as_dict(e).get("published"))
+    out: list[dict[str, Any]] = []
+    for e in found.items:
+        published = pe.time_of(e.get("published"))
         if published is not None and t - _VERIFY_LOOKBACK <= published <= t + timedelta(seconds=1):
             out.append(e)
     return out
 
 
-def _by_id(found: Any) -> Mapping[str, Mapping[str, Any]] | pe.Missing:
-    if isinstance(found, pe.Missing) or found is None:
-        return found or pe.Missing("not read")
-    return {_s(z.get("id")): z for z in (pe.as_dict(x) for x in _list(found)) if _s(z.get("id"))}
-
-
-def _by_key(found: Any) -> dict[str, dict[str, Any]] | pe.Missing | None:
-    if isinstance(found, pe.Missing) or found is None:
-        return found
-    return {_s(a.get("key")): a for a in (pe.as_dict(x) for x in _list(found)) if _s(a.get("key"))}
-
-
-def _by_type(found: Any) -> dict[str, dict[str, Any]]:
-    return {
-        _s(m.get("type")): m for m in (pe.as_dict(x) for x in _list(found)) if _s(m.get("type"))
-    }
-
-
-def _events(found: Any) -> Sequence[Mapping[str, Any]] | pe.Missing:
+def _index(found: _Read | pe.Missing, key: str) -> dict[str, dict[str, Any]] | pe.Missing:
+    """The items by their `key`, those without one left out."""
     if isinstance(found, pe.Missing):
         return found
-    return [pe.as_dict(e) for e in _list(found)]
+    return {k: x for x in found.items if (k := str_of(x.get(key)))}
 
 
-def _list(value: Any) -> list[Any]:
-    return cast(list[Any], value) if isinstance(value, list) else []
+def _is_cut(found: _Read | pe.Missing | None) -> bool:
+    return isinstance(found, _Read) and found.cut
 
 
-def _s(value: object) -> str:
-    return value if isinstance(value, str) else ""
+def _times(events: Iterable[Mapping[str, Any]]) -> list[datetime]:
+    return [t for e in events if (t := pe.time_of(e.get("published"))) is not None]

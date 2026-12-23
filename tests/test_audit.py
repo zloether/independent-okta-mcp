@@ -36,10 +36,10 @@ from okta_mcp.exec.output import REDACTED, load_scrub
 from okta_mcp.okta.client import new_http_client
 from okta_mcp.policy.engine import Engine
 from okta_mcp.policy.loader import load_policy
-from okta_mcp.registry.loader import Registry, load_registry
-from okta_mcp.registry.spec import SpecIndex, load_spec
+from okta_mcp.registry.loader import Registry
+from okta_mcp.registry.spec import SpecIndex
 from okta_mcp.server import build_runtime, mcp_server
-from okta_mcp.tools import Text
+from okta_mcp.tools import Text, ToolOutcome
 
 PILOT = Path(__file__).parent / "policy" / "fixtures" / "pilot.yaml"
 ORG = "https://example.okta.com"
@@ -62,16 +62,7 @@ def caller(*groups: str) -> Principal:
     )
 
 
-@pytest.fixture(scope="module")
-def loaded() -> tuple[SpecIndex, Registry]:
-    spec = load_spec()
-    return spec, load_registry(spec)
-
-
-@pytest.fixture(autouse=True)
-def load_once(loaded: tuple[SpecIndex, Registry], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("okta_mcp.server.load_spec", lambda: loaded[0])
-    monkeypatch.setattr("okta_mcp.server.load_registry", lambda spec: loaded[1])
+pytestmark = pytest.mark.usefixtures("load_once")
 
 
 @pytest.fixture
@@ -106,7 +97,7 @@ def line(
     out: io.StringIO,
     tool: object,
     arguments: object,
-    outcome: object,
+    outcome: ToolOutcome | None,
     principal: Principal | None = None,
     stats: CallStats | None = None,
 ) -> dict[str, Any]:

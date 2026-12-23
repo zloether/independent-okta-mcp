@@ -5,7 +5,6 @@ guides) lands with the resources in step 3.4.
 """
 
 import itertools
-import re
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -18,7 +17,14 @@ import yaml
 from jsonschema.protocols import Validator
 from pydantic import ValidationError
 
-from okta_mcp.registry.model import HANDLER_STRING_MAX, CommandEntry, DomainFile, Sensitivity, Uses
+from okta_mcp.registry.model import (
+    ATTRIBUTE,
+    HANDLER_STRING_MAX,
+    CommandEntry,
+    DomainFile,
+    Sensitivity,
+    Uses,
+)
 from okta_mcp.registry.schema import build_schema, make_validator, synopsis
 from okta_mcp.registry.spec import Operation, SpecIndex
 
@@ -67,9 +73,6 @@ _NARROWING = frozenset(
 _EXPRESSIONS = frozenset({"filter", "search", "sortBy"})
 # Pagination and page size belong to the server (design §7.2), never to the caller.
 _RESERVED_QUERY = frozenset({"after", "limit"})
-# Dotted ASCII names: `policy/expression.ATTRIBUTE`, which can't be imported here (circular via
-# `exec.output`); a test holds the two equal.
-_ATTRIBUTE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
 class RegistryError(Exception):
@@ -443,7 +446,7 @@ def _scalar_field(attr: str, op: Operation) -> bool:
         for i in range(1, len(segments))
     )
     leaf = attr in fields and attr not in parents
-    return _ATTRIBUTE.fullmatch(attr) is not None and (leaf or under_leaf)
+    return ATTRIBUTE.fullmatch(attr) is not None and (leaf or under_leaf)
 
 
 def _has_profile(op: Operation) -> bool:

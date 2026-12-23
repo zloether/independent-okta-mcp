@@ -10,7 +10,7 @@ means to Okta what it means here, or Okta rejects it.
 import re
 
 from okta_mcp.exec.output import ScrubRules
-from okta_mcp.registry.model import Arg
+from okta_mcp.registry.model import ATTRIBUTE, Arg
 
 _COMPARISONS = frozenset({"eq", "ne", "gt", "ge", "lt", "le", "sw", "co", "ew"})
 _LITERALS = frozenset({"true", "false", "null"})
@@ -20,22 +20,19 @@ WORDS = _COMPARISONS | _LITERALS | {"pr", "and", "or", "not"}
 # attribute (`pr sw "a"`, for a custom attribute named `pr`) without being reported.
 _AFTER_ATTRIBUTE = _COMPARISONS | {"pr"}
 
-# ASCII only, spelled out: `\w` and `\d` would take letters and digits Okta might fold into
-# ASCII ones. No backslash inside a string: whether `\"` ends it is Okta's choice, and a
-# different one here would put an attribute name where this module sees a value.
-_SEGMENT = r"[A-Za-z_][A-Za-z0-9_]*"
+# ASCII only, spelled out: `\d` would take digits Okta might fold into ASCII ones. No backslash
+# inside a string: whether `\"` ends it is Okta's choice, and a different one here would put an
+# attribute name where this module sees a value.
 _TOKEN = re.compile(
     rf"""
       (?P<space>\x20+)
     | (?P<paren>[()])
     | (?P<string>"[^"\\]*")
     | (?P<number>-?[0-9]+(?:\.[0-9]+)?(?![A-Za-z0-9_.]))
-    | (?P<name>{_SEGMENT}(?:\.{_SEGMENT})*(?![A-Za-z0-9_.]))
+    | (?P<name>{ATTRIBUTE.pattern}(?![A-Za-z0-9_.]))
     """,
     re.VERBOSE,
 )
-ATTRIBUTE = re.compile(rf"{_SEGMENT}(?:\.{_SEGMENT})*")
-"""What `attributes` can return, for the policy loader to hold `search_attributes` to."""
 
 
 class ExpressionError(ValueError):

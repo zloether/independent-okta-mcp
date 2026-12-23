@@ -8,8 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from _keys import write_key
 from mcp import Client, StdioServerParameters
 
 from okta_mcp import __main__ as entry
@@ -214,18 +213,6 @@ WARNS = (
     "version: 1\nroles:\n  r:\n    groups: ['00g1readers000000000']\n"
     "    allow: {groups: ['*']}\n    include_sensitive: ['*']\n"
 )
-
-
-def write_key(path: Path) -> Path:
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    path.write_bytes(
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
-    return path
 
 
 def http_env(tmp_path: Path, **extra: str) -> dict[str, str]:
