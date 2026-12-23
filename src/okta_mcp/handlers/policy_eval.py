@@ -34,7 +34,9 @@ from okta_mcp.handlers.eval_model import (
     clip,
     device_os,
     either,
+    event_risk,
     policy_os,
+    positive_behaviors,
     row,
     status,
     str_ids,
@@ -397,20 +399,9 @@ def _platform(cond: Mapping[str, Any], d: Denial, facts: Facts) -> list[Row]:
     return rows
 
 
-_RISK_LEVEL = re.compile(r"level=(\w+)")
-
-
-def event_risk(event: Mapping[str, Any]) -> str | None:
-    level = str_of(at(event, "securityContext.risk.level"))
-    if not level:
-        match = _RISK_LEVEL.search(str_of(at(event, "debugContext.debugData.risk")))
-        level = match[1] if match else ""
-    return level.upper() or None
-
-
 def _risk_score(cond: Mapping[str, Any], d: Denial, facts: Facts) -> list[Row]:
     want = str_of(cond.get("level")).upper() or "ANY"
-    actual = event_risk(d.event)
+    actual = event_risk(d.event).upper() or None
     if want == "ANY":
         return [row("riskScore.level", "ANY", actual, True)]
     if actual is None:
@@ -418,19 +409,11 @@ def _risk_score(cond: Mapping[str, Any], d: Denial, facts: Facts) -> list[Row]:
     return [row("riskScore.level", want, actual, actual == want)]
 
 
-_BEHAVIOR = re.compile(r"([A-Za-z][A-Za-z0-9 _-]{0,60})=POSITIVE")
-
-
 def _risk_behaviors(cond: Mapping[str, Any], d: Denial, facts: Facts) -> list[Row]:
     wanted = str_ids(cond.get("behaviors"))
     if not wanted:
         return []
-    seen = sorted(
-        {
-            m.strip()
-            for m in _BEHAVIOR.findall(str_of(at(d.event, "debugContext.debugData.behaviors")))
-        }
-    )
+    seen = sorted(set(positive_behaviors(d.event)))
     return [
         row(
             "risk.behaviors",

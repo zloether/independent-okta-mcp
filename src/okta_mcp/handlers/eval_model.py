@@ -1,6 +1,7 @@
 """What the evaluators of `diagnostics login-failures` share (plan 9.1): the facts a handler
 fetched, one denial, tri-state rows and the helpers that read untrusted Okta data. Pure."""
 
+import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -164,6 +165,44 @@ def time_of(value: object) -> datetime | None:
 def iso(t: datetime) -> str:
     """The System Log's `since`/`until` form: UTC, milliseconds, `Z`."""
     return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+_BEHAVIOR_NAME = re.compile(r"[A-Za-z][A-Za-z0-9 _-]{0,60}")
+_BEHAVIOR = re.compile(rf"({_BEHAVIOR_NAME.pattern})=POSITIVE")
+_LEVEL = re.compile(r"[A-Z]+")
+_RISK_LEVEL = re.compile(rf"level=({_LEVEL.pattern})")
+
+
+def event_risk(event: Mapping[str, Any]) -> str:
+    """The event's risk level, or "" when it carries none: `securityContext`, else debugData's
+    `{level=HIGH, …}` text, else its `logOnlySecurityData` (policy events)."""
+    if level := str_of(at(event, "securityContext.risk.level")):
+        return level
+    if match := _RISK_LEVEL.search(str_of(at(event, "debugContext.debugData.risk"))):
+        return match[1]
+    logged = str_of(at(_log_only(event), "risk.level"))
+    return logged if _LEVEL.fullmatch(logged) else ""
+
+
+def positive_behaviors(event: Mapping[str, Any]) -> list[str]:
+    """Behavior detections that were positive (`New Device`, `New Geo-Location`, …): a
+    `{name=VALUE, …}` string on most events, JSON in `logOnlySecurityData` on a policy one."""
+    if text := str_of(at(event, "debugContext.debugData.behaviors")):
+        return [m.strip() for m in _BEHAVIOR.findall(text)]
+    return [
+        name
+        for name, value in as_dict(_log_only(event).get("behaviors")).items()
+        if value == "POSITIVE" and _BEHAVIOR_NAME.fullmatch(name)
+    ]
+
+
+def _log_only(event: Mapping[str, Any]) -> dict[str, Any]:
+    """`debugData.logOnlySecurityData`: a JSON object as a string, or {} when it isn't one."""
+    text = at(event, "debugContext.debugData.logOnlySecurityData")
+    try:
+        return as_dict(json.loads(text)) if isinstance(text, str) else {}
+    except (ValueError, RecursionError):
+        return {}
 
 
 def either(groups: list[tuple[str, list[Row]]], check: str, required: str) -> list[Row]:

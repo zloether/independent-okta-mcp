@@ -1,6 +1,7 @@
 """The pure policy evaluator of `diagnostics login-failures` (plan 9.1 slice 2): zones, each
 condition, the verification gate, rule diagnosis, group state as of the event, password policy."""
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -255,6 +256,48 @@ def test_risk_score() -> None:
     e["securityContext"]["risk"] = {"level": "HIGH"}
     assert only(pe.conditions({"riskScore": {"level": "LOW"}}, denial(e), facts()))["pass"] is False
     assert only(pe.conditions({"riskScore": {"level": "LOW"}}, denial(), facts()))["pass"] is None
+
+
+@pytest.mark.parametrize(
+    ("event", "ok"),
+    [
+        (ev(debugContext={"debugData": {"risk": "{reasons=x, level=HIGH}"}}), True),
+        # What a live policy event has (plan 9.1), read as the result's causes read it.
+        (
+            ev(
+                debugContext={
+                    "debugData": {"logOnlySecurityData": json.dumps({"risk": {"level": "HIGH"}})}
+                }
+            ),
+            True,
+        ),
+        (
+            ev(debugContext={"debugData": {"logOnlySecurityData": '{"risk": {"level": "x y"}}'}}),
+            None,
+        ),
+        (ev(debugContext={"debugData": {"logOnlySecurityData": "[1"}}), None),
+    ],
+)
+def test_risk_score_from_debug_data(event: dict[str, Any], ok: bool | None) -> None:
+    r = only(pe.conditions({"riskScore": {"level": "HIGH"}}, denial(event), facts()))
+    assert r["pass"] is ok
+
+
+@pytest.mark.parametrize(
+    "debug",
+    [
+        {"behaviors": "{New Device=POSITIVE, New IP=NEGATIVE}"},
+        {
+            "logOnlySecurityData": json.dumps(
+                {"behaviors": {"New Device": "POSITIVE", "New IP": "NEGATIVE"}}
+            )
+        },
+    ],
+)
+def test_risk_behaviors_lists_those_detected(debug: dict[str, str]) -> None:
+    event = ev(debugContext={"debugData": debug})
+    r = only(pe.conditions({"risk": {"behaviors": ["beh1"]}}, denial(event), facts()))
+    assert r["actual"] == {"detected": ["New Device"]} and r["pass"] is None
 
 
 def test_el_names_attributes_never_values() -> None:
