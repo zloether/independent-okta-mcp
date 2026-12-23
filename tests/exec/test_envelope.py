@@ -5,6 +5,7 @@ from typing import Any
 import anyio
 import httpx2
 import pytest
+from _okta import okta_client
 
 from okta_mcp.exec import envelope
 from okta_mcp.exec.envelope import (
@@ -15,10 +16,9 @@ from okta_mcp.exec.envelope import (
     list_result,
 )
 from okta_mcp.exec.output import REDACTED, load_scrub
-from okta_mcp.okta.client import OktaClient, UpstreamError, new_http_client
+from okta_mcp.okta.client import UpstreamError
 from okta_mcp.okta.paginate import PaginationError, paginate
 from okta_mcp.okta.ratelimit import RateLimited
-from okta_mcp.okta.token import ServiceToken
 
 RULES = load_scrub()
 ORG = "https://example.okta.com"
@@ -53,14 +53,6 @@ async def result(items: list[Any], *, then_sleep: float = 0, **kw: Any) -> dict[
     return json.loads(text)
 
 
-class Tokens:
-    async def token(self) -> ServiceToken:
-        return ServiceToken("fake-token", "Bearer")
-
-    def invalidate(self, token: ServiceToken) -> None:
-        pass
-
-
 class Okta:
     """Answers with `pages` in order, each linking to the next."""
 
@@ -76,14 +68,7 @@ class Okta:
 
 
 def okta_items(okta: Okta) -> AsyncGenerator[tuple[Any, str, int]]:
-    client = OktaClient(
-        new_http_client(httpx2.MockTransport(okta)),
-        org_url=ORG,
-        tokens=Tokens(),
-        dpop=None,
-        max_inflight=10,
-        rate_limit_max_wait=10,
-    )
+    client = okta_client(okta)
     return paginate(client, GROUPS, {"limit": "200"}, mode="link")
 
 

@@ -13,20 +13,11 @@ from starlette.applications import Starlette
 
 from okta_mcp.app import serve_http
 from okta_mcp.config import Config, load_config
-from okta_mcp.registry.loader import Registry, load_registry
-from okta_mcp.registry.spec import SpecIndex, load_spec
-
-
-@pytest.fixture(scope="module")
-def loaded() -> tuple[SpecIndex, Registry]:
-    spec = load_spec()
-    return spec, load_registry(spec)
 
 
 @pytest.fixture(autouse=True)
-def load_once(loaded: tuple[SpecIndex, Registry], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("okta_mcp.server.load_spec", lambda: loaded[0])
-    monkeypatch.setattr("okta_mcp.server.load_registry", lambda spec: loaded[1])
+def _load_once(load_once: None) -> None:
+    pass
 
 
 @pytest.fixture

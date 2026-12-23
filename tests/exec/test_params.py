@@ -2,11 +2,10 @@ from typing import Any
 
 import httpx2
 import pytest
+from _okta import okta_client
 from _samples import SAMPLES
 
 from okta_mcp.exec.params import build_request, build_url, check_args, path_segment
-from okta_mcp.okta.client import OktaClient, new_http_client
-from okta_mcp.okta.token import ServiceToken
 from okta_mcp.registry.loader import Command, build_registry, load_registry
 from okta_mcp.registry.schema import InvalidArguments
 from okta_mcp.registry.spec import SpecIndex, load_spec
@@ -169,14 +168,6 @@ def _cases() -> list[tuple[Command, str, object]]:
     ]
 
 
-class Tokens:
-    async def token(self) -> ServiceToken:
-        return ServiceToken("fake-token", "Bearer")
-
-    def invalidate(self, token: ServiceToken) -> None:
-        pass
-
-
 class Okta:
     def __init__(self) -> None:
         self.requests: list[httpx2.Request] = []
@@ -187,14 +178,7 @@ class Okta:
 
 
 async def _call(okta: Okta, cmd: Command, args: dict[str, Any]) -> None:
-    client = OktaClient(
-        new_http_client(httpx2.MockTransport(okta)),
-        org_url=ORG,
-        tokens=Tokens(),
-        dpop=None,
-        max_inflight=10,
-        rate_limit_max_wait=10,
-    )
+    client = okta_client(okta)
     url, params = build_request(cmd, args, ORG)
     await client.get(url, params)
 

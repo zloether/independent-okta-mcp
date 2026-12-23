@@ -29,8 +29,8 @@ from okta_mcp.auth.principal import Principal
 from okta_mcp.config import load_config
 from okta_mcp.exec.output import load_scrub
 from okta_mcp.okta.client import new_http_client
-from okta_mcp.registry.loader import Registry, load_registry
-from okta_mcp.registry.spec import SpecIndex, load_spec
+from okta_mcp.registry.loader import load_registry
+from okta_mcp.registry.spec import load_spec
 from okta_mcp.server import build_runtime, mcp_server
 
 ORG = "https://example.okta.com"
@@ -111,16 +111,7 @@ def caller(*groups: str) -> Principal:
     )
 
 
-@pytest.fixture(scope="module")
-def loaded() -> tuple[SpecIndex, Registry]:
-    spec = load_spec()
-    return spec, load_registry(spec)
-
-
-@pytest.fixture(autouse=True)
-def load_once(loaded: tuple[SpecIndex, Registry], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("okta_mcp.server.load_spec", lambda: loaded[0])
-    monkeypatch.setattr("okta_mcp.server.load_registry", lambda spec: loaded[1])
+pytestmark = pytest.mark.usefixtures("load_once")
 
 
 def env(tmp_path: Path, **extra: str) -> dict[str, str]:

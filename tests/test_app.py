@@ -10,6 +10,7 @@ import httpx2
 import mcp_types as types
 import pytest
 import uvicorn
+from _keys import write_key
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.auth.provider import AccessToken
@@ -22,8 +23,6 @@ from okta_mcp.config import Config, load_config
 from okta_mcp.exec.executor import INTERNAL
 from okta_mcp.okta.client import new_http_client
 from okta_mcp.policy.loader import PolicyError
-from okta_mcp.registry.loader import Registry, load_registry
-from okta_mcp.registry.spec import SpecIndex, load_spec
 from okta_mcp.server import LIST_TTL_MS, build_runtime
 
 PILOT = Path(__file__).parent / "policy" / "fixtures" / "pilot.yaml"
@@ -106,22 +105,6 @@ class Okta:
         return httpx2.Response(404, json={"errorSummary": "Not found"})
 
 
-def write_key(tmp_path: Path) -> Path:
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import rsa
-
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    path = tmp_path / "key.pem"
-    path.write_bytes(
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
-    return path
-
-
 def env(tmp_path: Path, **extra: str) -> dict[str, str]:
     values = {
         "MCP_PUBLIC_URL": PUBLIC,
@@ -133,22 +116,13 @@ def env(tmp_path: Path, **extra: str) -> dict[str, str]:
         "OKTA_ORG_URL": ORG,
         "OKTA_SCOPES": "okta.groups.read okta.networkZones.read",
         "OKTA_CLIENT_ID": "0oa1service000000000",
-        "OKTA_PRIVATE_KEY_FILE": str(write_key(tmp_path)),
+        "OKTA_PRIVATE_KEY_FILE": str(write_key(tmp_path / "key.pem")),
         "OKTA_DPOP": "false",
     }
     return {**values, **extra}
 
 
-@pytest.fixture(scope="module")
-def loaded() -> tuple[SpecIndex, Registry]:
-    spec = load_spec()
-    return spec, load_registry(spec)
-
-
-@pytest.fixture(autouse=True)
-def load_once(loaded: tuple[SpecIndex, Registry], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("okta_mcp.server.load_spec", lambda: loaded[0])
-    monkeypatch.setattr("okta_mcp.server.load_registry", lambda spec: loaded[1])
+pytestmark = pytest.mark.usefixtures("load_once")
 
 
 @pytest.fixture

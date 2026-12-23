@@ -2,7 +2,6 @@
 what grants an app or would, what is never returned (rule expressions), what is never claimed
 (a cut or failed list as "no path", an empty rule list as "added by hand")."""
 
-import copy
 import json
 from collections.abc import Callable
 from typing import Any
@@ -11,19 +10,15 @@ from urllib.parse import parse_qs, unquote
 import anyio
 import httpx2
 import pytest
+from _okta import make_engine, make_executor, okta_client
 
 from okta_mcp.attribution import collect
 from okta_mcp.auth.principal import Principal
 from okta_mcp.exec.composite import OUT_OF_TIME
-from okta_mcp.exec.cursor import Cursors
 from okta_mcp.exec.envelope import DEADLINE_HEADROOM
 from okta_mcp.exec.executor import Call, Code, Executor, Failure, Success
-from okta_mcp.exec.resolve import NOT_FOUND, UserResolver
+from okta_mcp.exec.resolve import NOT_FOUND
 from okta_mcp.handlers import app_access as aa
-from okta_mcp.okta.client import OktaClient, new_http_client
-from okta_mcp.okta.token import ServiceToken
-from okta_mcp.policy.engine import Engine
-from okta_mcp.policy.loader import build_policy
 from okta_mcp.registry.loader import Registry, load_registry
 from okta_mcp.registry.spec import SpecIndex, load_spec
 
@@ -58,17 +53,6 @@ def rule(n: int, fills: list[int], status: str = "ACTIVE", **people: Any) -> dic
         "conditions": {"expression": {"value": EXPRESSION}, "people": people},
         "actions": {"assignUserToGroups": {"groupIds": [gid(g) for g in fills]}},
     }
-
-
-class Tokens:
-    async def token(self) -> ServiceToken:
-        return ServiceToken("fake-token", "Bearer")
-
-    def invalidate(self, token: ServiceToken) -> None:
-        pass
-
-    def ready(self) -> bool:
-        return True
 
 
 class Org:
@@ -189,25 +173,12 @@ def make(
     max_bytes: int = 65536,
     call_timeout: float = 30,
 ) -> Executor:
-    client = OktaClient(
-        new_http_client(httpx2.MockTransport(org)),
-        org_url=ORG,
-        tokens=Tokens(),
-        dpop=None,
-        max_inflight=10,
-        rate_limit_max_wait=10,
-    )
-    return Executor(
-        registry=registry,
-        engine=Engine(
-            build_policy({"version": 1, "roles": copy.deepcopy(ROLES)}, registry), registry, scopes
-        ),
-        client=client,
-        cursors=Cursors(bytes(range(32))),
-        resolver=UserResolver(client, ORG, spec.operations["getUser"]),
-        org_url=ORG,
-        default_limit=50,
-        max_items=1000,
+    client = okta_client(org)
+    return make_executor(
+        registry,
+        make_engine(registry, ROLES, scopes),
+        client,
+        get_user=spec.operations["getUser"],
         max_bytes=max_bytes,
         call_timeout=call_timeout,
     )

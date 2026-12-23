@@ -12,8 +12,7 @@ from typing import Any
 import httpx2
 import mcp_types as types
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from _keys import write_key
 from mcp import Client
 from mcp.shared.exceptions import MCPError
 
@@ -25,8 +24,6 @@ from okta_mcp.okta.client import new_http_client
 from okta_mcp.okta.dpop import DPoP
 from okta_mcp.okta.token import ClientCredentialsProvider, SSWSProvider
 from okta_mcp.policy.loader import PolicyError
-from okta_mcp.registry.loader import Registry, load_registry
-from okta_mcp.registry.spec import SpecIndex, load_spec
 from okta_mcp.server import (
     LIST_TTL_MS,
     RESOURCE_NOT_FOUND,
@@ -97,17 +94,7 @@ async def running(
             yield client, runtime
 
 
-@pytest.fixture(scope="module")
-def loaded() -> tuple[SpecIndex, Registry]:
-    spec = load_spec()
-    return spec, load_registry(spec)
-
-
-@pytest.fixture(autouse=True)
-def load_once(loaded: tuple[SpecIndex, Registry], monkeypatch: pytest.MonkeyPatch) -> None:
-    """The spec takes a second to load; every runtime here gets the same one."""
-    monkeypatch.setattr("okta_mcp.server.load_spec", lambda: loaded[0])
-    monkeypatch.setattr("okta_mcp.server.load_registry", lambda spec: loaded[1])
+pytestmark = pytest.mark.usefixtures("load_once")
 
 
 @pytest.fixture
@@ -381,23 +368,10 @@ async def test_resources_per_principal(config: Config, mode: str) -> None:
 # --- startup ------------------------------------------------------------------------------
 
 
-def write_key(tmp_path: Path) -> Path:
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    path = tmp_path / "key.pem"
-    path.write_bytes(
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
-    return path
-
-
 def service_app_env(tmp_path: Path, **extra: str) -> dict[str, str]:
     values = env(tmp_path, OKTA_CLIENT_ID="0oa1service000000000", **extra)
     del values["OKTA_API_TOKEN"]
-    values["OKTA_PRIVATE_KEY_FILE"] = str(write_key(tmp_path))
+    values["OKTA_PRIVATE_KEY_FILE"] = str(write_key(tmp_path / "key.pem"))
     return values
 
 

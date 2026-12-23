@@ -9,6 +9,7 @@ from urllib.parse import parse_qs
 
 import httpx2
 import pytest
+from _okta import okta_client
 
 from okta_mcp.exec.cursor import (
     CURSOR_TTL,
@@ -24,9 +25,8 @@ from okta_mcp.exec.cursor import (
 from okta_mcp.exec.envelope import list_result
 from okta_mcp.exec.output import load_scrub
 from okta_mcp.exec.params import build_request
-from okta_mcp.okta.client import OktaClient, new_http_client
+from okta_mcp.okta.client import OktaClient
 from okta_mcp.okta.paginate import paginate
-from okta_mcp.okta.token import ServiceToken
 from okta_mcp.registry.loader import Command, Registry, load_registry
 from okta_mcp.registry.spec import load_spec
 
@@ -503,14 +503,6 @@ def test_never_resumable_with_an_unpaged_arg(registry: Registry) -> None:
 # --- end to end: cut, resume, cut again ---
 
 
-class Tokens:
-    async def token(self) -> ServiceToken:
-        return ServiceToken("fake-token", "Bearer")
-
-    def invalidate(self, token: ServiceToken) -> None:
-        pass
-
-
 class Okta:
     """A group's members in pages of `page_size`, linked with `after`. Records every URL."""
 
@@ -535,14 +527,7 @@ class Okta:
 
 
 def client_for(okta: Okta) -> OktaClient:
-    return OktaClient(
-        new_http_client(httpx2.MockTransport(okta)),
-        org_url=ORG,
-        tokens=Tokens(),
-        dpop=None,
-        max_inflight=10,
-        rate_limit_max_wait=10,
-    )
+    return okta_client(okta)
 
 
 async def call(

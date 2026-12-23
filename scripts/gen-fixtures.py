@@ -24,12 +24,11 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
-import yaml
 from fixturelib import Neutralizer, okta_id
 
 from okta_mcp.exec.output import pick
 from okta_mcp.registry.loader import Command, Registry, RegistryError, load_registry
-from okta_mcp.registry.spec import SPEC, Resolver, SpecError, load_spec
+from okta_mcp.registry.spec import SPEC_JSON, Resolver, SpecError, load_spec
 
 FIXTURES = Path(__file__).parents[1] / "tests" / "fixtures"
 MAX_DEPTH = 8
@@ -110,7 +109,7 @@ _OMIT: Any = object()
 
 
 def raw_spec() -> dict[str, Any]:
-    return cast(dict[str, Any], yaml.load(SPEC.read_bytes(), Loader=yaml.CSafeLoader))
+    return cast(dict[str, Any], json.loads(SPEC_JSON.read_bytes()))
 
 
 def body(spec: Mapping[str, Any], command: Command) -> Any:

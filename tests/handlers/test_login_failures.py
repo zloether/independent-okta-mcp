@@ -12,17 +12,13 @@ from urllib.parse import parse_qs, unquote, unquote_plus
 import anyio
 import httpx2
 import pytest
+from _okta import make_engine, make_executor, okta_client
 
 from okta_mcp.auth.principal import Principal
 from okta_mcp.exec.composite import INTERNAL, OUT_OF_TIME
-from okta_mcp.exec.cursor import Cursors
 from okta_mcp.exec.executor import ARGS_ONLY, FORBIDDEN, Call, Code, Executor, Failure, Success
-from okta_mcp.exec.resolve import NOT_FOUND, UserResolver
+from okta_mcp.exec.resolve import NOT_FOUND
 from okta_mcp.handlers import login_failures as lf
-from okta_mcp.okta.client import OktaClient, new_http_client
-from okta_mcp.okta.token import ServiceToken
-from okta_mcp.policy.engine import Engine
-from okta_mcp.policy.loader import build_policy
 from okta_mcp.registry.loader import Registry, load_registry
 from okta_mcp.registry.spec import SpecIndex, load_spec
 
@@ -39,17 +35,6 @@ ROLES: dict[str, Any] = {
     # A wildcard reaches normal commands only; this one is sensitive.
     "wildcard": {"groups": [WILDCARD_ONLY], "allow": {"diagnostics": ["*"], "groups": ["*"]}},
 }
-
-
-class Tokens:
-    async def token(self) -> ServiceToken:
-        return ServiceToken("fake-token", "Bearer")
-
-    def invalidate(self, token: ServiceToken) -> None:
-        pass
-
-    def ready(self) -> bool:
-        return True
 
 
 def event(
@@ -243,25 +228,12 @@ def make(
     scopes: frozenset[str] = ALL_SCOPES,
     call_timeout: float = 30,
 ) -> Executor:
-    client = OktaClient(
-        new_http_client(httpx2.MockTransport(org)),
-        org_url=ORG,
-        tokens=Tokens(),
-        dpop=None,
-        max_inflight=10,
-        rate_limit_max_wait=10,
-    )
-    policy = build_policy({"version": 1, "roles": copy.deepcopy(ROLES)}, registry)
-    return Executor(
-        registry=registry,
-        engine=Engine(policy, registry, scopes),
-        client=client,
-        cursors=Cursors(bytes(range(32))),
-        resolver=UserResolver(client, ORG, spec.operations["getUser"]),
-        org_url=ORG,
-        default_limit=50,
-        max_items=1000,
-        max_bytes=65536,
+    client = okta_client(org)
+    return make_executor(
+        registry,
+        make_engine(registry, ROLES, scopes),
+        client,
+        get_user=spec.operations["getUser"],
         call_timeout=call_timeout,
     )
 
@@ -1497,14 +1469,7 @@ async def test_follow_ups_run_concurrently(ex: Executor, org: Org) -> None:
             await gate.wait()  # each waits for the others: only concurrent calls finish
         return await Org.__call__(org, request)
 
-    client = OktaClient(
-        new_http_client(httpx2.MockTransport(slow)),
-        org_url=ORG,
-        tokens=Tokens(),
-        dpop=None,
-        max_inflight=10,
-        rate_limit_max_wait=10,
-    )
+    client = okta_client(slow)
     ex._client = client  # pyright: ignore[reportPrivateUsage]
     out = await diagnose(ex)
     # The three follow-ups ran at once (the gate opened); the policy lookups come after.
@@ -2407,14 +2372,7 @@ async def test_both_log_reads_run_together(ex: Executor, org: Org) -> None:
                 await gate.wait()
         return await Org.__call__(org, request)
 
-    ex._client = OktaClient(  # pyright: ignore[reportPrivateUsage]
-        new_http_client(httpx2.MockTransport(slow)),
-        org_url=ORG,
-        tokens=Tokens(),
-        dpop=None,
-        max_inflight=10,
-        rate_limit_max_wait=10,
-    )
+    ex._client = okta_client(slow)  # pyright: ignore[reportPrivateUsage]
     out = await diagnose(ex)
     assert "user" in out and len(started) == 2
 
