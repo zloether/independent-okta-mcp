@@ -669,7 +669,7 @@ Why one user has one app, or doesn't, for help desk, access reviews and offboard
 - [x] **Assigned:** direct, or each group in both lists, with what manages the membership (rule, import, built-in, no rule found); user, app and assignment status; hidden icon; sign-on policy name
 - [x] **Not assigned:** the app's groups with the rules that fill them, rules that exclude the user, implicit assignment, a group that should have granted it
 - [x] Caps, `complete: false` and `skipped` when a list was cut or failed; result trimmed to `MCP_MAX_BYTES`
-- [x] The first reads get half of the time left, so a slow one leaves time for the group rules (2026-12-23)
+- [x] The policy's name gets half of the time left, so a slow one leaves time for the group rules (2026-12-23)
 - [x] Live check on the deploy org (2026-12-22, decisions log). Not seen live, the org has none: `imported` and `built_in` memberships, a would-grant group filled by a rule, a leftover app user record
 - [x] `/code-review` and `/security-review`, re-run on each round of fixes (2026-12-22, decisions log)
 

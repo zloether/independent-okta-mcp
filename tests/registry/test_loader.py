@@ -1178,6 +1178,23 @@ SAME = _with(GET_GROUPS, same_data_as={"command": "get"})
             {"same": _with(SAME, same_data_as={"command": "get", "own": ["nope"]})},
             "nope is not in the listUserGroups response schema",
         ),
+        # `own` is shown whatever the limit, so it may not name what the limit is for.
+        (
+            {"same": _with(SAME, same_data_as={"command": "get", "own": ["id"]})},
+            "own id is a field of get's items",
+        ),
+        (
+            {"same": _with(SAME, same_data_as={"command": "get", "own": ["profile"]})},
+            "own profile is a field of get's items",
+        ),
+        (
+            {
+                "same": _with(
+                    SAME, same_data_as={"command": "get", "under": "profile", "own": ["profile"]}
+                )
+            },
+            "own profile is a field of get's items",
+        ),
     ],
 )
 def test_same_data_as_is_checked(

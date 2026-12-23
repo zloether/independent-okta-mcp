@@ -684,7 +684,9 @@ def _check_fields_of(domains: Mapping[str, Domain]) -> list[str]:
 def _check_same_data(domains: Mapping[str, Domain]) -> list[str]:
     """`same_data_as` names a simple command of the domain with no `same_data_as` of its own (the
     policy loader follows one step), whose data classes this one covers, and its paths are in the
-    response: a wrong `under` would hide everything under a limit, a wrong `own` nothing."""
+    response: a wrong `under` would hide everything under a limit. An `own` path is shown whatever
+    the limit, so one that overlaps `under`, or a field the spec gives the other's items, is
+    refused. The spec leaves some fields out (a policy's `conditions`): review `own` by hand."""
     errors: list[str] = []
     for d in domains.values():
         for c in d.commands.values():
@@ -703,6 +705,14 @@ def _check_same_data(domains: Mapping[str, Domain]) -> list[str]:
                 errors.append(f"{where}: lacks data classes {sorted(missing)} of {of.name}")
             fields = c.operation.response.fields
             prefix = "" if same.under is None else f"{same.under}."
+            theirs = of.operation.response.fields if same.under is None else {same.under}
+            errors.extend(
+                f"{where}: own {path} is a field of {of.name}'s items"
+                for path in same.own
+                if any(
+                    f"{f}.".startswith(f"{path}.") or f"{path}.".startswith(f"{f}.") for f in theirs
+                )
+            )
             errors.extend(
                 f"{where}: {path} is not in the {c.operation.operation_id} response schema"
                 for path in (*same.own, *(f"{prefix}{v}" for v in of.entry.view or ("id",)))

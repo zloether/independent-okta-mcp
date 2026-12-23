@@ -5,8 +5,8 @@ Order of work:
 1. The user (`getUser`, through the resolver's rules), then the app, by ID or exact label. One
    after the other, so a user the caller may not ask about answers before the app is read.
 2. At the same time: the user's assignment, the user's groups, the app's groups and the name of
-   the app's sign-on policy. All but the assignment get half of the time left, so one that hangs
-   leaves the group rules (3) the rest.
+   the app's sign-on policy. The name gets half of the time left, so a slow one leaves the group
+   rules (3) the rest; the lists get all of it, since without them there are no rules to read.
 3. Assigned: the groups in both lists are what grants the app, and each one's membership is
    explained by its type or by the rules that manage it. Not assigned: the app's groups, each
    with the group rules that fill it.
@@ -133,12 +133,12 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
             failed.append(e)
             tg.cancel_scope.cancel()  # nothing else is worth waiting for
 
-    async def optional(name: str, job: Callable[[], Awaitable[Any]]) -> None:
+    async def optional(
+        name: str, job: Callable[[], Awaitable[Any]], until: float | None = None
+    ) -> None:
         read[name] = await _in_time(name, job, until=until)
 
     policy_id = _policy_id(app)
-    # The group rules are read after these, so a hung one may not use all the time.
-    until = cutoff(WAVE_SHARE)
     async with anyio.create_task_group() as tg:
         tg.start_soon(assignment)
         tg.start_soon(optional, "user_groups", lambda: _user_groups(ctx, uid))
@@ -148,6 +148,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
                 optional,
                 "sign_on_policy",
                 lambda: ctx.get("getPolicy", {"policyId": policy_id}),
+                cutoff(WAVE_SHARE),
             )
     if failed:
         raise failed[0]

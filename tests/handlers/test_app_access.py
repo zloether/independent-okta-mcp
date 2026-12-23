@@ -95,6 +95,7 @@ class Org:
         self.rules: list[dict[str, Any]] = []
         self.managing: dict[str, list[dict[str, Any]]] = {}
         self.slow: str = ""
+        self.delay: dict[str, float] = {}
         self.override: Callable[[httpx2.Request], httpx2.Response | None] | None = None
 
     def assign(self, scope: str, status: str = "ACTIVE") -> None:
@@ -114,6 +115,9 @@ class Org:
         self.requests.append(request)
         if self.slow and request.url.path.endswith(self.slow):
             await anyio.sleep(60)
+        for path, seconds in self.delay.items():
+            if request.url.path.endswith(path):
+                await anyio.sleep(seconds)
         assert request.method == "GET"
         if self.override is not None and (response := self.override(request)) is not None:
             return response
@@ -718,7 +722,7 @@ async def test_a_slow_list_is_skipped_not_a_timeout(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("scope", ["GROUP", None])
-async def test_a_slow_first_read_leaves_time_for_the_group_rules(
+async def test_a_slow_policy_name_leaves_time_for_the_group_rules(
     registry: Registry, spec: SpecIndex, org: Org, scope: str | None
 ) -> None:
     org.app_groups = [group(1)]
@@ -728,11 +732,24 @@ async def test_a_slow_first_read_leaves_time_for_the_group_rules(
         org.assign(scope)
         org.user_groups = [group(1)]
     org.slow = f"/policies/{POLICY}"
-    # 1 s of it is the headroom: the first reads stop after 1 s, and the rules get the other.
+    # 1 s of it is the headroom: the name is given up after 1 s, and the rules get the other.
     out = await call(make(registry, spec, org, call_timeout=3))
     assert {"check": "sign_on_policy", "reason": OUT_OF_TIME} in out["skipped"]
     (row,) = out["would_grant" if scope is None else "paths"]
     assert row["rules"][0]["name"] == "Rule 1"
+
+
+@pytest.mark.anyio
+async def test_the_group_lists_may_use_all_the_time(
+    registry: Registry, spec: SpecIndex, org: Org
+) -> None:
+    """Without them there are no rules to look up, so time kept back for those would be lost."""
+    org.assign("GROUP")
+    org.app_groups = org.user_groups = [group(1)]
+    org.delay = {f"/apps/{APP}/groups": 1.4}  # of 2 s: over half
+    out = await call(make(registry, spec, org, call_timeout=3))
+    assert out["complete"] is True
+    assert out["paths"][0]["group"]["id"] == gid(1)
 
 
 @pytest.mark.anyio
