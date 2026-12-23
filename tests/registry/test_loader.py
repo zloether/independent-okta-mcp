@@ -1178,6 +1178,11 @@ SAME = _with(GET_GROUPS, same_data_as={"command": "get"})
             {"same": _with(SAME, same_data_as={"command": "get", "own": ["nope"]})},
             "nope is not in the listUserGroups response schema",
         ),
+        # What the other redacts is redacted here too.
+        (
+            {"get": _with(GET, redact=["profile"]), "same": SAME},
+            "doesn't redact ['profile'], as get does",
+        ),
         # `own` is shown whatever the limit, so it may not name what the limit is for.
         (
             {"same": _with(SAME, same_data_as={"command": "get", "own": ["id"]})},
@@ -1202,8 +1207,14 @@ def test_same_data_as_is_checked(
 ) -> None:
     _build(spec, get=GET, same=SAME)
     with pytest.raises(RegistryError) as e:
-        _build(spec, get=GET, **commands)
+        _build(spec, **{"get": GET, **commands})
     assert message in str(e.value)
+
+
+def test_a_composite_isn_t_over_a_command_with_same_data_as(spec: SpecIndex) -> None:
+    probe = _with(HANDLER, fields_of="same", uses={"required": ["listUserGroups"]})
+    with pytest.raises(RegistryError, match="fields_of same, which has a same_data_as"):
+        _build(spec, get=GET, same=SAME, probe=probe)
 
 
 COUNT: dict[str, Any] = {

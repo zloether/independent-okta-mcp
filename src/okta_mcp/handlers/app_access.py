@@ -4,9 +4,8 @@ Order of work:
 
 1. The user (`getUser`, through the resolver's rules), then the app, by ID or exact label. One
    after the other, so a user the caller may not ask about answers before the app is read.
-2. At the same time: the user's assignment, the user's groups, the app's groups and the name of
-   the app's sign-on policy. The name gets half of the time left, so a slow one leaves the group
-   rules (3) the rest; the lists get all of it, since without them there are no rules to read.
+2. At the same time: the user's assignment, the user's groups and the app's groups. The name of
+   the app's sign-on policy is read alongside this and 3, so a slow one holds up neither.
 3. Assigned: the groups in both lists are what grants the app, and each one's membership is
    explained by its type or by the rules that manage it. Not assigned: the app's groups, each
    with the group rules that fill it.
@@ -27,7 +26,7 @@ from typing import Any, cast
 import anyio
 
 from okta_mcp.attribution import record_target
-from okta_mcp.exec.composite import WAVE_SHARE, Context, Skipped, cutoff, in_time
+from okta_mcp.exec.composite import Context, Skipped, in_time
 from okta_mcp.exec.resolve import USER_ID, NotFound
 from okta_mcp.handlers.eval_model import as_dict, as_list, at, clip, str_ids, str_of
 from okta_mcp.okta.client import UpstreamError
@@ -117,9 +116,46 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(uid, str) or not USER_ID.fullmatch(uid):
         raise RuntimeError("the resolver returned a user without a valid ID")
     app = await _app(ctx, args["app"])
-    app_id = cast(str, app["id"])
-    record_target("app", app_id)
+    record_target("app", cast(str, app["id"]))
+    policy_id = _policy_id(app)
+    named = anyio.Event()
+    policy: list[Any] = []
 
+    async def name_policy(pid: str) -> None:
+        policy.append(
+            await _in_time("sign_on_policy", lambda: ctx.get("getPolicy", {"policyId": pid}))
+        )
+        named.set()
+
+    async def app_row(skipped: list[dict[str, str]]) -> dict[str, Any]:
+        if policy_id is not None:
+            await named.wait()
+        return _app_row(app, policy_id, policy[0] if policy else None, skipped)
+
+    result: dict[str, Any] = {}
+    # Raised as is after the task group, as in `_diagnose`.
+    failed: list[Exception] = []
+    async with anyio.create_task_group() as tg:
+        if policy_id is not None:
+            tg.start_soon(name_policy, policy_id)
+        try:
+            result = await _diagnose(ctx, user, app, app_row)
+        except Exception as e:
+            failed.append(e)
+            tg.cancel_scope.cancel()
+    if failed:
+        raise failed[0]
+    return result
+
+
+async def _diagnose(
+    ctx: Context,
+    user: Mapping[str, Any],
+    app: Mapping[str, Any],
+    app_row: Callable[[list[dict[str, str]]], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    """The result, with the app's row from `app_row`, asked for once everything else is read."""
+    uid, app_id = cast(str, user["id"]), cast(str, app["id"])
     skipped: list[dict[str, str]] = []
     read: dict[str, Any] = {}
     # Raised as is after the task group, which would wrap it in an ExceptionGroup that the
@@ -133,23 +169,13 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
             failed.append(e)
             tg.cancel_scope.cancel()  # nothing else is worth waiting for
 
-    async def optional(
-        name: str, job: Callable[[], Awaitable[Any]], until: float | None = None
-    ) -> None:
-        read[name] = await _in_time(name, job, until=until)
+    async def optional(name: str, job: Callable[[], Awaitable[Any]]) -> None:
+        read[name] = await _in_time(name, job)
 
-    policy_id = _policy_id(app)
     async with anyio.create_task_group() as tg:
         tg.start_soon(assignment)
         tg.start_soon(optional, "user_groups", lambda: _user_groups(ctx, uid))
         tg.start_soon(optional, "app_groups", lambda: _app_groups(ctx, app_id))
-        if policy_id is not None:
-            tg.start_soon(
-                optional,
-                "sign_on_policy",
-                lambda: ctx.get("getPolicy", {"policyId": policy_id}),
-                cutoff(WAVE_SHARE),
-            )
     if failed:
         raise failed[0]
 
@@ -176,7 +202,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {
         "headline": "",
         "user": _user(user),
-        "app": _app_row(app, policy_id, read.get("sign_on_policy"), skipped),
+        "app": {},  # last: its policy's name may still be on its way
     }
     if record is not None:
         result["assignment"] = _assignment_row(record)
@@ -206,6 +232,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
                 reason = f"only {_GROUPS_SHOWN} are shown"
                 skipped.append({"check": name, "reason": reason})
                 unread.add("groups_shown")
+    result["app"] = await app_row(skipped)
     result["checks"] = _checks(user, app, record)
     if skipped:
         result["skipped"] = skipped
@@ -219,10 +246,8 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
 # --- reads -------------------------------------------------------------------------------
 
 
-async def _in_time[T](
-    name: str, job: Callable[[], Awaitable[T]], *, until: float | None = None
-) -> T | Skipped:
-    return await in_time(f"diagnostics app-access {name}", job, _log, until=until)
+async def _in_time[T](name: str, job: Callable[[], Awaitable[T]]) -> T | Skipped:
+    return await in_time(f"diagnostics app-access {name}", job, _log)
 
 
 async def _app(ctx: Context, value: object) -> dict[str, Any]:

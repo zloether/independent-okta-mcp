@@ -732,7 +732,6 @@ async def test_a_slow_policy_name_leaves_time_for_the_group_rules(
         org.assign(scope)
         org.user_groups = [group(1)]
     org.slow = f"/policies/{POLICY}"
-    # 1 s of it is the headroom: the name is given up after 1 s, and the rules get the other.
     out = await call(make(registry, spec, org, call_timeout=3))
     assert {"check": "sign_on_policy", "reason": OUT_OF_TIME} in out["skipped"]
     (row,) = out["would_grant" if scope is None else "paths"]
@@ -740,16 +739,13 @@ async def test_a_slow_policy_name_leaves_time_for_the_group_rules(
 
 
 @pytest.mark.anyio
-async def test_the_group_lists_may_use_all_the_time(
+async def test_the_policy_name_may_use_all_the_time(
     registry: Registry, spec: SpecIndex, org: Org
 ) -> None:
-    """Without them there are no rules to look up, so time kept back for those would be lost."""
-    org.assign("GROUP")
-    org.app_groups = org.user_groups = [group(1)]
-    org.delay = {f"/apps/{APP}/groups": 1.4}  # of 2 s: over half
+    org.assign("USER")
+    org.delay = {f"/policies/{POLICY}": 1.4}  # of the 2 s left
     out = await call(make(registry, spec, org, call_timeout=3))
-    assert out["complete"] is True
-    assert out["paths"][0]["group"]["id"] == gid(1)
+    assert out["app"]["sign_on_policy"]["name"] and "skipped" not in out
 
 
 @pytest.mark.anyio

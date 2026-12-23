@@ -656,6 +656,8 @@ def _check_fields_of(domains: Mapping[str, Domain]) -> list[str]:
                     "domain on an operation in uses"
                 )
                 continue
+            if of.entry.same_data_as is not None:  # the policy loader follows one step
+                errors.append(f"{where}: fields_of {of.name}, which has a same_data_as")
             errors.extend(
                 f"{where}: needs_fields: {f!r} is not a field of {of.name}'s items"
                 for f in c.entry.needs_fields
@@ -703,6 +705,9 @@ def _check_same_data(domains: Mapping[str, Domain]) -> list[str]:
                 continue
             if missing := set(of.entry.data_classes) - set(c.entry.data_classes):
                 errors.append(f"{where}: lacks data classes {sorted(missing)} of {of.name}")
+            prefixed = {r if same.under is None else f"{same.under}.{r}" for r in of.entry.redact}
+            if bare := prefixed - set(c.entry.redact):
+                errors.append(f"{where}: doesn't redact {sorted(bare)}, as {of.name} does")
             fields = c.operation.response.fields
             prefix = "" if same.under is None else f"{same.under}."
             theirs = of.operation.response.fields if same.under is None else {same.under}

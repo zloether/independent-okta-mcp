@@ -42,8 +42,6 @@ INTERNAL = "internal error; the server log has the details"
 OUT_OF_TIME = "not read before the call's time limit"
 """The reason of a lookup `in_time` gave up."""
 
-WAVE_SHARE = 0.5
-"""Of the time left, what one wave of optional lookups may use when another may follow it."""
 _YIELD_EVERY = 25
 """Items a `stream` hands over between two chances for other tasks to run."""
 _SERVER_PARAMS = frozenset({"after"})
