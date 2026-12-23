@@ -38,6 +38,7 @@ import json
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import partial
 from types import MappingProxyType
 from typing import Any, cast
 from urllib.parse import quote
@@ -83,7 +84,7 @@ from okta_mcp.handlers import HANDLERS
 from okta_mcp.logs import log_internal, request_id
 from okta_mcp.okta import ratelimit
 from okta_mcp.okta.client import OktaClient, UpstreamError, json_body
-from okta_mcp.okta.paginate import Mode, PaginationError, paginate
+from okta_mcp.okta.paginate import PaginationError, paginate
 from okta_mcp.okta.ratelimit import RateLimited
 from okta_mcp.policy.engine import Engine, Verdict
 from okta_mcp.registry.loader import Command, Registry
@@ -804,85 +805,62 @@ class Executor:
         entry = command.entry
         args = options.args
         items: AsyncGenerator[tuple[Any, str, int]]
-        cut_by_okta = False
-        unfollowed = False
         unpaged = any(a in args for a in entry.unpaged_args)
         resume = options.resume
-        # `response_override: wrapped` (V8): Okta may send the wrapper's list as null.
-        null_items = (
-            entry.response_override is not None and entry.response_override.kind == "wrapped"
-        )
-        key = entry.items_key
-        caveat = () if entry.caveat is None else (entry.caveat,)
+        warnings = () if entry.caveat is None else (entry.caveat,)
+        # The warning if Okta cuts the list where no cursor can go on; None once it hasn't.
+        cut_warning: str | None = None
+        if resume is not None:
+            warnings = (*warnings, RESUMED_WARNING)
+        elif unpaged:
+            cut_warning = UNPAGED_WARNING
+        elif entry.paginate == "none":
+            cut_warning = UNFOLLOWED_WARNING
         # Before the resolver and any page: a `select` long enough to fill `max_bytes` with the
         # envelope alone fails without an Okta request. Reserved at the most warnings it can get.
         list_budget(
             cols=options.cols,
             limit=options.limit,
             max_bytes=self._max_bytes,
-            warnings=(
-                *caveat,
-                *(
-                    (RESUMED_WARNING,)
-                    if resume
-                    else (UNPAGED_WARNING,)
-                    if unpaged
-                    else (UNFOLLOWED_WARNING,)
-                    if entry.paginate == "none"
-                    else ()
-                ),
+            warnings=warnings if cut_warning is None else (*warnings, cut_warning),
+        )
+        pages = partial(
+            paginate,
+            self._client,
+            items_key=entry.items_key,
+            # `response_override: wrapped` (V8): Okta may send the wrapper's list as null.
+            null_items=(
+                entry.response_override is not None and entry.response_override.kind == "wrapped"
             ),
         )
         if resume is not None:
             # No resolver: the cursor's path params are the resolved ones.
             url = resume_url(command, resume, self._org_url)
-            items = after(
-                paginate(
-                    self._client, url, mode=entry.paginate, items_key=key, null_items=null_items
-                ),
-                resume.skip,
-            )
+            items = after(pages(url, mode=entry.paginate), resume.skip)
             bound: Mapping[str, str] = resume.path_params
-            warnings: tuple[str, ...] = (RESUMED_WARNING,)
         else:
             resolved = await self._resolved(command, options)
             url, params = build_request(command, resolved, self._org_url)
-            if unpaged:
-                # One page, links ignored. Read whole first, so the cut is judged on the page
-                # Okta returned, not on how much of it `limit` or the byte budget lets out.
-                page = [
-                    x
-                    async for x in paginate(
-                        self._client, url, params, mode="none", items_key=key, null_items=null_items
-                    )
-                ]
-                cut_by_okta = len(page) >= cast(int, entry.page_size)
-                items = _replay(page)
-            elif entry.paginate == "none":
-                # One page by the spec (no `after`), read whole: if Okta sends a next link
-                # anyway (a newer API than the pinned spec), the list is cut, not complete.
+            bound = path_params(command, resolved)
+            if cut_warning is None:
+                items = pages(url, params, mode=entry.paginate)
+            else:
+                # One page. Read whole first, so the cut is judged on the page Okta returned,
+                # not on how much of it `limit` or the byte budget lets out.
                 more: list[bool] = []
                 page = [
                     x
-                    async for x in paginate(
-                        self._client,
-                        url,
-                        params,
-                        mode="none",
-                        items_key=key,
-                        null_items=null_items,
-                        on_unfollowed=lambda: more.append(True),
+                    async for x in pages(
+                        url, params, mode="none", on_unfollowed=lambda: more.append(True)
                     )
                 ]
-                unfollowed = bool(more)
+                # Unpaged args: links ignored, a full page may be cut. Else one page by the spec
+                # (no `after`): if Okta sends a next link anyway (a newer API than the pinned
+                # spec), the list is cut, not complete.
+                cut = len(page) >= cast(int, entry.page_size) if unpaged else bool(more)
+                if not cut:
+                    cut_warning = None
                 items = _replay(page)
-            else:
-                mode: Mode = entry.paginate
-                items = paginate(
-                    self._client, url, params, mode=mode, items_key=key, null_items=null_items
-                )
-            bound = path_params(command, resolved)
-            warnings = ()
         issue = (
             self._cursors.issuer(
                 uid=call.principal.uid,
@@ -893,12 +871,9 @@ class Executor:
                 # The chain's first call: this one, or the one the cursor came from.
                 origin=resume.origin if resume is not None else request_id.get() or "",
             )
-            if resumable(command, args) and not unfollowed
+            if resumable(command, args) and cut_warning is None
             else None
         )
-        if unfollowed:
-            cut_by_okta = True
-            warnings = (UNFOLLOWED_WARNING,)
         returned: list[str | None] = []
         text = await list_result(
             items,
@@ -908,8 +883,8 @@ class Executor:
             limit=options.limit,
             max_bytes=self._max_bytes,
             next_cursor=issue,
-            warnings=(*caveat, *warnings),
-            cut_by_okta=cut_by_okta,
+            warnings=warnings,
+            cut_warning=cut_warning,
             fields=options.result_fields,
             on_row=(lambda item: returned.append(_item_id(item))) if self._result_ids else None,
         )

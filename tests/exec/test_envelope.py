@@ -583,7 +583,10 @@ def test_item_result_over_max_bytes() -> None:
 @pytest.mark.parametrize("limit", [3, 5, 50])
 async def test_cut_by_okta_is_reported_wherever_reading_stops(limit: int) -> None:
     out = await result(
-        [group(i) for i in range(5)], next_cursor=None, cut_by_okta=True, limit=limit
+        [group(i) for i in range(5)],
+        next_cursor=None,
+        cut_warning=envelope.UNPAGED_WARNING,
+        limit=limit,
     )
     assert out["count"] == min(limit, 5)
     assert out["truncated"] == "non_resumable"
@@ -601,7 +604,11 @@ async def test_cut_by_okta_warning_keeps_other_warnings_and_fits_the_budget() ->
     items = [group(i, "x" * 30) for i in range(40)]
     for max_bytes in range(1024, 3000, 97):
         out = await result(
-            items, next_cursor=None, cut_by_okta=True, max_bytes=max_bytes, warnings=["first"]
+            items,
+            next_cursor=None,
+            cut_warning=envelope.UNPAGED_WARNING,
+            max_bytes=max_bytes,
+            warnings=["first"],
         )
         assert out["warnings"] == ["first", envelope.UNPAGED_WARNING]
         assert out["truncated"] == "non_resumable"
@@ -610,4 +617,4 @@ async def test_cut_by_okta_warning_keeps_other_warnings_and_fits_the_budget() ->
 @pytest.mark.anyio
 async def test_cut_by_okta_cant_be_resumable() -> None:
     with pytest.raises(ValueError, match="resumable"):
-        await result([group(1)], cut_by_okta=True)
+        await result([group(1)], cut_warning=envelope.UNPAGED_WARNING)

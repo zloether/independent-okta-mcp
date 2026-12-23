@@ -12,6 +12,7 @@ import logging
 import math
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import aclosing
+from dataclasses import dataclass
 from typing import Any, Literal, cast, get_args
 
 import anyio
@@ -113,6 +114,17 @@ def list_budget(
     return budget
 
 
+@dataclass(frozen=True, slots=True)
+class _Row:
+    """One row of a list result."""
+
+    text: str
+    cursor: str | None
+    """Resumes after this row; None if the list isn't resumable."""
+    item: Any
+    """The item as Okta returned it, kept only for `on_row`."""
+
+
 async def list_result(
     items: AsyncGenerator[tuple[Any, str, int]],
     rules: ScrubRules,
@@ -123,7 +135,7 @@ async def list_result(
     max_bytes: int,
     next_cursor: Callable[[str, int], str] | None,
     warnings: Sequence[str] = (),
-    cut_by_okta: bool = False,
+    cut_warning: str | None = None,
     fields: FieldLimit | None = None,
     on_row: Callable[[Any], None] | None = None,
 ) -> str:
@@ -139,11 +151,9 @@ async def list_result(
     list is never cut by the deadline (the call times out instead) and reports any other cut as
     `non_resumable`. `warnings` are added as given.
 
-    `cut_by_okta` says Okta's list is itself known to be cut (an unpaged query, `unpaged_args`,
-    that filled its page, or a `paginate: none` list with a next link; the call must not be
-    resumable): the result is reported `non_resumable` with `UNPAGED_WARNING`, or the warning
-    the caller passes in `warnings` if it is `UNFOLLOWED_WARNING`, however much of it was
-    delivered.
+    `cut_warning` says Okta's list is itself known to be cut, and why (`UNPAGED_WARNING`,
+    `UNFOLLOWED_WARNING`; the call must not be resumable): the result is reported
+    `non_resumable` with that warning last, however much of the list was delivered.
 
     `fields` limits every item as for `render`. `on_row` gets each item in the returned result,
     as Okta returned it, once the result is final (for the audit log's `result_ids`); a call that
@@ -152,20 +162,17 @@ async def list_result(
     Raises `ResultTooLarge` if not even the first item fits, `TimeoutError` if the deadline
     comes before it, and whatever `items` raises."""
     resumable = next_cursor is not None
-    if resumable and cut_by_okta:
-        raise ValueError("a list Okta cut can't be resumable")
-    if cut_by_okta and UNFOLLOWED_WARNING not in warnings:
-        warnings = (*warnings, UNPAGED_WARNING)
+    if cut_warning is not None:
+        if resumable:
+            raise ValueError("a list Okta cut can't be resumable")
+        warnings = (*warnings, cut_warning)
     # Reserve the envelope at its largest, so the final text fits whatever count and reason.
     budget = list_budget(cols=cols, limit=limit, max_bytes=max_bytes, warnings=warnings)
-    rows: list[str] = []
+    rows: list[_Row] = []
     used = 0
-    cursor: str | None = None
     truncated: Truncated | None = None
     failure: str | None = None
     error: Exception | None = None
-    row_cursors: list[str | None] = []
-    delivered: list[Any] = []
     deadline = anyio.current_effective_deadline() - DEADLINE_HEADROOM if resumable else math.inf
     async with aclosing(items):
         with anyio.CancelScope(deadline=deadline) as scope:
@@ -179,7 +186,7 @@ async def list_result(
                     # rows in hand and a cursor to go on from, they are returned, cut, rather
                     # than lost; the message is safe to return. A `PaginationError` (a next
                     # link off the operation's path, a page that isn't a list) still fails.
-                    if not (resumable and rows and cursor is not None):
+                    if not (resumable and rows):
                         raise
                     truncated = "upstream_error"
                     failure = f"{PAGE_FAILED_WARNING}: {e}"
@@ -193,11 +200,8 @@ async def list_result(
                         raise ResultTooLarge(max_bytes)
                     truncated = "max_bytes"
                 else:
-                    rows.append(row)
-                    row_cursors.append(here)
-                    delivered.append(item)
+                    rows.append(_Row(row, here, item if on_row is not None else None))
                     used += size
-                    cursor = here
             if truncated is None and len(rows) == limit:
                 truncated = "max_items"
                 try:
@@ -211,18 +215,15 @@ async def list_result(
             if not rows:
                 raise TimeoutError("deadline reached before the first item")
             truncated = "deadline"
-    if cut_by_okta or (truncated is not None and not resumable):
+    if cut_warning is not None or (truncated is not None and not resumable):
         truncated = "non_resumable"
     if failure is not None:
         warnings = (*warnings, _plain(failure))
         # The budget didn't reserve this warning: drop rows from the end until it fits; the
         # cursor then resumes after the last row kept.
-        while len(rows) > 1 and len(_text(rows, cols, truncated, cursor, warnings)) > max_bytes:
+        while len(rows) > 1 and len(_text(rows, cols, truncated, warnings)) > max_bytes:
             rows.pop()
-            row_cursors.pop()
-            delivered.pop()
-            cursor = row_cursors[-1]
-        if len(_text(rows, cols, truncated, cursor, warnings)) > max_bytes:
+        if len(_text(rows, cols, truncated, warnings)) > max_bytes:
             raise cast(Exception, error)
     if truncated is not None:
         log.info(
@@ -232,16 +233,17 @@ async def list_result(
             extra=event("result_truncated", reason=truncated, items=len(rows)),
         )
     if on_row is not None:
-        for item in delivered:
-            on_row(item)
-    return _text(rows, cols, truncated, cursor, warnings)
+        for row in rows:
+            on_row(row.item)
+    return _text(rows, cols, truncated, warnings)
 
 
 def _text(
-    rows: Sequence[str],
+    rows: Sequence[_Row],
     cols: tuple[str, ...] | None,
     truncated: Truncated | None,
-    cursor: str | None,
     warnings: Sequence[str],
 ) -> str:
-    return _head(len(rows), cols) + ",".join(rows) + _tail(truncated, cursor, warnings)
+    cursor = rows[-1].cursor if rows else None
+    body = ",".join(row.text for row in rows)
+    return _head(len(rows), cols) + body + _tail(truncated, cursor, warnings)
