@@ -739,6 +739,17 @@ async def test_a_slow_policy_name_leaves_time_for_the_group_rules(
 
 
 @pytest.mark.anyio
+async def test_the_policy_name_is_asked_for_after_what_matters_more(ex: Executor, org: Org) -> None:
+    await call(ex)
+    assert org.paths[2:6] == [
+        f"/apps/{APP}/users/{UID}",
+        f"/users/{UID}/groups",
+        f"/apps/{APP}/groups",
+        f"/policies/{POLICY}",
+    ]
+
+
+@pytest.mark.anyio
 async def test_the_policy_name_may_use_all_the_time(
     registry: Registry, spec: SpecIndex, org: Org
 ) -> None:

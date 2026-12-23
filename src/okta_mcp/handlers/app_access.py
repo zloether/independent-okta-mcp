@@ -127,6 +127,10 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         )
         named.set()
 
+    def start_name() -> None:
+        if policy_id is not None:
+            tg.start_soon(name_policy, policy_id)
+
     async def app_row(skipped: list[dict[str, str]]) -> dict[str, Any]:
         if policy_id is not None:
             await named.wait()
@@ -136,10 +140,8 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     # Raised as is after the task group, as in `_diagnose`.
     failed: list[Exception] = []
     async with anyio.create_task_group() as tg:
-        if policy_id is not None:
-            tg.start_soon(name_policy, policy_id)
         try:
-            result = await _diagnose(ctx, user, app, app_row)
+            result = await _diagnose(ctx, user, app, start_name, app_row)
         except Exception as e:
             failed.append(e)
             tg.cancel_scope.cancel()
@@ -152,9 +154,11 @@ async def _diagnose(
     ctx: Context,
     user: Mapping[str, Any],
     app: Mapping[str, Any],
+    start_name: Callable[[], None],
     app_row: Callable[[list[dict[str, str]]], Awaitable[dict[str, Any]]],
 ) -> dict[str, Any]:
-    """The result, with the app's row from `app_row`, asked for once everything else is read."""
+    """The result, with the app's row from `app_row`, asked for once everything else is read.
+    `start_name` starts the read of its policy's name, in the caller's task group."""
     uid, app_id = cast(str, user["id"]), cast(str, app["id"])
     skipped: list[dict[str, str]] = []
     read: dict[str, Any] = {}
@@ -176,6 +180,8 @@ async def _diagnose(
         tg.start_soon(assignment)
         tg.start_soon(optional, "user_groups", lambda: _user_groups(ctx, uid))
         tg.start_soon(optional, "app_groups", lambda: _app_groups(ctx, app_id))
+        # Last: near a rate limit, the least useful read is the one to go without.
+        start_name()
     if failed:
         raise failed[0]
 
