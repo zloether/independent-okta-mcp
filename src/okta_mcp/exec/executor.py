@@ -58,6 +58,7 @@ from okta_mcp.exec.composite import Context, Handler
 from okta_mcp.exec.cursor import (
     NOT_VALID,
     RESUMED_WARNING,
+    SEAL_OVERHEAD,
     CursorError,
     Cursors,
     Resume,
@@ -603,7 +604,7 @@ class Executor:
             size += sum(len(quote(str(v), safe="")) for v in values)
         # A cursor is ~4/3 of its query and must stay under `CURSOR_MAX`, which `_options`
         # enforces on the way back in, whatever `max_bytes` allows.
-        budget = min(self._max_bytes // 4, _CURSOR_QUERY_MAX) - self._cursors.overhead
+        budget = min(self._max_bytes // 4, _CURSOR_QUERY_MAX) - SEAL_OVERHEAD
         if size > budget:
             raise InvalidArguments(
                 f"the query args are too long for a list: at most {budget} characters together "

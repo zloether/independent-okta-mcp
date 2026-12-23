@@ -3,6 +3,7 @@ import dataclasses
 import hashlib
 import hmac
 import json
+import os
 from collections.abc import AsyncGenerator
 from typing import Any
 from urllib.parse import parse_qs
@@ -10,10 +11,12 @@ from urllib.parse import parse_qs
 import httpx2
 import pytest
 from _okta import okta_client
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from okta_mcp.exec.cursor import (
     CURSOR_TTL,
     RESUMED_WARNING,
+    SEAL_OVERHEAD,
     CursorError,
     Cursors,
     Resume,
@@ -77,17 +80,28 @@ def cursors(clock: Clock) -> Cursors:
     return Cursors(KEY, clock=clock)
 
 
+# Written out here, not imported: these tests also pin the format.
+AEAD = AESGCM(hmac.digest(KEY, b"okta-mcp cursor seal v1", "sha256"))
+
+
 def payload_of(cursor: str) -> dict[str, Any]:
     body = cursor.partition(".")[0]
-    return json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+    return json.loads(AEAD.decrypt(raw[:12], raw[12:], None))
 
 
-def sign(payload: Any, key: bytes = KEY) -> str:
-    """A cursor with a valid tag over any payload: what a holder of the key could make."""
-    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+def sign(raw: bytes) -> str:
+    """A cursor with a valid tag over any bytes, sealed or not."""
     body = base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
-    tag = hmac.digest(key, body.encode(), "sha256")[:16]
+    tag = hmac.digest(KEY, body.encode(), "sha256")[:16]
     return body + "." + base64.urlsafe_b64encode(tag).rstrip(b"=").decode()
+
+
+def forge(payload: Any) -> str:
+    """A cursor sealed and signed over any payload: what a holder of the key could make."""
+    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+    nonce = os.urandom(12)
+    return sign(nonce + AEAD.encrypt(nonce, raw, None))
 
 
 # --- format ---
@@ -118,7 +132,7 @@ def test_payload_is_compact_and_holds_no_path_or_host(cursors: Cursors, clock: C
     tag = cursor.partition(".")[2]
     assert len(base64.urlsafe_b64decode(tag + "==")) == 16
     assert cursor.isascii() and "=" not in cursor
-    assert len(cursor) < 300  # T1 D10: about 290 characters for a call like this one
+    assert len(cursor) < 340  # T1 D10: about 330 characters for a call like this one
 
 
 def test_args_hash_is_canonical_and_covers_original_args(cursors: Cursors) -> None:
@@ -131,17 +145,12 @@ def test_args_hash_is_canonical_and_covers_original_args(cursors: Cursors) -> No
     assert cursors.open(cursor, **merged(BOUND, {"args": dict(reversed(args.items()))}))
 
 
-def test_origin_round_trips(cursors: Cursors, sealed: Cursors) -> None:
-    """The chain's first request ID (plan 10.5 M5), readable in a plain cursor and sealed in
-    embedded mode's."""
+def test_origin_round_trips(cursors: Cursors) -> None:
+    """The chain's first request ID (plan 10.5 M5)."""
     origin = "5f0c" * 8
-    for c in (cursors, sealed):
-        cursor = c.issue(PAGE, 0, **ISSUED, origin=origin)
-        assert c.open(cursor, **BOUND).origin == origin
-    assert payload_of(cursors.issue(PAGE, 0, **ISSUED, origin=origin))["r"] == origin
-    assert origin not in base64.urlsafe_b64decode(
-        sealed.issue(PAGE, 0, **ISSUED, origin=origin).partition(".")[0] + "=="
-    ).decode("latin-1")
+    cursor = cursors.issue(PAGE, 0, **ISSUED, origin=origin)
+    assert cursors.open(cursor, **BOUND).origin == origin
+    assert payload_of(cursor)["r"] == origin
 
 
 def test_first_page_cursor_keeps_initial_query(cursors: Cursors) -> None:
@@ -164,7 +173,7 @@ def test_short_key_is_refused() -> None:
 def test_tampered_payload_is_rejected(cursors: Cursors) -> None:
     body, _, tag = cursors.issue(PAGE, 0, **ISSUED).partition(".")
     payload = payload_of(body) | {"p": {"groupId": "00g2emaKYZTWRYYRRTSK"}}
-    forged = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
+    forged = forge(payload).partition(".")[0]
     with pytest.raises(CursorError, match="not valid"):
         cursors.open(f"{forged}.{tag}", **BOUND)
 
@@ -315,12 +324,12 @@ GOOD: dict[str, Any] = {
 def test_signed_but_malformed_payload_is_rejected(cursors: Cursors, payload: Any) -> None:
     # Only reachable with the key (an older version's cursor); still fails closed.
     with pytest.raises(CursorError, match="not valid"):
-        cursors.open(sign(payload), **BOUND)
+        cursors.open(forge(payload), **BOUND)
 
 
 def test_signed_payload_with_lone_surrogate_hash_is_a_cursor_error(cursors: Cursors) -> None:
     with pytest.raises(CursorError, match="other args"):
-        cursors.open(sign(GOOD | {"a": "\ud800"}), **BOUND)
+        cursors.open(forge(GOOD | {"a": "\ud800"}), **BOUND)
 
 
 def test_messages_never_echo_the_cursor(cursors: Cursors) -> None:
@@ -434,10 +443,10 @@ def test_absolute_url_in_forged_payload_never_leaves_the_org(
 ) -> None:
     # A holder of the key puts absolute URLs wherever the payload has room.
     evil = "https://evil.example.com/api/v1/groups"
-    as_param = sign(payload_of(cursors.issue(PAGE, 0, **ISSUED)) | {"p": {"groupId": evil}})
+    as_param = forge(payload_of(cursors.issue(PAGE, 0, **ISSUED)) | {"p": {"groupId": evil}})
     with pytest.raises(CursorError):
         resume_url(members, cursors.open(as_param, **BOUND), ORG)
-    as_query = sign(payload_of(cursors.issue(PAGE, 0, **ISSUED)) | {"q": evil})
+    as_query = forge(payload_of(cursors.issue(PAGE, 0, **ISSUED)) | {"q": evil})
     url = httpx2.URL(resume_url(members, cursors.open(as_query, **BOUND), ORG))
     assert (url.host, url.path) == ("example.okta.com", MEMBERS)
 
@@ -448,7 +457,8 @@ def test_path_params_are_keyed_by_spec_parameter(registry: Registry, members: Co
 
 
 def test_issuer_matches_issue(cursors: Cursors) -> None:
-    assert cursors.issuer(**ISSUED)(PAGE, 36) == cursors.issue(PAGE, 36, **ISSUED)
+    issued = payload_of(cursors.issue(PAGE, 36, **ISSUED))
+    assert payload_of(cursors.issuer(**ISSUED)(PAGE, 36)) == issued
 
 
 @pytest.mark.parametrize(
@@ -601,7 +611,7 @@ async def test_resume_yields_every_item_once_across_item_caps(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("page_size", [1, 4, 50])
-@pytest.mark.parametrize("max_bytes", [580, 600, 777, 1024, 2000])
+@pytest.mark.parametrize("max_bytes", [620, 640, 777, 1024, 2000])
 async def test_resume_yields_every_item_once_across_byte_caps(
     cursors: Cursors, members: Command, page_size: int, max_bytes: int
 ) -> None:
@@ -696,32 +706,25 @@ async def test_after_skips_only_in_the_first_page_and_closes_its_source() -> Non
     assert closed
 
 
-# --- sealed (embedded mode) ---
+# --- sealing ---
 
 
-@pytest.fixture
-def sealed(clock: Clock) -> Cursors:
-    return Cursors(KEY, clock=clock, seal=True)
-
-
-def test_sealed_round_trip_hides_the_payload(sealed: Cursors) -> None:
-    cursor = sealed.issue(PAGE, 36, **ISSUED)
-    assert sealed.open(cursor, **BOUND) == Resume({"groupId": GROUP}, "after=00u9&limit=200", 37)
-    raw = base64.urlsafe_b64decode(cursor.partition(".")[0] + "==")
+def test_sealing_hides_the_payload(cursors: Cursors) -> None:
+    origin = "5f0c" * 8
+    cursor = cursors.issue(PAGE, 36, **ISSUED, origin=origin)
+    body = cursor.partition(".")[0]
+    raw = base64.urlsafe_b64decode(body + "==")
+    plain = json.dumps(payload_of(cursor), separators=(",", ":"))
+    # Within one: base64 rounds each length up.
+    assert 0 <= len(plain) * 4 / 3 + SEAL_OVERHEAD - len(body) < 1
+    assert origin.encode() not in raw
     assert GROUP.encode() not in raw
     assert b"after=" not in raw
     # A fresh nonce per cursor: the same position never gives the same text.
-    assert sealed.issue(PAGE, 36, **ISSUED) != cursor
+    assert cursors.issue(PAGE, 36, **ISSUED, origin=origin) != cursor
 
 
-def test_sealed_and_plain_cursors_dont_open_each_other(cursors: Cursors, sealed: Cursors) -> None:
-    with pytest.raises(CursorError):
-        sealed.open(cursors.issue(PAGE, 0, **ISSUED), **BOUND)
-    with pytest.raises(CursorError):
-        cursors.open(sealed.issue(PAGE, 0, **ISSUED), **BOUND)
-
-
-def test_a_signed_but_unsealed_payload_is_refused(sealed: Cursors, clock: Clock) -> None:
+def test_a_signed_but_unsealed_payload_is_refused(cursors: Cursors, clock: Clock) -> None:
     """A holder of the HMAC tag alone (or of the key without the sealing step) gets nothing."""
     payload = {
         "v": 2,
@@ -737,7 +740,7 @@ def test_a_signed_but_unsealed_payload_is_refused(sealed: Cursors, clock: Clock)
     }
     for raw in (json.dumps(payload).encode(), b"short", b""):
         with pytest.raises(CursorError):
-            sealed.open(sign(raw), **BOUND)
+            cursors.open(sign(raw), **BOUND)
 
 
 @pytest.mark.parametrize("query", ["after=x@evil.example.com/", "after=//evil.example.com", "a=@:"])

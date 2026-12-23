@@ -16,7 +16,7 @@ from _okta import CURSOR_KEY, FakeTokenProvider, make_engine, make_executor, okt
 
 from okta_mcp.auth.principal import Principal
 from okta_mcp.exec.authorize import Authorizer, Granted
-from okta_mcp.exec.cursor import RESUMED_WARNING, Cursors
+from okta_mcp.exec.cursor import RESUMED_WARNING, SEAL_OVERHEAD, Cursors
 from okta_mcp.exec.envelope import UNFOLLOWED_WARNING, UNPAGED_WARNING
 from okta_mcp.exec.executor import (  # pyright: ignore[reportPrivateUsage]
     CURSOR_MAX,
@@ -253,7 +253,7 @@ def test_a_list_query_is_capped_so_its_cursor_comes_back(
 ) -> None:
     """Whatever `max_bytes` allows, a resumable list's query keeps its cursor under
     `CURSOR_MAX`, or the cursor the server hands out would be refused on the way back."""
-    monkeypatch.setattr("okta_mcp.exec.executor._CURSOR_QUERY_MAX", 100)
+    monkeypatch.setattr("okta_mcp.exec.executor._CURSOR_QUERY_MAX", 100 + SEAL_OVERHEAD)
     ex = make(registry, okta, spec=spec, max_bytes=10**6)
     command = registry.domains["groups"].commands["list"]
     ex._query_fits(command, {"search": "x" * 100})  # pyright: ignore[reportPrivateUsage]
