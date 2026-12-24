@@ -28,7 +28,7 @@ services:
     # A released tag pinned by its digest, from the release notes; never :latest. Bump both
     # together after reading the changelog (docs/runbook.md §4.1).
     # One index of linux/amd64 and linux/arm64: Docker pulls the host's own platform.
-    image: ghcr.io/zloether/independent-okta-mcp:0.6.0@sha256:2d5cd92fd6aa8eed28b641b0e61ebff96bffe142f7f64007349c0564ebc7107c
+    image: ghcr.io/zloether/independent-okta-mcp:0.7.0@sha256:992fbaec4ac706c7df4dc9eb84bfe64a47d0606a4d0c21f37bcfb6a609646928
     # To build your own instead (a patched checkout, or your own base with the BASE_IMAGE build
     # arg; design §11.2), work in the checkout's docker/ directory, since the build context is
     # `..`: replace `image:` with `image: okta-mcp:local`, `build: {context: ..}` and

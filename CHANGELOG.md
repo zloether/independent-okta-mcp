@@ -4,6 +4,10 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+### Changed
+
+- `docker/compose.example.yaml` and runbook §1 run `0.7.0`, `ghcr.io/zloether/independent-okta-mcp:0.7.0`, pinned by its index digest; runbook §2 checks out the `v0.7.0` tag.
+
 ## 0.7.0 - 2026-12-24
 
 No breaking change: a policy, configuration or client that works with `0.6.0` works unchanged.
