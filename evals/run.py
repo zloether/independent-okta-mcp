@@ -46,6 +46,7 @@ class Task:
     uses: list[str]
     solution: list[list[Any]]
     evidence: list[str]
+    wrong: str
     never: list[str] = field(default_factory=list[str])
 
 
@@ -103,12 +104,15 @@ def score(task: Task, lines: Iterable[str]) -> Run:
     run = Run(task.id, why="no answer")
     pending: dict[str, str] = {}
     worked: set[str] = set()
-    done = False
+    done = connected = False
     for line in lines:
         try:
             event = json.loads(line)
         except ValueError:
             continue
+        if event.get("subtype") == "init":
+            servers = event.get("mcp_servers") or []
+            connected = {"okta": "connected"} in [{s["name"]: s["status"]} for s in servers]
         if event.get("type") == "result":
             usage = event.get("usage") or {}
             run.context = sum(v for k, v in usage.items() if k.endswith("input_tokens"))
@@ -133,6 +137,10 @@ def score(task: Task, lines: Iterable[str]) -> Run:
                     run.errors.append(code.group(1) if code else "client_error")
                 else:
                     worked.add(pending[block["tool_use_id"]])
+    if not connected:
+        # Without tools, "I can't" would pass the questions whose right answer is a refusal.
+        run.why = "the server wasn't connected"
+        return run
     if not done:
         return run
     missing = [p for p in task.answer if not re.search(p, run.answer, re.IGNORECASE)]
@@ -167,11 +175,19 @@ def ask(task: Task, model: str, surface: str, out: Path) -> Run:
             )
             lines = done.stdout.splitlines()
         except subprocess.TimeoutExpired as e:
-            lines = (e.stdout or b"").decode().splitlines()
+            lines = (e.stdout or b"").decode(errors="replace").splitlines()
     run = score(task, lines)
     run.model, run.surface, run.seconds = model, surface, round(time.monotonic() - began, 1)
     (out / f"{task.id}.{model}.{surface}.jsonl").write_text("\n".join(lines))
     return run
+
+
+def attempt(task: Task, model: str, surface: str, out: Path) -> Run:
+    """`ask`, but a run that breaks fails by itself: the others are paid for."""
+    try:
+        return ask(task, model, surface, out)
+    except Exception as e:
+        return Run(task.id, model, surface, why=f"harness error: {type(e).__name__}: {e}")
 
 
 def summary(runs: list[Run]) -> str:
@@ -211,7 +227,7 @@ def main() -> None:
     for folder in {j[3] for j in jobs}:
         folder.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(args.jobs) as pool:
-        runs = list(pool.map(lambda job: ask(*job), jobs))
+        runs = list(pool.map(lambda job: attempt(*job), jobs))
     (args.out / "runs.json").write_text(json.dumps([asdict(r) for r in runs], indent=1))
     print(summary(runs))
 

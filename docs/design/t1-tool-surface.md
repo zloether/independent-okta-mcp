@@ -48,17 +48,18 @@ Tool list: the okta-skills catalogue has ~324 commands outside ai-agents. Droppi
 - **Not exercised:** pagination and cursors (no list was longer than one page), and the `okta://guide/*` resources (the brief's "tools only" kept the model from reading them).
 - **Outcome:** D1–D11 stand.
 
-**Evals (2026-12-24, [`evals/`](../../evals/README.md)).** 33 questions, a fresh Claude Code session each, the real server over a mocked org. Context is the input tokens of all a run's turns, median. First matrix, one run per question, as scored then (3 of the 6 failures were right answers the scorer refused, and 3 a question that didn't ask for the fact it checked; both fixed since):
+**Evals (2026-12-24, [`evals/`](../../evals/README.md)).** 33 questions, a fresh Claude Code session each, the real server over a mocked org. Context is the input tokens of all a run's turns, median. First matrix, one run per question, re-scored with the final patterns:
 
 | Tool list | Haiku | Sonnet | Opus | Errors (H/S/O) | Context |
 |---|---:|---:|---:|---:|---:|
 | Shipped (A) | 32/33 | 33/33 | 33/33 | 11/6/4 | 39k |
-| Names only (C) | 31/33 | 33/33 | 33/33 | 44/28/9 | 30–31k |
-| Shipped, behind the client's tool search | 31/33 | 32/33 | 33/33 | 10/9/6 | 16–17k |
+| Names only (C) | 32/33 | 33/33 | 33/33 | 44/28/9 | 30–31k |
+| Shipped, behind the client's tool search | 32/33 | 33/33 | 33/33 | 10/9/6 | 16–17k |
 
 - **The command lines earn their bytes; C is out.** Without them models guess Okta's own argument names (`userId` for `user`), so errors rise 2 to 5 times and calls by a third or more.
 - **A client's tool search already gives what plan 10.1 would,** with no server code: under half the context, no clear loss.
 - **Most of the list was repetition:** about 15 KB of parameter definitions on every tool, and 3.6 KB of spaces aligning the lines; the command lines are 11 KB. Shorter shared text and no alignment took it from 49.8 to 42.7 KB. Old against new, 3 runs per question on Haiku and Sonnet: 196/198 and 198/198 passed, 59 and 56 errors.
+- **The one question missed** (Haiku, 5 of 693 runs over both comparisons): which AD agent is unhealthy. `agent-pools list`'s default view counts disrupted agents but doesn't show them, and Haiku didn't ask for more. 3 of the 5 were asked in an earlier wording that didn't say "which".
 - **Errors left:** mostly `limit`, `select` or `q` put inside `args`, which models correct on the next call.
 - **Not covered:** clients other than Claude Code, other vendors' models, long sessions, result quality on a real org. The questions are few and mostly one or two calls deep, so a pass rate near 100% can show a regression, not rank good lists.
 

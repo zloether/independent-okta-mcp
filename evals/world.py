@@ -99,7 +99,10 @@ def matches(item: Obj, expression: str) -> bool:
         wanted = (json.loads(raw) if raw.startswith('"') else raw).lower()
         return any(_OPS[op](v, wanted) for v in found)
 
-    return either()
+    result = either()
+    if at != len(tokens):
+        raise ValueError("more after the expression")
+    return result
 
 
 # --- the org ----------------------------------------------------------------------------------
@@ -114,6 +117,8 @@ SALESFORCE, PAYROLL, WIKI, HR_SYNC, GITHUB = (
 )
 HIGH, STANDARD, PASSWORDS = (oid("rst", n) for n in ("high", "standard", "passwords"))
 SPRAY_IP = "198.51.100.23"
+USER_LISTS = frozenset({"roles", "devices", "blocks", "grants", "clients", "idps"})
+"""What a user may have none of: an empty list where `World` plants nothing."""
 SALES = 63
 """Active people in Sales: more than one default page (50)."""
 
@@ -643,11 +648,12 @@ class World:
             "name": name,
             "userId": owner,
             "clientName": "Okta API",
-            "tokenWindow": "P30D",
+            # Okta drops a token unused for its window, so this one's is longer than the disuse.
+            "tokenWindow": "P365D",
             "network": {"connection": "ANYWHERE"},
             "created": self.ago(days=created),
             "lastUpdated": self.ago(days=used),
-            "expiresAt": self.ahead(days=30 - used % 30),
+            "expiresAt": self.ahead(days=365 - used),
         }
 
     def _zone(self, key: str, name: str, cidr: str) -> Obj:
@@ -692,7 +698,9 @@ class World:
             owner = rest.split("/")[0]
             known = self.user(owner) if head == "users" else None
             if known is not None and rest.count("/") == 1:
-                body = self.static.get(f"users/{known['id']}/{rest.split('/')[1]}", [])
+                name = rest.split("/")[1]
+                empty = [] if name in USER_LISTS else None
+                body = self.static.get(f"users/{known['id']}/{name}", empty)
         if body is None:
             return httpx2.Response(
                 404,

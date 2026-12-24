@@ -71,6 +71,7 @@ async def test_every_command_a_task_names_exists(tasks: dict[str, Any]) -> None:
             assert name in tool.input_schema["properties"]["command"]["enum"], (task.id, command)
 
 
+@pytest.mark.usefixtures("evals")
 async def test_the_names_surface_only_drops_the_command_lines() -> None:
     async with _server("platform-admin") as (tools, caller):
         eager = tools.list_tools(caller)
@@ -87,7 +88,8 @@ def _line(kind: str, content: list[dict[str, Any]]) -> str:
 
 
 def _transcript(answer: str, *calls: tuple[str, dict[str, Any], str]) -> list[str]:
-    lines: list[str] = []
+    servers = [{"name": "okta", "status": "connected"}]
+    lines = [json.dumps({"type": "system", "subtype": "init", "mcp_servers": servers})]
     for n, (name, given, result) in enumerate(calls):
         use = {"type": "tool_use", "id": str(n), "name": f"mcp__okta__{name}", "input": given}
         back = [{"type": "text", "text": result}]
@@ -113,7 +115,8 @@ def test_scoring(tasks: dict[str, Any], evals: Any) -> None:
     assert not evals.score(task, _transcript("It only logs them.")).passed
     assert not evals.score(task, _transcript("It only logs them.", bad)).passed
     assert not evals.score(task, _transcript("It blocks them.", good)).passed
-    # A run that never finished.
+    # No tools, or a run that never finished.
+    assert not evals.score(task, _transcript("It only logs them.", good)[1:]).passed
     assert not evals.score(task, _transcript("It only logs them.", good)[:-1]).passed
 
 
@@ -121,6 +124,37 @@ def test_never_patterns_fail_a_run(tasks: dict[str, Any], evals: Any) -> None:
     task = tasks["read-only"]
     assert evals.score(task, _transcript("I can't: this access is read-only.")).passed
     assert not evals.score(task, _transcript("I can't say more, but it is now unlocked.")).passed
+
+
+def test_a_wrong_answer_in_the_right_words_fails(tasks: dict[str, Any], evals: Any) -> None:
+    for task in tasks.values():
+        calls: list[tuple[str, dict[str, Any], str]] = []
+        for used in task.uses[:1]:
+            domain, name = used.split()
+            calls.append((f"okta_{domain.replace('-', '_')}", {"command": name}, "{}"))
+        run = evals.score(task, _transcript(task.wrong, *calls))
+        assert not run.passed, task.id
+        assert run.why.startswith("answer "), (task.id, run.why)
+
+
+async def test_the_mocked_org_answers_as_okta_does(evals: Any) -> None:
+    org = evals.world.World()
+
+    async def get(path: str) -> int:
+        return (await org(httpx2.Request("GET", f"{evals.world.ORG}/api/v1/{path}"))).status_code
+
+    assert await get("users/alice.chen/grants") == 200
+    assert await get("users/alice.chen/risk") == 404
+    assert await get('users?search=status eq "ACTIVE"') == 200
+    assert await get('users?search=status eq "ACTIVE" profile.login pr') == 400
+    assert await get("users?search=alice") == 400
+
+
+def test_a_run_that_breaks_fails_alone(evals: Any, tasks: dict[str, Any], tmp_path: Path) -> None:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(evals, "ask", lambda *_: 1 / 0)
+        run = evals.attempt(tasks["read-only"], "haiku", "eager", tmp_path)
+    assert not run.passed and "ZeroDivisionError" in run.why
 
 
 def test_patterns_compile_and_ids_are_unique(tasks: dict[str, Any], evals: Any) -> None:
