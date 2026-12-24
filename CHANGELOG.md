@@ -4,10 +4,6 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
-### Changed
-
-- `docker/compose.example.yaml` and runbook §1 run `0.7.0`, `ghcr.io/zloether/independent-okta-mcp:0.7.0`, pinned by its index digest; runbook §2 checks out the `v0.7.0` tag.
-
 ## 0.7.0 - 2026-12-24
 
 No breaking change: a policy, configuration or client that works with `0.6.0` works unchanged.
@@ -49,7 +45,6 @@ Other new commands, in `agent-pools`, `hooks`, `security`, `org-settings` and `a
 - `diagnostics login-failures` no longer fails with `timeout` because one optional lookup is slow. Each group of optional lookups may use half of the time left; one that runs out is listed in `skipped` and the rest of the result stands. A slow read of the user or of their events still fails the call.
 - `diagnostics login-failures`: `app_assignment` no longer passes when the app itself couldn't be read (it has no `pass`, and `skipped` has `app_status`); a rule isn't reported as "not found" when a policy list couldn't be read; and the headline no longer says there were no failed sign-ins when the event read was cut or the shortname search failed.
 - `diagnostics login-failures`: the policy evaluation reads the risk level and behaviors a policy event carries only in `logOnlySecurityData`, as `causes` already did. A risk condition it called undecided ("the event carries no risk level") can now pass or fail, and `detected` lists the behaviors.
-- `docker/compose.example.yaml` and runbook §1 run `0.6.0`, `ghcr.io/zloether/independent-okta-mcp:0.6.0`, pinned by its index digest; runbook §2 checks out the `v0.6.0` tag.
 
 ## 0.6.0 - 2026-12-16
 
@@ -78,7 +73,6 @@ Four breaking changes. Access tokens carrying `cnf` (such as DPoP-bound) are ref
 - Docs: a runbook quick path and a table of the variables to set; `MCP_ENV=production` for package and embedded installs; [`docs/releasing.md`](docs/releasing.md) protects `main` with no bypass; issue templates and a code of conduct.
 - [`docs/versioning.md`](docs/versioning.md): the fields inside a composite command's result (today `diagnostics login-failures`) are no longer part of the interface: they may change in a minor release, before and from `1.0`, listed under **Changed** with the old and new paths. Its name, arguments, envelope and error codes stay covered. If a field limit (`fields` in `policy.yaml`, or `Allow(fields=...)`) or code names paths in that result, check them after each upgrade. A security fix may now also change an error code or other interface it needs, still marked **Breaking:**.
 - [`docs/versioning.md`](docs/versioning.md): the Okta exception names its reference, the pinned OpenAPI spec's schemas, then Okta's documentation, and also covers Okta answering differently from what it published: the command follows what Okta returns, marked **Breaking:** if that breaks something.
-- `docker/compose.example.yaml` and runbook §1 run `0.5.0`, `ghcr.io/zloether/independent-okta-mcp:0.5.0`, pinned by its index digest; runbook §2 checks out the `v0.5.0` tag.
 
 ## 0.5.0 - 2026-12-12
 
@@ -97,7 +91,6 @@ One breaking change, in `diagnostics login-failures`: `policy_evaluation` names 
 - `diagnostics login-failures` lists each device once, by its ID, each field from the newest event that recorded it (it listed one row per distinct set of attributes, so a device whose signals changed between failures appeared several times). New fields: `changed` (the device fields recorded with different values, name included) and `integrator_error_events` (how many of its events carried an integrator error, when not all did).
 - `diagnostics login-failures` finds sign-ins that failed because the user's shortname (the login before `@`, which Okta accepts when no other user has it) wasn't unique: a new cause `ambiguous_shortname`, from a second System Log query (newest 50, counted in `window.shortname_events`, `window.shortname_truncated`). Okta logs those under no user, so they were missing; creating any user with the same shortname, even one not yet activated, causes them. They may belong to another user who shares the shortname, so the cause shows only counts, times and reasons (no IPs, user agents or apps), ranks after the user's own causes, and is a note after the headline, not its "most likely" cause. Matched in the exact case typed, and only since the user last changed (the later of `created` and `lastUpdated`, since a rename may have set the login); a user with neither isn't searched, and `window.shortname_since` says where the search started when that's later than `since`. Not read under embedded mode's per-user grant; when not read, `skipped` says why, and a failed read doesn't fail the diagnosis.
 - `diagnostics login-failures` with a login no user has exactly returns a diagnosis instead of `not_found`: `user.found: false` and the cause `unknown_user`, the failed sign-ins that named that login. Only for an email address (an ASCII domain ending in a top-level domain of 2+ letters or a punycode one; a Unicode domain must be given in punycode), matched exactly (case included), and only sign-in events; anything else (an unknown user ID, a shortname, a value that may be a password typed as a username) and any call under embedded mode's call-time grant still answer `not_found`.
-- `docker/compose.example.yaml` and runbook §1 run `0.4.0`, `ghcr.io/zloether/independent-okta-mcp:0.4.0`, pinned by its index digest; runbook §2 checks out the `v0.4.0` tag.
 - Runbook §3.3 recommends a proxy that accepts only TLS 1.3, preferring the post-quantum key exchange X25519MLKEM768 with classical X25519 as the one fallback, and its server Caddyfile example now has the `tls` block that does it (`curves x25519mlkem768 x25519`). Clients that offer X25519MLKEM768 (Claude Code on Node 24, OpenSSL 3.5) get it; TLS 1.2 and other groups are refused. Post-quantum only (no X25519) is an option, not the recommendation: it locks out the claude.ai connector, which connected on 2026-12-05 and not on 2026-12-07. The one-machine trial example is unchanged.
 - The key-generation commands in runbook §2 and §4.4 and `docs/okta-setup.md` make a 4096-bit RSA service key (were 2048). Keys of 2048 bits or more are still accepted; an existing key needs no change until its next rotation. Design §12.5 and `SECURITY.md` state what this does and doesn't protect against: it is not post-quantum.
 
@@ -117,7 +110,6 @@ No breaking changes. Audit attribution of record lookups (who viewed which user,
 ### Changed
 
 - Cursors carry the first page's request ID (format version 2). Cursors issued before the upgrade are refused as not valid; clients run the command again, as after a cursor key rotation.
-- `docker/compose.example.yaml` and runbook §1 run `0.3.0`, `ghcr.io/zloether/independent-okta-mcp:0.3.0`, pinned by its index digest; runbook §2 checks out the `v0.3.0` tag.
 
 ## 0.3.0 - 2026-11-30
 
@@ -130,7 +122,6 @@ Embedded mode and a `users get` security fix, with one breaking change (below). 
 
 ### Changed
 
-- `docker/compose.example.yaml` and runbook §1 run `0.2.0`, `ghcr.io/zloether/independent-okta-mcp:0.2.0`, pinned by its index digest; runbook §2 checks out the `v0.2.0` tag.
 - CI and the release workflow build and test the arm64 image on `ubuntu-26.04-arm` (was `ubuntu-24.04-arm`), the same Ubuntu release `ubuntu-latest` now gives the amd64 jobs. The next release's arm64 image is the first built there.
 
 ### Security
@@ -151,7 +142,7 @@ Beta: suitable for initial production use, with no warranty (the README and `SEC
 
 - The README's status is Beta; it no longer warns against pointing the server at a production org. `SECURITY.md` keeps the no-independent-human-review disclosure and the no-warranty terms.
 - Runbook and setup guide: the admin console's menu paths are corrected (Applications → Applications → the app), and key rotation with `terraform/okta/` is checked (no gap; the apply removes the old key).
-- `docker/compose.example.yaml` and runbook §1 run `0.1.1`, `ghcr.io/zloether/independent-okta-mcp:0.1.1`, pinned by its index digest, which runs natively on ARM hosts (an arm64 Mac, Graviton); the `platform: linux/amd64` note is gone.
+- `docker/compose.example.yaml` no longer needs `platform: linux/amd64` on ARM hosts (an arm64 Mac, Graviton): the published image runs there natively.
 - The runbook, checked by a deployment on a clean machine: commands to fetch the compose and policy files, verify the image's attestation and generate the service key; `okta-setup.py` run from a checkout of the release's tag; Caddy install and run steps, including a single-machine trial on `localhost`; Docker Desktop on macOS; what to do when a client signs in but the server rejects its token. Snippets no longer carry trailing comments, which interactive zsh runs as a command.
 - The README has a usage section: connecting Claude Code, signing in, and what a user sees.
 - The README and `SECURITY.md` state that the software comes with no warranty and that users assume all risk (the LICENSE's sections 7 and 8 are the binding terms), and that it has had security reviews by AI models from more than one vendor but no independent human security review.
