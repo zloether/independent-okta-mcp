@@ -329,6 +329,8 @@ jobs:
             echo
             echo "Compose: the attached \`compose.example.yaml\` pins this image; the tag's copy pins the previous release."
             echo
+            echo "A policy role that allows \`\"*\"\` can gain commands in a minor or major release. CHANGELOG.md lists them under **Added**; docs/versioning.md says how to keep a role as it is."
+            echo
             echo "See CHANGELOG.md for changes and, under **Security**, what to check after upgrading."
           } > "$RUNNER_TEMP/notes.md"
           flag=()

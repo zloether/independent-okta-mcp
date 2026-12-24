@@ -4,6 +4,24 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-24
+
+No breaking change: a policy, configuration or client that works with `0.6.0` works unchanged.
+
+**Roles that use `"*"` gain commands on upgrade.** Nothing in your policy changes, and `--check` doesn't report it. This is how `"*"` is meant to work, and later releases will add more ([versioning](docs/versioning.md#new-commands-and-)). If a role shouldn't have one of these, list its commands instead of `"*"`, or add a `deny`. With only the Okta scopes `0.6.0` could use:
+
+| A role with | Gains |
+|---|---|
+| `users: ["*"]` | `get-group-rules` |
+| `policies: ["*"]` | The seven history and branch commands |
+| `diagnostics: ["*"]` | `app-access`, which names the app's groups, group rules and sign-on policy even if the role has no `groups` or `policies` |
+| `logs: ["*"]`, and `logs` in `include_sensitive` | `count`, `timeline`, `list-streams`, `get-stream` (all sensitive) |
+| `"*": ["*"]` | All of the above; the `logs` ones only with `logs` or `"*"` in `include_sensitive` |
+
+Other new commands, in `agent-pools`, `hooks`, `security`, `org-settings` and `apps`, stay hidden until you grant their new scopes. The example policy's helpdesk, directory-reader, security-analyst and platform-admin roles all gain commands.
+
+**Not yet run against a live org that has the data:** agent pools, API service integrations, log streams, policy history and branches, and the breached-credential setting. They are tested against a mocked Okta built from its published spec.
+
 ### Added
 
 - New commands for parts of Okta the server couldn't read. **Roles with `"*"` for a domain get its new normal commands on upgrade.** Except for `policies`, whose scope you may already grant, and `logs`, each needs a scope that is new to the server and stays hidden until you grant it. The setup tools can grant all but `okta.breachedCredentialProtection.read`, and ask for Super Administrator for the rest, the only role they were checked under ([okta-setup](docs/okta-setup.md#service-app-scopes-and-admin-roles)).
