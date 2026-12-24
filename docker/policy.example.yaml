@@ -12,6 +12,8 @@
 #   - A pattern is a command name or "*"; no partial globs. Quote "*" (a bare * is a YAML alias).
 #   - "*" matches only normal commands. A sensitive command needs its name, or a wildcard in a
 #     domain listed in the role's include_sensitive.
+#   - "*" grows: a later release may add commands, and this role gets them on upgrade with no
+#     policy change (docs/versioning.md). List commands by name where a role must stay as reviewed.
 #   - search_attributes: what the role may name in a search, filter or sort expression, on the
 #     commands that role allows. Absent means none; ["*"] means any attribute results don't redact.
 #   - fields (optional): per domain, per command or "*", the only fields of each result item

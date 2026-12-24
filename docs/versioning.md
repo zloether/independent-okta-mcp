@@ -49,7 +49,9 @@ A composite command (a registry entry with a `handler:`; today `diagnostics logi
 
 ## New commands and `"*"`
 
-Wildcards are expanded against the registry of the version that runs, so **an upgrade can widen what a role may call**, without a breaking change and without a policy edit:
+`"*"` means every normal command the running version has, not every one it had when the policy was written. The server's coverage of Okta grows, so **expect later releases to add commands to a role that uses `"*"`**, without a breaking change and without a policy edit. A role that must stay exactly as reviewed should list its commands by name.
+
+Wildcards are expanded against the registry of the version that runs:
 
 - `"*"` as a command (`users: ["*"]`) grants every normal command in the domain, including ones a later release adds.
 - `"*"` as a domain (`"*": ["*"]`) does the same in every domain, including a new domain, once `OKTA_SCOPES` has its scope (until then its commands show as `unavailable`).
