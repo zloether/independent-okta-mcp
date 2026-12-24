@@ -23,3 +23,5 @@ It needs the `claude` CLI, signed in, and spends that account's tokens (cents pe
 **Adding a question:** plant the fact in `world.py`, then give the task a reference `solution` and the `evidence` its results must hold. Ask it as a person would, without naming a command.
 
 Results are in [`docs/design/t1-tool-surface.md`](../docs/design/t1-tool-surface.md).
+
+The patterns are approximate: they are tested on a few right and wrong answers per question, and free prose can still slip past. Before trusting a small difference, read the answers in `--out`.

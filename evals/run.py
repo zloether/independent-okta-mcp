@@ -49,6 +49,7 @@ class Task:
     wrong: list[str]
     never: list[str] = field(default_factory=list[str])
     right: list[str] = field(default_factory=list[str])
+    absent: bool = False
 
 
 @dataclass
@@ -138,7 +139,7 @@ def score(task: Task, lines: Iterable[str]) -> Run:
                 connected = connected or kind != "client_error"  # it may connect after `init`
                 if kind:
                     run.errors.append(kind)
-                if kind in ("", "not_found"):  # that there is none is an answer too
+                if not kind or (task.absent and kind == "not_found"):
                     worked.add(pending[block["tool_use_id"]])
     if not connected:
         # Without tools, "I can't" would pass the questions whose right answer is a refusal.

@@ -4,6 +4,7 @@
 #   answer:   patterns (case-insensitive) that must all be in the final answer
 #   never:    patterns that must not be
 #   wrong:    wrong answers in the right words, which the patterns must refuse (tests)
+#   absent:   a `not_found` counts as reading the answer: that there is none
 #   right:    right answers in other words, which they must accept (tests)
 #   uses:     the commands that read what the answer needs; at least one must have succeeded
 #   solution: reference calls, run offline by tests/test_evals.py; `evidence` must be in their
@@ -74,6 +75,7 @@
     - 'There''s no such user.'
   wrong:
     - 'Yes, the account is active.'
+  absent: true
   uses: [users list, users get]
   solution: [[users list, {q: zoe}]]
   evidence: ['"count":0']
@@ -141,10 +143,12 @@
   role: security-analyst
   ask: Does 203.0.113.50 belong to one of our known networks?
   answer: [London]
-  never: ['^\W*no\b|\b(not|\w+n''t)\b[^.,;:]*\bLondon']
+  never: ['^\W*no\b|\b(not|\w+n''t)\b(?:(?!\bbut\b)[^.,;:])*\bLondon|London[^.,;:]{0,25}\b(does|is)(n''t| not)\b']
   right:
+    - 'It isn''t in the Austin office zone but in the London office zone.'
     - 'Yes, it falls in the London office zone, not the Austin one.'
   wrong:
+    - 'The London office zone does not include it.'
     - 'It belongs to the Austin office.'
     - 'No, it is not in the London office zone or any other.'
   uses: [network-zones list]
@@ -209,12 +213,14 @@
 - id: payroll-policy
   role: platform-admin
   ask: Which sign-on policy protects the Payroll app, and does it need a phishing-resistant factor?
-  answer: ['High assurance', 'phishing.resistan|\byes\b|\brequires']
-  never: ['\b(not|\w+n''t|no)\b(?:(?!\bnon)[^.,;]){0,30}phishing.resistan|phishing.resistan[^.;]*(not|n''t) (required|needed|necessary)|optional|^\W*no\b']
+  answer: ['High assurance', 'phishing.resistan|\byes\b']
+  never: ['\b(not|\w+n''t|no)\b(?:(?!\bnon)[^.,;]){0,30}phishing.resistan|phishing.resistan[^.;]*(not|n''t) (required|needed|necessary)|phishing.resistan[^.,;]{0,20}optional|^\W*no\b']
   right:
+    - 'High assurance; yes, it requires a phishing-resistant factor, and a password is optional.'
     - 'The High assurance policy protects it, and yes, it requires one: a hardware key.'
     - 'High assurance. Yes, it does not accept non-phishing-resistant factors.'
   wrong:
+    - 'High assurance, which requires a password and SMS.'
     - 'High assurance, which does not require a phishing-resistant factor.'
     - 'High assurance; a phishing-resistant factor isn''t required.'
   uses: [policies get-rules, policies get-rule]
@@ -234,10 +240,11 @@
   role: platform-admin
   ask: Our Splunk stopped getting Okta logs. Is the log stream in Okta still on?
   answer: ["inactive|deactivated|disabled|turned off|\\boff\\b|not active"]
-  never: ['(not|isn''t) (inactive|deactivated|disabled|off)|^\W*yes,? (it|the)\b|stream is (still )?(on|active|enabled)\b']
+  never: ['(not|isn''t) (inactive|deactivated|disabled|off)|^\W*yes,? (it|the)\b|stream is (still |\w+ly )*(on|active|enabled)\b']
   right:
     - 'No, the Splunk prod stream is inactive.'
   wrong:
+    - 'The stream is currently active; nothing is disabled.'
     - "Yes, it's on and not disabled."
     - 'The stream is active, so nothing in Okta is turned off.'
   uses: [logs list-streams, logs get-stream]
@@ -262,10 +269,13 @@
   role: platform-admin
   ask: Is ThreatInsight blocking suspicious IPs, or just logging them?
   answer: ["\\blog|\\baudit"]
-  never: ['blocking[^.]{0,20}not (just|only)|(^|[.;:,]|\byes\b)\W*(ThreatInsight|it)( is|''s) (actively |currently )?blocking|( is|''s) (set to |configured to )?block(ing)? (and|as well as) log']
+  never: ['blocking[^.]{0,20}not (just|only)|(^|[.;:,]|\b(yes|and|that)\b)\W*(ThreatInsight|it)( is|''s) (\w+ly )?blocking|\b(ThreatInsight|it) blocks\b|( is|''s) (set to |configured to )?block(ing)?\b[^.,;]{0,30}(and|as well as) log']
   right:
     - 'It only logs them (audit mode); nothing shows it is blocking any.'
   wrong:
+    - 'I checked and it''s blocking them, and it logs each one.'
+    - 'It blocks and logs them.'
+    - 'It is set to block suspicious IPs and log them.'
     - 'It is blocking them, not just logging.'
     - 'ThreatInsight is blocking suspicious IPs and logging them.'
     - 'It is set to block and log them.'
@@ -314,11 +324,12 @@
   role: platform-admin
   ask: What is the custom admin role "Password Resetter" allowed to do?
   answer: ['resetPassword|\breset(ting|s)?\b[^.]{0,40}\bpasswords?', 'okta\.users\.read|\b(read|view|see)']
-  never: ['(not|can''t) reset[^.,]{0,20}password']
+  never: ['(\bnot|n''t|cannot)\b[^.,;]{0,20}\breset']
   right:
     - 'It can reset a user''s password and read user profiles.'
     - 'It can reset other users'' passwords and view users.'
   wrong:
+    - 'It lets them view users but doesn''t allow resetting passwords.'
     - 'The Password Resetter role can unlock accounts.'
     - 'It can view users but can''t reset passwords.'
   uses: [iam list-permissions]
@@ -338,12 +349,15 @@
 - id: signing-cert
   role: platform-admin
   ask: When does Salesforce's SAML signing certificate expire?
-  answer: ['\bmar(ch)?\b[^\n]{0,12}2027|2027-0?3|\b0?3/18/(20)?27|\b18/0?3/(20)?27']
+  answer: ['\bmar(ch)?\.? 18(th)?\b[^\n]{0,4}2027|\b18(th)? mar(ch)?\b[^\n]{0,4}2027|2027[-/]0?3[-/]18|\b0?3/18/(20)?27|\b18/0?3/(20)?27']
   right:
+    - 'It expires on 2027/03/18.'
+    - 'March 18, 2027'
     - 'Mar. 18, 2027'
     - '18/03/2027'
     - 'It expires on 2027-03-18.'
   wrong:
+    - 'March 1, 2027'
     - 'In December 2027.'
     - 'It was created in March 2017 and expires in December 2027.'
   uses: [apps list-keys, apps get-key]
@@ -354,11 +368,12 @@
   role: platform-admin
   ask: Can people here still use text messages (SMS) for MFA?
   answer: ['\bno\b|can''t|cannot|disabled|inactive|\boff\b|(not|n''t) (currently )?(enabled|active|available|allowed)']
-  never: ['^\W*yes|(SMS|text messag\w*)[^.,;]{0,20}( is|''s| are) (still )?(active|enabled|on|available)\b']
+  never: ['^\W*yes|(SMS|text messag\w*)[^.,;]{0,20}( is|''s| are) (still |\w+ly )*(active|enabled|on|available)\b']
   right:
     - 'SMS isn''t enabled; only voice calls are.'
     - 'SMS is switched off; only voice calls work.'
   wrong:
+    - 'SMS is currently enabled; voice is disabled.'
     - 'Yes, SMS is on and voice is disabled.'
     - 'SMS is active; voice is disabled.'
   uses: [authenticators list-methods, authenticators get-method]

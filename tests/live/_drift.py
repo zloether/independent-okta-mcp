@@ -48,16 +48,16 @@ _METADATA = frozenset(
 )
 """Keys that don't hold the secret inside a secret-like object the spec doesn't describe. Any other
 string there counts: nothing says which key holds it."""
-_HARMLESS = "credentials.emails"
+_HARMLESS = ["credentials", "emails"]
 """A user's addresses (`value`), which Okta returns though the spec doesn't have them. Harmless only
 where no key above `credentials` is secret-like."""
 _NUMERIC = re.compile(r"(key|tokens?|value|hash)$", re.IGNORECASE)
 """Names whose number may be the secret inside a secret-like object; `SECRET_LIKE` names always."""
 _SETTING = re.compile(
-    r"^(max|min)(?=[A-Z_])"
+    r"^(max|min)(?=[A-Z_])|^(MAX|MIN)_"
     r"|(Days|Hours|Minutes|Seconds|Count|Length|Age|Limit|Size|Attempts|Version|At|Time|Date|Expiry"
     r"|History|Interval|Lifetime|Priority"
-    r"|_(days|hours|minutes|seconds|count|length|age|limit|size|attempts|version|at|time|date"
+    r"|_(?i:days|hours|minutes|seconds|count|length|age|limit|size|attempts|version|at|time|date"
     r"|expiry|history|interval|lifetime|priority))$"
 )
 """Secret-like names whose number is a setting or a time (`passwordExpiryDays`). Whole words, so not
@@ -192,7 +192,8 @@ def _walk(
             if report and listed and not more and key != _EMBEDDED:
                 found.new.add(at)
         members = schemas.member(here, key) if documented else schemas.variants(values)
-        if at.endswith(_HARMLESS) and not SECRET_LIKE.search(at[: -len(_HARMLESS)]):
+        *above, parent, last = ["", *at.split(".")]
+        if [parent, last] == _HARMLESS and not any(SECRET_LIKE.search(k) for k in above):
             below = None
         elif inside == "undescribed" or not (secret or inside):
             below = inside
