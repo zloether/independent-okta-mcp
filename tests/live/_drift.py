@@ -48,11 +48,11 @@ _METADATA = frozenset(
 )
 """Keys that don't hold the secret inside a secret-like object the spec doesn't describe. Any other
 string there counts: nothing says which key holds it."""
-_ADDRESS = re.compile(r"[^@\s]+@[^@\s]+")
+_ADDRESS = re.compile(r"[^@\s:/]+@[^@\s:/]+\.[^@\s:/.]+")
 _NUMERIC = re.compile(r"(key|tokens?|value|hash)$", re.IGNORECASE)
 """Names whose number may be the secret inside a secret-like object; `SECRET_LIKE` names always."""
 _SETTING = re.compile(
-    r"^((max|min)(?=[A-Z_])|(MAX|MIN)_)(?!.*(?i:key|tokens?|value|hash|secret|password)$)"
+    r"^((max|min)(?=[A-Z_])|(MAX|MIN)_)(?!.*(?i:key|token|secret|password|passwd|passcode)$)"
     r"|(Days|Hours|Minutes|Seconds|Count|Length|Age|Limit|Size|Attempts|Version|At|Time|Date|Expiry"
     r"|History|Interval|Lifetime|Priority"
     r"|_(?i:days|hours|minutes|seconds|count|length|age|limit|size|attempts|version|at|time|date"

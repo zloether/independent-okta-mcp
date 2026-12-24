@@ -156,6 +156,9 @@ def test_a_new_object_inside_a_documented_secret_like_one_is_judged_whole() -> N
     planted = {"credentials": {"emails": [{**emails[0], "pem": VALUE}, {"value": VALUE}]}}
     found = {"credentials.emails.pem", "credentials.emails.value"}
     assert _drift(planted) == ({"credentials.emails"}, found)
+    for secret in ("P@ssw0rd", "postgres://u:planted@db.example.com"):
+        planted = {"credentials": {"emails": [{"value": secret}]}}
+        assert _drift(planted)[1] == {"credentials.emails.value"}
     unnamed = {"apiTokens123456": {"credentials": {"emails": [{"value": VALUE}]}}}
     assert _drift({"profile": unnamed})[1] == {"profile.<key>.credentials.emails.value"}
     for above in ("secrets.credentials", "token.credentials", "key.credentials", "app_credentials"):
@@ -172,12 +175,22 @@ def test_a_new_object_inside_a_documented_secret_like_one_is_judged_whole() -> N
 def test_a_number_counts_only_under_a_name_that_could_hold_a_secret() -> None:
     assert _drift({"profile": {"passwordExpiryDays": 30, "credentialCount": 2}}) == (set(), set())
     assert _drift({"profile": {"passcodes": [123456]}}) == (set(), {"profile.passcodes"})
+    bounds = {"config": {"passwordPolicy": {"minValue": 1, "maxValue": 9}}}
+    assert _drift(bounds)[1] == set()
+    assert _drift({"profile": {"maxTokens": 4096, "MAX_ACCESS_TOKENS": 5}}) == (set(), set())
     times = {"passwordHistory": 4, "passwordExpiry": 30, "credentialExpiresAt": 1767225600}
     assert _drift({"profile": {**times, "password_min_length": 8, "PASSWORD_MIN_LENGTH": 8}}) == (
         set(),
         set(),
     )
-    for name in ("minioSecretKey", "mintedToken", "privateAccount", "secretMessage", "MAX_API_KEY"):
+    for name in (
+        "minioSecretKey",
+        "mintedToken",
+        "privateAccount",
+        "secretMessage",
+        "MAX_API_KEY",
+        "MIN_PASSCODE",
+    ):
         assert _drift({"profile": {name: 123456}}) == (set(), {f"profile.{name}"})
     for name in ("sharedKey", "hmacKey", "pinHash", "keyValue"):
         inside = {"profile": {"secrets": {name: 123456}}}
