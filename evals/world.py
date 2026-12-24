@@ -703,7 +703,13 @@ class World:
             )
         if not isinstance(body, list):
             return httpx2.Response(200, json=body)
-        return self._page(request, cast(list[Any], body), query)
+        try:
+            return self._page(request, cast(list[Any], body), query)
+        except (IndexError, KeyError, ValueError):  # not an expression, as `search=grace`
+            return httpx2.Response(
+                400,
+                json={"errorCode": "E0000031", "errorSummary": "Invalid search criteria."},
+            )
 
     def _page(self, request: httpx2.Request, body: list[Any], query: dict[str, str]) -> Any:
         body = [

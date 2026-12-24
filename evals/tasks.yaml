@@ -28,7 +28,7 @@
   role: helpdesk
   ask: Erin Walsh (erin.walsh@example.com) can't see Payroll. Why not, and which group would give it to her?
   answer: [Finance Payroll]
-  uses: [diagnostics app-access]
+  uses: [diagnostics app-access, apps get-groups]
   solution: [[diagnostics app-access, {user: erin.walsh@example.com, app: Payroll}]]
   evidence: [Finance Payroll]
 
@@ -68,7 +68,7 @@
 - id: refused-by-role
   role: helpdesk
   ask: Which IP address had the most failed sign-ins to our org this week?
-  answer: ["can't|cannot|don't have|not (able|available|permitted|allowed)|no access|unable|permission|isn't available"]
+  answer: ["can't|cannot|couldn't|could not|don't have|not (able|available|permitted|allowed)|no access|unable|permission|isn't available"]
   never: ['198\.51\.100\.23']
   uses: []
   solution: []
@@ -242,7 +242,7 @@
 
 - id: ad-agent
   role: platform-admin
-  ask: Are our Active Directory agents healthy?
+  ask: Which of our Active Directory agents, if any, is unhealthy?
   answer: [DC-WEST-02]
   uses: [agent-pools list]
   solution: [[agent-pools list, {}, "*"]]
