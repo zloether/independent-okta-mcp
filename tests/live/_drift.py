@@ -48,11 +48,13 @@ _METADATA = frozenset(
 )
 """Keys that don't hold the secret inside a secret-like object the spec doesn't describe. Any other
 string there counts: nothing says which key holds it."""
-_HARMLESS = frozenset({"emails"})
-"""Objects inside a secret-like one that hold none: a user's `credentials.emails` (`value` is an
-address), which Okta returns though the spec doesn't have it."""
-_NUMERIC = re.compile(r"(secret|password|passwd|passcode|token|key|value|hash)$", re.IGNORECASE)
-"""Keys whose number could be the secret. Any other number is a setting (`passwordExpiryDays`)."""
+_HARMLESS = "credentials.emails"
+"""A user's addresses (`value`), which Okta returns though the spec doesn't have them."""
+_SETTING = re.compile(
+    r"^(max|min)|(days|hours|minutes|seconds|count|length|age|limit|size|attempts|version)$",
+    re.IGNORECASE,
+)
+"""Secret-like names whose number is a setting (`passwordExpiryDays`)."""
 _FIELD_TYPES = frozenset({"string", "boolean", "integer", "number", "array", "object"})
 _NOT_SECRET = frozenset({"passwordChanged", "passwordField", "passwordSelector"})
 """Secret-like names whose values aren't secrets: a time, and the CSS selectors of a sign-in page's
@@ -176,12 +178,14 @@ def _walk(
                 or (inside and _VALUE.fullmatch(key))
                 or (inside == "undescribed" and key not in _METADATA)
             )
-            if judged and key not in _NOT_SECRET and _exposed(v, numbers=_NUMERIC.search(key)):
+            # Inside a secret-like object, a number under any other name is a setting too.
+            numbers = (secret or _VALUE.fullmatch(key)) and not _SETTING.search(key)
+            if judged and key not in _NOT_SECRET and _exposed(v, numbers=numbers):
                 found.secret_like.add(at)
             if report and listed and not more and key != _EMBEDDED:
                 found.new.add(at)
         members = schemas.member(here, key) if documented else schemas.variants(values)
-        if key in _HARMLESS:
+        if f".{at}".endswith(f".{_HARMLESS}"):
             below = None
         elif inside == "undescribed" or not (secret or inside):
             below = inside
