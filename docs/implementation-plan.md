@@ -29,7 +29,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 5. Registry authoring (all domains) | 5.0–5.9 | ◐ |
 | 6. Audit, limits, logging | 6.1–6.2 | ☑ |
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
-| 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.6.0`; 8.7 whole-repo review fixes released in `0.6.0`; next 8.6 Stable) | ◐ |
+| 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.7.0`; 8.7 whole-repo review fixes released in `0.6.0`; next 8.6 Stable) | ◐ |
 | 9. Composite commands (9.1 before 8.4) | 9.1–9.5 | ☑ |
 | 10. Post-v1 enhancements (not release-blocking) | 10.1–10.6 (10.4's first milestone released in `0.3.0`, `Caller.labels`, `Allow.basis` and the Cognito reference in `0.5.0`; 10.5 and 10.6 released in `0.4.0`) | ◐ |
 
