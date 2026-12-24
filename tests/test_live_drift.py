@@ -99,7 +99,7 @@ def test_an_undocumented_secret_like_key_is_new_and_secret(item: Any, path: str)
         ({"profile": {"a": [{"b": {"api_key": VALUE}}]}}, "profile.a.b.api_key"),
         ({"person": {"login": "x", "costCode": "x", "vpnPassword": VALUE}}, "person.vpnPassword"),
         # A map's keys are data, whatever they look like.
-        ({"labels": {"credentialNote": VALUE}}, "labels.<key>"),
+        ({"labels": {"jsmith": {"text": "x"}, "credentialNote": VALUE}}, "labels.credentialNote"),
         ({"labels": {"jsmith": {"password": VALUE}}}, "labels.<key>.password"),
         ({"_embedded": {"user": {"password": VALUE}}}, "_embedded.user.password"),
     ],
@@ -143,6 +143,26 @@ def test_a_value_inside_a_documented_secret_like_object_counts() -> None:
         {"credentials.signing"},
         {"credentials.signing.value"},
     )
+
+
+def test_a_new_object_inside_a_documented_secret_like_one_is_judged_whole() -> None:
+    assert _drift({"credentials": {"mtls": {"pem": VALUE, "kid": "k"}}}) == (
+        {"credentials.mtls"},
+        {"credentials.mtls.pem"},
+    )
+    # A user's addresses, which Okta returns and the spec doesn't have.
+    emails = [{"value": "someone@example.com", "status": "VERIFIED", "type": "PRIMARY"}]
+    assert _drift({"credentials": {"emails": emails}}) == ({"credentials.emails"}, set())
+
+
+def test_a_number_counts_only_under_a_name_that_could_hold_a_secret() -> None:
+    assert _drift({"profile": {"passwordExpiryDays": 30, "credentialCount": 2}}) == (set(), set())
+    assert _drift({"profile": {"passcode": 123456}}) == (set(), {"profile.passcode"})
+
+
+def test_a_key_that_may_be_an_id_or_a_token_is_not_named() -> None:
+    tokens = {"sk_live_9aB3xYz0011223344": "ACTIVE"}
+    assert _drift({"profile": {"apiTokens": tokens}}) == (set(), {"profile.apiTokens.<key>"})
 
 
 def test_an_object_where_the_spec_has_a_secret_string_counts() -> None:

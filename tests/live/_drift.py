@@ -48,6 +48,11 @@ _METADATA = frozenset(
 )
 """Keys that don't hold the secret inside a secret-like object the spec doesn't describe. Any other
 string there counts: nothing says which key holds it."""
+_HARMLESS = frozenset({"emails"})
+"""Objects inside a secret-like one that hold none: a user's `credentials.emails` (`value` is an
+address), which Okta returns though the spec doesn't have it."""
+_NUMERIC = re.compile(r"(secret|password|passwd|passcode|token|key|value|hash)$", re.IGNORECASE)
+"""Keys whose number could be the secret. Any other number is a setting (`passwordExpiryDays`)."""
 _FIELD_TYPES = frozenset({"string", "boolean", "integer", "number", "array", "object"})
 _NOT_SECRET = frozenset({"passwordChanged", "passwordField", "passwordSelector"})
 """Secret-like names whose values aren't secrets: a time, and the CSS selectors of a sign-in page's
@@ -56,6 +61,8 @@ them where it doesn't. Exact names only: anything else is judged by a person fir
 wherever it is found."""
 _NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$:#-]{0,63}")
 """A key that is a name. Any other (an email, a URL, a sentence) may be data: a map's key."""
+_DIGITS = 6
+"""A key with this many digits may be an ID or a token, not a name."""
 _LINKS = "_links"
 """Skipped at any depth: relation names (`resetPassword`) over URLs, whose secret parameters
 `scrub.yaml`'s `query_params` covers."""
@@ -154,28 +161,34 @@ def _walk(
         if key == _LINKS:
             continue
         documented = any(key in s.get("properties", {}) for s in here)
-        named = _NAME.fullmatch(key) and (documented or not values)
+        secret = key not in _NOT_SECRET and SECRET_LIKE.search(key) is not None
+        # A map's key is data, but one that fails the check has to be named to be judged.
+        named = documented or (
+            _NAME.fullmatch(key)
+            and sum(c.isdigit() for c in key) < _DIGITS
+            and (secret or not values)
+        )
         name = key if named else "<key>"
         at = f"{path}.{name}" if path else name
-        secret = key not in _NOT_SECRET and SECRET_LIKE.search(key) is not None
         if not documented:
-            if key in _NOT_SECRET:
-                exposed = False
-            elif secret or (inside and _VALUE.fullmatch(key)):
-                exposed = _exposed(v)
-            else:
-                # A number is a setting there (`passwordPolicy: {minLength: 8}`).
-                strict = inside == "undescribed" and key not in _METADATA
-                exposed = strict and _exposed(v, numbers=False)
-            if exposed:
+            judged = (
+                secret
+                or (inside and _VALUE.fullmatch(key))
+                or (inside == "undescribed" and key not in _METADATA)
+            )
+            if judged and key not in _NOT_SECRET and _exposed(v, numbers=_NUMERIC.search(key)):
                 found.secret_like.add(at)
             if report and listed and not more and key != _EMBEDDED:
                 found.new.add(at)
         members = schemas.member(here, key) if documented else schemas.variants(values)
-        below = inside
-        if secret and inside != "undescribed":
-            described = any(s.get("properties") for s in members) or _field_definition(path, v)
-            below = "described" if described else "undescribed"
+        if key in _HARMLESS:
+            below = None
+        elif inside == "undescribed" or not (secret or inside):
+            below = inside
+        elif any(s.get("properties") for s in members) or _field_definition(path, v):
+            below = "described"
+        else:
+            below = "undescribed"
         _walk(
             v,
             schemas,
@@ -197,7 +210,7 @@ def _field_definition(path: str, value: Any) -> bool:
     return isinstance(kind, str) and kind in _FIELD_TYPES
 
 
-def _exposed(value: Any, *, numbers: bool = True) -> bool:
+def _exposed(value: Any, *, numbers: object) -> bool:
     """A value that could be the secret: a non-empty string or (with `numbers`) a number, or a list
     with one. Not a boolean (`passwordChangeRequired`), and not an object, whose own keys are
     judged (`inside`)."""
@@ -206,5 +219,5 @@ def _exposed(value: Any, *, numbers: bool = True) -> bool:
     if isinstance(value, bool):
         return False
     if isinstance(value, int | float):
-        return numbers
+        return bool(numbers)
     return isinstance(value, str) and value not in ("", REDACTED)
