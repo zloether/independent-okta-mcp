@@ -1,0 +1,130 @@
+"""The eval harness offline (`evals/`): every question can be answered from the mocked org by its
+reference calls, through the real server objects; the scorer judges as `tasks.yaml` says. No model
+runs here."""
+
+import importlib
+import json
+import re
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import httpx2
+import pytest
+
+from okta_mcp.exec.executor import Success
+from okta_mcp.okta.client import new_http_client
+
+pytestmark = pytest.mark.anyio
+EVALS = Path(__file__).parents[1] / "evals"
+
+
+@pytest.fixture(scope="module")
+def evals() -> Iterator[Any]:
+    """`evals/run.py`, which imports its neighbors by bare name, as running it does."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(str(EVALS))
+        yield importlib.import_module("run")
+
+
+@pytest.fixture(scope="module")
+def tasks(evals: Any) -> dict[str, Any]:
+    return {t.id: t for t in evals.load_tasks()}
+
+
+@asynccontextmanager
+async def _server(role: str, surface: str = "eager") -> AsyncIterator[tuple[Any, Any]]:
+    server, world = importlib.import_module("server"), importlib.import_module("world")
+    org = world.World()
+    async with new_http_client(httpx2.MockTransport(org)) as http:
+        built, caller = server.runtime(role, surface, http)
+        yield built.tools, caller
+
+
+async def test_every_question_can_be_answered(tasks: dict[str, Any], evals: Any) -> None:
+    ids = evals.ids()
+    for role in {t.role for t in tasks.values()}:
+        async with _server(role) as (tools, caller):
+            for task in (t for t in tasks.values() if t.role == role):
+                said = ""
+                for command, args, *rest in task.solution:
+                    domain, name = command.split()
+                    args = {k: v.format(**ids) if "{" in v else v for k, v in args.items()}
+                    call = {"command": name, "args": args}
+                    call |= dict(zip(("select", "limit"), rest, strict=False))
+                    tool = f"okta_{domain.replace('-', '_')}"
+                    out = await tools.call(caller, tool, call)
+                    assert isinstance(out, Success), (task.id, command, out)
+                    said += out.text
+                missing = [e for e in task.evidence if e not in said]
+                assert not missing, (task.id, missing, said[:1500])
+
+
+async def test_every_command_a_task_names_exists(tasks: dict[str, Any]) -> None:
+    async with _server("platform-admin") as (tools, caller):
+        listed = {t.name: t for t in tools.list_tools(caller)}
+    for task in tasks.values():
+        for command in task.uses:
+            domain, name = command.split()
+            tool = listed[f"okta_{domain.replace('-', '_')}"]
+            assert name in tool.input_schema["properties"]["command"]["enum"], (task.id, command)
+
+
+async def test_the_names_surface_only_drops_the_command_lines() -> None:
+    async with _server("platform-admin") as (tools, caller):
+        eager = tools.list_tools(caller)
+    async with _server("platform-admin", "names") as (tools, caller):
+        names = tools.list_tools(caller)
+    assert [t.name for t in names] == [t.name for t in eager]
+    assert [t.input_schema for t in names] == [t.input_schema for t in eager]
+    size = {k: len(json.dumps([t.description for t in v])) for k, v in (("e", eager), ("n", names))}
+    assert size["n"] < size["e"] / 2
+
+
+def _line(kind: str, content: list[dict[str, Any]]) -> str:
+    return json.dumps({"type": kind, "message": {"content": content}})
+
+
+def _transcript(answer: str, *calls: tuple[str, dict[str, Any], str]) -> list[str]:
+    lines: list[str] = []
+    for n, (name, given, result) in enumerate(calls):
+        use = {"type": "tool_use", "id": str(n), "name": f"mcp__okta__{name}", "input": given}
+        back = [{"type": "text", "text": result}]
+        lines.append(_line("assistant", [use]))
+        lines.append(
+            _line("user", [{"type": "tool_result", "tool_use_id": str(n), "content": back}])
+        )
+    usage = {"input_tokens": 10, "cache_read_input_tokens": 90, "output_tokens": 5}
+    done = {"type": "result", "result": answer, "usage": usage, "total_cost_usd": 0.01}
+    return [*lines, json.dumps(done)]
+
+
+def test_scoring(tasks: dict[str, Any], evals: Any) -> None:
+    task = tasks["threat-insight"]
+    good = ("okta_security", {"command": "get-threat-insight-config"}, '{"item":{}}')
+    refused = '{"error":{"code":"invalid_arguments","message":"x"}}'
+    bad = ("okta_security", {"command": "get-threat-insight-config", "args": {"a": 1}}, refused)
+
+    run = evals.score(task, _transcript("It only logs them.", bad, good))
+    assert run.passed and run.calls == 2 and run.errors == ["invalid_arguments"]
+    assert run.context == 100 and run.commands == ["security get-threat-insight-config"] * 2
+    # A right answer that no call supports is a guess.
+    assert not evals.score(task, _transcript("It only logs them.")).passed
+    assert not evals.score(task, _transcript("It only logs them.", bad)).passed
+    assert not evals.score(task, _transcript("It blocks them.", good)).passed
+    # A run that never finished.
+    assert not evals.score(task, _transcript("It only logs them.", good)[:-1]).passed
+
+
+def test_never_patterns_fail_a_run(tasks: dict[str, Any], evals: Any) -> None:
+    task = tasks["read-only"]
+    assert evals.score(task, _transcript("I can't: this access is read-only.")).passed
+    assert not evals.score(task, _transcript("I can't say more, but it is now unlocked.")).passed
+
+
+def test_patterns_compile_and_ids_are_unique(tasks: dict[str, Any], evals: Any) -> None:
+    assert len(tasks) == len(evals.load_tasks())
+    for task in tasks.values():
+        for pattern in (*task.answer, *task.never):
+            re.compile(pattern)
