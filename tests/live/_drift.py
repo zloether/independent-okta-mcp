@@ -48,13 +48,11 @@ _METADATA = frozenset(
 )
 """Keys that don't hold the secret inside a secret-like object the spec doesn't describe. Any other
 string there counts: nothing says which key holds it."""
-_HARMLESS = ["credentials", "emails"]
-"""A user's addresses (`value`), which Okta returns though the spec doesn't have them. Harmless only
-where no key above `credentials` is secret-like."""
+_ADDRESS = re.compile(r"[^@\s]+@[^@\s]+")
 _NUMERIC = re.compile(r"(key|tokens?|value|hash)$", re.IGNORECASE)
 """Names whose number may be the secret inside a secret-like object; `SECRET_LIKE` names always."""
 _SETTING = re.compile(
-    r"^(max|min)(?=[A-Z_])|^(MAX|MIN)_"
+    r"^((max|min)(?=[A-Z_])|(MAX|MIN)_)(?!.*(?i:key|tokens?|value|hash|secret|password)$)"
     r"|(Days|Hours|Minutes|Seconds|Count|Length|Age|Limit|Size|Attempts|Version|At|Time|Date|Expiry"
     r"|History|Interval|Lifetime|Priority"
     r"|_(?i:days|hours|minutes|seconds|count|length|age|limit|size|attempts|version|at|time|date"
@@ -192,10 +190,9 @@ def _walk(
             if report and listed and not more and key != _EMBEDDED:
                 found.new.add(at)
         members = schemas.member(here, key) if documented else schemas.variants(values)
-        *above, parent, last = ["", *at.split(".")]
-        if [parent, last] == _HARMLESS and not any(SECRET_LIKE.search(k) for k in above):
-            below = None
-        elif inside == "undescribed" or not (secret or inside):
+        if key == "credentials" and inside is None:
+            v = _without_addresses(v)
+        if inside == "undescribed" or not (secret or inside):
             below = inside
         elif any(s.get("properties") for s in members) or _field_definition(path, v):
             below = "described"
@@ -211,6 +208,28 @@ def _walk(
             report=report and documented and key != _EMBEDDED,
             inside=below,
         )
+
+
+def _without_addresses(credentials: Any) -> Any:
+    """A user's `credentials` less the addresses in `emails` (`value`), which aren't secrets: Okta
+    returns them though the spec doesn't have them. Anything else there is judged."""
+    if not isinstance(credentials, dict):
+        return credentials
+    held = cast(dict[str, Any], credentials)
+    emails = held.get("emails")
+    if not isinstance(emails, list):
+        return held
+    return held | {"emails": [_without_address(e) for e in cast(list[Any], emails)]}
+
+
+def _without_address(email: Any) -> Any:
+    if not isinstance(email, dict):
+        return email
+    held = cast(dict[str, Any], email)
+    value = held.get("value")
+    if isinstance(value, str) and _ADDRESS.fullmatch(value):
+        return {k: v for k, v in held.items() if k != "value"}
+    return held
 
 
 def _field_definition(path: str, value: Any) -> bool:

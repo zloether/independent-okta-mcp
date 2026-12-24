@@ -153,6 +153,11 @@ def test_a_new_object_inside_a_documented_secret_like_one_is_judged_whole() -> N
     # A user's addresses, which Okta returns and the spec doesn't have.
     emails = [{"value": "someone@example.com", "status": "VERIFIED", "type": "PRIMARY"}]
     assert _drift({"credentials": {"emails": emails}}) == ({"credentials.emails"}, set())
+    planted = {"credentials": {"emails": [{**emails[0], "pem": VALUE}, {"value": VALUE}]}}
+    found = {"credentials.emails.pem", "credentials.emails.value"}
+    assert _drift(planted) == ({"credentials.emails"}, found)
+    unnamed = {"apiTokens123456": {"credentials": {"emails": [{"value": VALUE}]}}}
+    assert _drift({"profile": unnamed})[1] == {"profile.<key>.credentials.emails.value"}
     for above in ("secrets.credentials", "token.credentials", "key.credentials", "app_credentials"):
         hidden: dict[str, Any] = {"emails": [{"value": VALUE}]}
         for name in reversed(above.split(".")):
@@ -172,7 +177,7 @@ def test_a_number_counts_only_under_a_name_that_could_hold_a_secret() -> None:
         set(),
         set(),
     )
-    for name in ("minioSecretKey", "mintedToken", "privateAccount", "secretMessage"):
+    for name in ("minioSecretKey", "mintedToken", "privateAccount", "secretMessage", "MAX_API_KEY"):
         assert _drift({"profile": {name: 123456}}) == (set(), {f"profile.{name}"})
     for name in ("sharedKey", "hmacKey", "pinHash", "keyValue"):
         inside = {"profile": {"secrets": {name: 123456}}}
