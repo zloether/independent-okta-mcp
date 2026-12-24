@@ -198,3 +198,20 @@ async def test_a_scope_the_org_does_not_grant_still_fails(sweep: Any) -> None:
     org = Hidden(sweep.Refusals(), {}, set())
     with pytest.raises(AssertionError, match="agent-pools list"):
         await sweep.test_every_command(org, SEEDS, org.refusals)
+
+
+async def test_a_secret_like_key_under_a_documented_object_fails_without_its_value(
+    sweep: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check 3 end to end: a hook's `channel.config`, whose keys the spec lists."""
+    report = tmp_path / "commands.json"
+    monkeypatch.setenv("OKTA_LIVE_REPORT", str(report))
+    config = {"method": "POST", "signingSecretV2": "planted-value", "retries": 3}
+    org = _org(sweep, {"hooks list-event-hooks": [{"id": "x", "channel": {"config": config}}]})
+    with pytest.raises(AssertionError, match=r"channel\.config\.signingSecretV2") as failure:
+        await sweep.test_every_command(org, SEEDS, org.refusals)
+    got = json.loads(report.read_text())
+    paths = ["channel.config.retries", "channel.config.signingSecretV2"]
+    assert got["new_keys"] == {"hooks list-event-hooks": paths}
+    assert got["secret_like"] == {"hooks list-event-hooks": paths[1:]}
+    assert "planted-value" not in report.read_text() + str(failure.value)
