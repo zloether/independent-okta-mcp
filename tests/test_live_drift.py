@@ -84,6 +84,8 @@ def _drift(item: Any) -> tuple[set[str], set[str]]:
         ({"clientSecret": 12345678}, "clientSecret"),
         ({"config": {"accessToken": VALUE}}, "config.accessToken"),
         ({"config": {"tokenValue": VALUE}}, "config.tokenValue"),
+        ({"config": {"accessTokens": [VALUE]}}, "config.accessTokens"),
+        ({"config": {"signingKey": VALUE}}, "config.signingKey"),
     ],
 )
 def test_an_undocumented_secret_like_key_is_new_and_secret(item: Any, path: str) -> None:
@@ -119,6 +121,8 @@ def test_a_new_object_is_reported_once_and_still_searched() -> None:
         ([{"data": VALUE, "kid": "k", "created": "2026"}], "data"),
         ({"current": VALUE}, "current"),
         ({"a": {"b": [{"pem": VALUE}]}}, "a.b.pem"),
+        ({"value": 123456}, "value"),
+        ({"properties": {"token": {"type": "string", "data": VALUE}}}, "properties.token.data"),
     ],
 )
 def test_a_string_anywhere_inside_an_undocumented_secret_like_object_counts(
@@ -135,6 +139,14 @@ def test_a_value_inside_a_documented_secret_like_object_counts() -> None:
         {"credentials.value", "credentials.note"},
         {"credentials.value"},
     )
+    assert _drift({"credentials": {"signing": {"value": VALUE}}}) == (
+        {"credentials.signing"},
+        {"credentials.signing.value"},
+    )
+
+
+def test_an_object_where_the_spec_has_a_secret_string_counts() -> None:
+    assert _drift({"apiKey": {"data": VALUE}}) == (set(), {"apiKey.data"})
 
 
 def test_a_json_schema_that_names_a_secret_field_is_not_one() -> None:
@@ -144,10 +156,17 @@ def test_a_json_schema_that_names_a_secret_field_is_not_one() -> None:
         set(),
         {"profile.properties.token.value"},
     )
+    # `properties` alone proves nothing.
+    assert _drift({"profile": {"properties": {"token": {"data": VALUE}}}}) == (
+        set(),
+        {"profile.properties.token.data"},
+    )
 
 
 def test_settings_inside_a_secret_like_object_are_only_new() -> None:
-    assert _drift({"config": {"passwordPolicy": {"minLength": 8, "expires": True}}}) == (
+    assert _drift(
+        {"config": {"passwordPolicy": {"minLength": 8, "sizes": [1], "expires": True}}}
+    ) == (
         {"config.passwordPolicy"},
         set(),
     )
@@ -159,10 +178,9 @@ def test_a_secret_like_key_that_holds_no_secret_is_only_new(value: Any) -> None:
 
 
 def test_names_judged_not_secret_are_only_new() -> None:
-    assert _drift({"config": {"passwordChanged": "2026-01-01T00:00:00.000Z"}}) == (
-        {"config.passwordChanged"},
-        set(),
-    )
+    changed = {"passwordChanged": "2026-01-01T00:00:00.000Z"}
+    assert _drift({"config": changed}) == ({"config.passwordChanged"}, set())
+    assert _drift({"config": {"passwordInfo": changed}}) == ({"config.passwordInfo"}, set())
 
 
 def test_every_variant_of_a_polymorphic_schema_counts() -> None:

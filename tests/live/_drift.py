@@ -11,30 +11,49 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from okta_mcp.exec.output import REDACTED
 from okta_mcp.registry.loader import Command
 from okta_mcp.registry.spec import SPEC_JSON, Resolver
 
 SECRET_LIKE = re.compile(
-    r"secret|password|passwd|private|api_?key|credential|^key$|token$|token_?value",
+    r"secret|password|passwd|passcode|private|(api|access|signing|encryption)_?key|credential|^key$"
+    r"|tokens?$|token_?value",
     re.IGNORECASE,
 )
-_HOLDS_VALUE = re.compile(r"^(value|hash)$", re.IGNORECASE)
-"""Undocumented keys that would hold the secret itself inside a secret-like object the spec has
-(`credentials: {value: …}`)."""
-_METADATA = (
-    "id|kid|name|label|type|status|created|createdBy|lastUpdated|lastUpdatedBy|expiresAt|alg|kty"
-    "|use|provider|userName|scheme|template"
+_VALUE = re.compile(r"value|hash", re.IGNORECASE)
+"""Keys that hold the secret itself inside any secret-like object (`credentials: {value: …}`)."""
+_METADATA = frozenset(
+    {
+        "id",
+        "kid",
+        "name",
+        "label",
+        "type",
+        "status",
+        "created",
+        "createdBy",
+        "lastUpdated",
+        "lastUpdatedBy",
+        "expiresAt",
+        "alg",
+        "kty",
+        "use",
+        "provider",
+        "userName",
+        "scheme",
+        "template",
+    }
 )
-"""Keys that don't hold the secret inside a secret-like object the spec doesn't have. Any other
+"""Keys that don't hold the secret inside a secret-like object the spec doesn't describe. Any other
 string there counts: nothing says which key holds it."""
-_NOT_METADATA = re.compile(rf"(?!(?:{_METADATA})$)")
+_FIELD_TYPES = frozenset({"string", "boolean", "integer", "number", "array", "object"})
 _NOT_SECRET = frozenset({"passwordChanged", "passwordField", "passwordSelector"})
 """Secret-like names whose values aren't secrets: a time, and the CSS selectors of a sign-in page's
 fields (SWA apps' `settings.app`). The spec documents each under some object, but Okta also returns
-them where it doesn't. Exact names only: anything else is judged by a person first."""
+them where it doesn't. Exact names only: anything else is judged by a person first. Clears a name
+wherever it is found."""
 _NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$:#-]{0,63}")
 """A key that is a name. Any other (an email, a URL, a sentence) may be data: a map's key."""
 _LINKS = "_links"
@@ -115,16 +134,16 @@ def _walk(
     found: Drift,
     *,
     report: bool,
-    inside: re.Pattern[str] | None,
+    inside: Literal["described", "undescribed"] | None,
 ) -> None:
-    # `inside`: under a secret-like key, the undocumented keys here that would hold the secret.
+    # `inside`: under a secret-like key, at any depth, whose object the spec describes or not. Once
+    # undescribed, it stays so.
     if isinstance(value, list):
         for v in cast(list[Any], value):
             _walk(v, schemas, here, path, found, report=report, inside=inside)
         return
     if not isinstance(value, dict):
         return
-    parent = path.rsplit(".", 1)[-1]
     listed = any(s.get("properties") for s in here)
     more = [
         s["additionalProperties"] for s in here if s.get("additionalProperties", False) is not False
@@ -140,22 +159,27 @@ def _walk(
         at = f"{path}.{name}" if path else name
         secret = key not in _NOT_SECRET and SECRET_LIKE.search(key) is not None
         if not documented:
-            if (secret and _exposed(v)) or (
-                inside and inside.match(key) and _exposed(v) and not _number(v)
-            ):
+            if key in _NOT_SECRET:
+                exposed = False
+            elif secret or (inside and _VALUE.fullmatch(key)):
+                exposed = _exposed(v)
+            else:
+                # A number is a setting there (`passwordPolicy: {minLength: 8}`).
+                strict = inside == "undescribed" and key not in _METADATA
+                exposed = strict and _exposed(v, numbers=False)
+            if exposed:
                 found.secret_like.add(at)
             if report and listed and not more and key != _EMBEDDED:
                 found.new.add(at)
-        if secret:
-            # A JSON Schema's `properties` are field definitions (`token: {title: …}`), not values.
-            below = _HOLDS_VALUE if documented or parent == "properties" else _NOT_METADATA
-        else:
-            # Still inside an undocumented one, however deep; a documented one's own children only.
-            below = inside if inside is _NOT_METADATA else None
+        members = schemas.member(here, key) if documented else schemas.variants(values)
+        below = inside
+        if secret and inside != "undescribed":
+            described = any(s.get("properties") for s in members) or _field_definition(path, v)
+            below = "described" if described else "undescribed"
         _walk(
             v,
             schemas,
-            schemas.member(here, key) if documented else schemas.variants(values),
+            members,
             at,
             found,
             # An undocumented key is reported once, not again for each key under it.
@@ -164,14 +188,23 @@ def _walk(
         )
 
 
-def _number(value: Any) -> bool:
-    """A number names a setting inside a secret-like object (`passwordPolicy: {minLength: 8}`)."""
-    return isinstance(value, int | float)
+def _field_definition(path: str, value: Any) -> bool:
+    """`value`, a member of the object at `path`, is a JSON Schema's description of a field
+    (`properties: {token: {type: string, title: …}}`), not the field's value."""
+    if not isinstance(value, dict) or path.rsplit(".", 1)[-1] != "properties":
+        return False
+    kind = cast(dict[str, Any], value).get("type")
+    return isinstance(kind, str) and kind in _FIELD_TYPES
 
 
-def _exposed(value: Any) -> bool:
-    """A value that could be the secret: a number or non-empty string, or a list with one. Not a
-    boolean (`passwordChangeRequired`), and not an object, whose own keys are judged (`inside`)."""
+def _exposed(value: Any, *, numbers: bool = True) -> bool:
+    """A value that could be the secret: a non-empty string or (with `numbers`) a number, or a list
+    with one. Not a boolean (`passwordChangeRequired`), and not an object, whose own keys are
+    judged (`inside`)."""
     if isinstance(value, list):
-        return any(_exposed(v) for v in cast(list[Any], value))
-    return not isinstance(value, bool | dict) and value not in (None, "", REDACTED)
+        return any(_exposed(v, numbers=numbers) for v in cast(list[Any], value))
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int | float):
+        return numbers
+    return isinstance(value, str) and value not in ("", REDACTED)
