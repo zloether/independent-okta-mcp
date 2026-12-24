@@ -246,6 +246,21 @@ def test_changelog_uses_only_the_versioning_headings() -> None:
     assert used - allowed == set()
 
 
+def test_changelog_has_no_image_pins() -> None:
+    """The pin of a release merges after it, so the next release would list it, naming the wrong
+    version (docs/releasing.md, "Cutting a release"). `0.1.1`'s entry is the move to a published
+    image, not a pin."""
+    pins = [
+        line[:120]
+        for version, body in _changelog_sections()
+        if not version.startswith("0.1.1 ")
+        for line in body.splitlines()
+        if "compose.example.yaml" in line
+        and re.search(r"independent-okta-mcp(:\d|@sha256)| run `\d+\.\d+", line)
+    ]
+    assert not pins
+
+
 def test_marked_releases_say_whether_they_break() -> None:
     unmarked = []
     for title, body in _changelog_sections():
