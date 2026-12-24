@@ -6,9 +6,10 @@ narrow: keeps V6 current), `invalid_arguments` or `internal_error` on args built
 registry, and a view field missing from every item returned. Paging is checked on the seeded
 paging group, both raw (`paginate` with a small page) and through the executor's cursors.
 
-**Check 3.** Live keys against the pinned spec's schema. Fails on a key the spec doesn't have
-whose name looks secret- or credential-like and whose value isn't redacted (V14); reports
-other new keys.
+**Check 3.** Live keys against the pinned spec's schema, at any depth, inside arrays and free-form
+objects too (`_drift.py`). Fails on a key the spec doesn't have whose name looks secret- or
+credential-like and whose value isn't redacted (V14); reports other new keys, except in free-form
+objects, where the spec lists none.
 
 Path IDs come from the seed data where the path is a seeded object's (`/users/{}`,
 `/groups/{}`, `/apps/{}`, `/policies/{}`, `/groups/rules/{}`, `/trustedOrigins/{}`,
@@ -34,10 +35,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _drift import drift, load_schemas
 from _hygiene import redact_ids
 from _live import PAGING_SIZE, PREFIX, Call, Refusals, Seeds
 
-from okta_mcp.exec.output import REDACTED
 from okta_mcp.okta.paginate import paginate
 from okta_mcp.registry.loader import Command, Registry, load_registry
 from okta_mcp.registry.spec import load_spec
@@ -45,11 +46,6 @@ from okta_mcp.registry.spec import load_spec
 pytestmark = pytest.mark.anyio
 
 _PLACEHOLDER = re.compile(r"\{([^}]+)\}")
-_SECRET_LIKE = re.compile(
-    r"secret|password|passwd|private|apikey|api_key|credential|^key$|^token$|_token$|token_value",
-    re.IGNORECASE,
-)
-_SKIP_KEYS = ("_links", "_embedded")
 # Args the sweep always sends: Okta requires them though the spec doesn't mark them required.
 _DEFAULTS = {("policies", "list", "type"): "PASSWORD"}
 # Path values the list one segment up can't give: `list-log-stream-schemas` items name their
@@ -94,6 +90,7 @@ _ID_KEYS = ("id", "kid", "client_id", "type", "label", "name", "contactType")
 placeholder's own name (`{clientId}` → `clientId`, `client_id`)."""
 
 REGISTRY: Registry = load_registry(load_spec())
+SCHEMAS = load_schemas()
 COMMANDS: list[Command] = [
     c
     for d in REGISTRY.domains.values()
@@ -246,18 +243,15 @@ def _args_for(command: Command, values: list[str]) -> dict[str, Any] | None:
     return args
 
 
-def _paths(value: Any, prefix: str = "", *, links: bool = False) -> dict[str, Any]:
-    """Dotted key paths of an object's leaves (arrays are leaves, as in the spec index).
-    `_links` and `_embedded` are left out unless `links`."""
+def _paths(value: Any, prefix: str = "") -> dict[str, Any]:
+    """Dotted key paths of an object's leaves (arrays are leaves, as in the spec index)."""
     out: dict[str, Any] = {}
     if isinstance(value, dict):
         for k, v in value.items():  # pyright: ignore[reportUnknownVariableType]
             key = str(k)  # pyright: ignore[reportUnknownArgumentType]
-            if not prefix and key in _SKIP_KEYS and not links:
-                continue
             path = f"{prefix}.{key}" if prefix else key
             if isinstance(v, dict) and v:
-                out |= _paths(v, path, links=links)
+                out |= _paths(v, path)
             else:
                 out[path] = v
     return out
@@ -274,7 +268,8 @@ def _spec_fields(command: Command) -> frozenset[str]:
 
 
 def _known(path: str, spec: frozenset[str]) -> bool:
-    """In the spec, or under a spec leaf (a free-form object such as a custom `profile`)."""
+    """A view field in the spec, or under a field that is (it may be free-form there, as a custom
+    `profile` is). Lenient: check 3 doesn't use it."""
     return path in spec or any(path.startswith(f + ".") for f in spec)
 
 
@@ -337,7 +332,7 @@ async def test_every_command(call: Call, seeds: Seeds, refusals: Refusals) -> No
         items = _items(result.body)
         if not items:
             continue
-        found = [_paths(i, links=True) for i in items]
+        found = [_paths(i) for i in items]
         spec = _spec_fields(command)
         view = command.entry.view or ()
         absent = [v for v in view if not any(_present(v, f) for f in found)]
@@ -345,18 +340,11 @@ async def test_every_command(call: Call, seeds: Seeds, refusals: Refusals) -> No
             sweep.missing_view[name] = unknown
         if seen_none := [v for v in absent if v not in unknown]:
             sweep.unseen_view[name] = seen_none
-        found = [_paths(i) for i in items]
-        new: set[str] = set()
-        for paths in found:
-            for path, value in paths.items():
-                if _known(path, spec):
-                    continue
-                new.add(path)
-                leaf = path.rsplit(".", 1)[-1]
-                if _SECRET_LIKE.search(leaf) and value not in (None, "", REDACTED):
-                    sweep.secret_like.setdefault(name, []).append(path)
-        if new:
-            sweep.new_keys[name] = sorted(new)
+        keys = drift(items, SCHEMAS, SCHEMAS.item(command))
+        if keys.new:
+            sweep.new_keys[name] = sorted(keys.new)
+        if keys.secret_like:
+            sweep.secret_like[name] = sorted(keys.secret_like)
     for name, why in ids.missing.items():
         sweep.failed.setdefault(name, why)
     _report(sweep)
