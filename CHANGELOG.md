@@ -14,8 +14,8 @@ No breaking change: a policy, configuration or client that works with `0.6.0` wo
 |---|---|
 | `users: ["*"]` | `get-group-rules` |
 | `policies: ["*"]` | The seven history and branch commands |
-| `diagnostics: ["*"]` | `app-access`, which names the app's groups, group rules and sign-on policy even if the role has no `groups` or `policies` |
-| `logs: ["*"]`, and `logs` in `include_sensitive` | `count`, `timeline`, `list-streams`, `get-stream` (all sensitive) |
+| `diagnostics: ["*"]` | `app-access`: for any user and app, their status, the user's login, the assignment, and the names of the app's groups, group rules and sign-on policy, even if the role has no `users`, `apps`, `groups` or `policies` |
+| `logs: ["*"]`, and `logs` or `"*"` in `include_sensitive` | `count`, `timeline`, `list-streams`, `get-stream` (all sensitive) |
 | `"*": ["*"]` | All of the above; the `logs` ones only with `logs` or `"*"` in `include_sensitive` |
 
 Other new commands, in `agent-pools`, `hooks`, `security`, `org-settings` and `apps`, stay hidden until you grant their new scopes. The example policy's helpdesk, directory-reader, security-analyst and platform-admin roles all gain commands.

@@ -49,7 +49,7 @@ A composite command (a registry entry with a `handler:`; today `diagnostics logi
 
 ## New commands and `"*"`
 
-`"*"` means "everything the server can read here", not "everything it could read when the policy was written". The server's coverage of Okta grows, so **expect later releases to add commands to a role that uses `"*"`**, without a breaking change and without a policy edit. A role that must stay exactly as reviewed should list its commands by name.
+`"*"` means every normal command the running version has, not every one it had when the policy was written. The server's coverage of Okta grows, so **expect later releases to add commands to a role that uses `"*"`**, without a breaking change and without a policy edit. A role that must stay exactly as reviewed should list its commands by name.
 
 Wildcards are expanded against the registry of the version that runs:
 
