@@ -23,6 +23,7 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ### Changed
 
+- The tool list is about 14% smaller for a caller with every command: shorter descriptions of the parameters all tools share, and no alignment spaces. Tools, commands and arguments are the same.
 - `diagnostics login-failures` no longer fails with `timeout` because one optional lookup is slow. Each group of optional lookups may use half of the time left; one that runs out is listed in `skipped` and the rest of the result stands. A slow read of the user or of their events still fails the call.
 - `diagnostics login-failures`: `app_assignment` no longer passes when the app itself couldn't be read (it has no `pass`, and `skipped` has `app_status`); a rule isn't reported as "not found" when a policy list couldn't be read; and the headline no longer says there were no failed sign-ins when the event read was cut or the shortname search failed.
 - `diagnostics login-failures`: the policy evaluation reads the risk level and behaviors a policy event carries only in `logOnlySecurityData`, as `causes` already did. A risk condition it called undecided ("the event carries no risk level") can now pass or fail, and `detected` lists the behaviors.

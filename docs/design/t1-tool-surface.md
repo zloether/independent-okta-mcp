@@ -48,6 +48,20 @@ Tool list: the okta-skills catalogue has ~324 commands outside ai-agents. Droppi
 - **Not exercised:** pagination and cursors (no list was longer than one page), and the `okta://guide/*` resources (the brief's "tools only" kept the model from reading them).
 - **Outcome:** D1–D11 stand.
 
+**Evals (2026-12-24, [`evals/`](../../evals/README.md)).** 33 questions, a fresh Claude Code session each, the real server over a mocked org. Context is the input tokens of all a run's turns, median. First matrix, one run per question, as scored then (3 of the 6 failures were right answers the scorer refused, and 3 a question that didn't ask for the fact it checked; both fixed since):
+
+| Tool list | Haiku | Sonnet | Opus | Errors (H/S/O) | Context |
+|---|---:|---:|---:|---:|---:|
+| Shipped (A) | 32/33 | 33/33 | 33/33 | 11/6/4 | 39k |
+| Names only (C) | 31/33 | 33/33 | 33/33 | 44/28/9 | 30–31k |
+| Shipped, behind the client's tool search | 31/33 | 32/33 | 33/33 | 10/9/6 | 16–17k |
+
+- **The command lines earn their bytes; C is out.** Without them models guess Okta's own argument names (`userId` for `user`), so errors rise 2 to 5 times and calls by a third or more.
+- **A client's tool search already gives what plan 10.1 would,** with no server code: under half the context, no clear loss.
+- **Most of the list was repetition:** about 15 KB of parameter definitions on every tool, and 3.6 KB of spaces aligning the lines; the command lines are 11 KB. Shorter shared text and no alignment took it from 49.8 to 42.7 KB. Old against new, 3 runs per question on Haiku and Sonnet: 196/198 and 198/198 passed, 59 and 56 errors.
+- **Errors left:** mostly `limit`, `select` or `q` put inside `args`, which models correct on the next call.
+- **Not covered:** clients other than Claude Code, other vendors' models, long sessions, result quality on a real org. The questions are few and mostly one or two calls deep, so a pass rate near 100% can show a regression, not rank good lists.
+
 ## 1. Tool surface
 
 **D1 — Keep domain tools (A), with the trims below.** *Accepted.*
@@ -55,7 +69,7 @@ Tool list: the okta-skills catalogue has ~324 commands outside ai-agents. Droppi
 - Filtering per principal already bounds the cost for real roles. Only full-access admins pay ~8k tokens, and a client with deferred tool loading pays less.
 - Domain tools let clients allow or deny tools per domain and give better tool selection than a single `okta_call`. B saves tokens up front but costs a discovery round trip in most sessions and pushes argument shapes out of the schema.
 - Trims: one-sentence descriptions on the shared output parameters (they repeat on all 23 tools); synopsis lines ≤ 60 characters; no examples in tool descriptions (they go in `okta_help`).
-- **Guard with a budget test** (3.3): for a full-access principal on the real registries, assert `tools/list` stays under a fixed byte budget (start at 40 KB ≈ 10k tokens and ratchet down). If the full registry (Phase 5) exceeds it, switch to C rather than raising the budget. *Amended 2026-12-22 (user decision): the test was only written with plan 5.8, at **50 KB** (50,000 bytes of compact JSON; the list was 49.7 KB). Reassess, or build progressive discovery (plan 10.1), when it is reached.*
+- **Guard with a budget test** (3.3): for a full-access principal on the real registries, assert `tools/list` stays under a fixed byte budget (start at 40 KB ≈ 10k tokens and ratchet down). If the full registry (Phase 5) exceeds it, switch to C rather than raising the budget. *Amended 2026-12-22 (user decision): the test was only written with plan 5.8, at **50 KB** (50,000 bytes of compact JSON; the list was 49.7 KB). Reassess, or build progressive discovery (plan 10.1), when it is reached. 2026-12-24: 42.7 KB after the shared text was shortened (§0, Evals); C is no longer the fallback.*
 
 **D2 — Merge `okta_status` into `okta_help`.** *Accepted.* `okta_help()` with no arguments returns the caller's roles, domains and unavailable commands (today's `okta_status`). `okta_help(tool, command)` returns command help. One fewer tool, same information, same rule that it reveals nothing about other users or roles.
 
