@@ -18,11 +18,19 @@ from okta_mcp.registry.loader import Command
 from okta_mcp.registry.spec import SPEC_JSON, Resolver
 
 SECRET_LIKE = re.compile(
-    r"secret|password|passwd|private|apikey|api_key|credential|^key$|^token$|_token$|token_value",
+    r"secret|password|passwd|private|api_?key|credential|^key$|token$|token_?value",
     re.IGNORECASE,
 )
 _HOLDS_VALUE = re.compile(r"^(value|hash)$", re.IGNORECASE)
-"""Keys that hold the secret itself inside a secret-like object (`privateKey: {value: …}`)."""
+"""Undocumented keys that would hold the secret itself inside a secret-like object the spec has
+(`credentials: {value: …}`)."""
+_METADATA = (
+    "id|kid|name|label|type|status|created|createdBy|lastUpdated|lastUpdatedBy|expiresAt|alg|kty"
+    "|use|provider|userName|scheme|template"
+)
+"""Keys that don't hold the secret inside a secret-like object the spec doesn't have. Any other
+string there counts: nothing says which key holds it."""
+_NOT_METADATA = re.compile(rf"(?!(?:{_METADATA})$)")
 _NOT_SECRET = frozenset({"passwordChanged", "passwordField", "passwordSelector"})
 """Secret-like names whose values aren't secrets: a time, and the CSS selectors of a sign-in page's
 fields (SWA apps' `settings.app`). The spec documents each under some object, but Okta also returns
@@ -42,10 +50,10 @@ class Drift:
 
     new: set[str] = field(default_factory=set[str])
     """Undocumented keys of an object whose keys the spec lists. Not looked for in a free-form
-    object (a custom profile, a map), where the spec promises nothing."""
+    object (a map, or a profile open to custom attributes), where the spec promises nothing."""
     secret_like: set[str] = field(default_factory=set[str])
-    """Undocumented keys, free-form objects' included, with a secret-like name and a value that
-    isn't redacted."""
+    """Undocumented keys, free-form objects' included, with a secret-like name (or inside an object
+    with one) and a value that isn't redacted."""
 
 
 class Schemas:
@@ -95,7 +103,7 @@ def drift(items: Iterable[Any], schemas: Schemas, item: list[dict[str, Any]]) ->
     """What `items`, as the server returned them, hold that `item` (`Schemas.item`) doesn't."""
     found = Drift()
     for value in items:
-        _walk(value, schemas, item, "", found, report=True, in_secret=False)
+        _walk(value, schemas, item, "", found, report=True, inside=None)
     return found
 
 
@@ -107,32 +115,43 @@ def _walk(
     found: Drift,
     *,
     report: bool,
-    in_secret: bool,
+    inside: re.Pattern[str] | None,
 ) -> None:
+    # `inside`: under a secret-like key, the undocumented keys here that would hold the secret.
     if isinstance(value, list):
         for v in cast(list[Any], value):
-            _walk(v, schemas, here, path, found, report=report, in_secret=in_secret)
+            _walk(v, schemas, here, path, found, report=report, inside=inside)
         return
     if not isinstance(value, dict):
         return
+    parent = path.rsplit(".", 1)[-1]
     listed = any(s.get("properties") for s in here)
-    # A map: its other keys are data, as `additionalProperties` with a schema says.
-    values = [
-        s["additionalProperties"] for s in here if isinstance(s.get("additionalProperties"), dict)
+    more = [
+        s["additionalProperties"] for s in here if s.get("additionalProperties", False) is not False
     ]
+    # `additionalProperties` with a schema makes the object a map: its other keys are data.
+    values = [m for m in more if isinstance(m, dict) and m]
     for key, v in cast(dict[str, Any], value).items():
         if key == _LINKS:
             continue
-        name = key if _NAME.fullmatch(key) else "<key>"
-        at = f"{path}.{name}" if path else name
         documented = any(key in s.get("properties", {}) for s in here)
-        secret = False
+        named = _NAME.fullmatch(key) and (documented or not values)
+        name = key if named else "<key>"
+        at = f"{path}.{name}" if path else name
+        secret = key not in _NOT_SECRET and SECRET_LIKE.search(key) is not None
         if not documented:
-            secret = key not in _NOT_SECRET and SECRET_LIKE.search(key) is not None
-            if (secret or (in_secret and _HOLDS_VALUE.match(key))) and _exposed(v):
+            if (secret and _exposed(v)) or (
+                inside and inside.match(key) and _exposed(v) and not _number(v)
+            ):
                 found.secret_like.add(at)
-            if report and listed and not values and key != _EMBEDDED:
+            if report and listed and not more and key != _EMBEDDED:
                 found.new.add(at)
+        if secret:
+            # A JSON Schema's `properties` are field definitions (`token: {title: …}`), not values.
+            below = _HOLDS_VALUE if documented or parent == "properties" else _NOT_METADATA
+        else:
+            # Still inside an undocumented one, however deep; a documented one's own children only.
+            below = inside if inside is _NOT_METADATA else None
         _walk(
             v,
             schemas,
@@ -141,13 +160,18 @@ def _walk(
             found,
             # An undocumented key is reported once, not again for each key under it.
             report=report and documented and key != _EMBEDDED,
-            in_secret=secret,
+            inside=below,
         )
+
+
+def _number(value: Any) -> bool:
+    """A number names a setting inside a secret-like object (`passwordPolicy: {minLength: 8}`)."""
+    return isinstance(value, int | float)
 
 
 def _exposed(value: Any) -> bool:
     """A value that could be the secret: a number or non-empty string, or a list with one. Not a
-    boolean (`passwordChangeRequired`), and not an object, whose own keys are judged."""
+    boolean (`passwordChangeRequired`), and not an object, whose own keys are judged (`inside`)."""
     if isinstance(value, list):
         return any(_exposed(v) for v in cast(list[Any], value))
     return not isinstance(value, bool | dict) and value not in (None, "", REDACTED)

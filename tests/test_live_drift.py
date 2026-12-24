@@ -34,6 +34,11 @@ SPEC: dict[str, Any] = {
                         "items": {"properties": {"name": {"type": "string"}}},
                     },
                     "profile": {"type": "object", "additionalProperties": True},
+                    "person": {
+                        "properties": {"login": {"type": "string"}},
+                        "additionalProperties": True,
+                    },
+                    "credentials": {"properties": {"provider": {"type": "string"}}},
                     "labels": {
                         "type": "object",
                         "additionalProperties": {"properties": {"text": {"type": "string"}}},
@@ -77,6 +82,8 @@ def _drift(item: Any) -> tuple[set[str], set[str]]:
         ({"child": {"child": {"config": {"apiKey": VALUE}}}}, "child.child.config.apiKey"),
         ({"clientSecrets": [VALUE]}, "clientSecrets"),
         ({"clientSecret": 12345678}, "clientSecret"),
+        ({"config": {"accessToken": VALUE}}, "config.accessToken"),
+        ({"config": {"tokenValue": VALUE}}, "config.tokenValue"),
     ],
 )
 def test_an_undocumented_secret_like_key_is_new_and_secret(item: Any, path: str) -> None:
@@ -88,8 +95,10 @@ def test_an_undocumented_secret_like_key_is_new_and_secret(item: Any, path: str)
     [
         ({"profile": {"vpnPassword": VALUE}}, "profile.vpnPassword"),
         ({"profile": {"a": [{"b": {"api_key": VALUE}}]}}, "profile.a.b.api_key"),
-        ({"labels": {"credentialNote": VALUE}}, "labels.credentialNote"),
-        ({"labels": {"x": {"password": VALUE}}}, "labels.x.password"),
+        ({"person": {"login": "x", "costCode": "x", "vpnPassword": VALUE}}, "person.vpnPassword"),
+        # A map's keys are data, whatever they look like.
+        ({"labels": {"credentialNote": VALUE}}, "labels.<key>"),
+        ({"labels": {"jsmith": {"password": VALUE}}}, "labels.<key>.password"),
         ({"_embedded": {"user": {"password": VALUE}}}, "_embedded.user.password"),
     ],
 )
@@ -102,6 +111,46 @@ def test_a_secret_like_key_in_a_free_form_object_is_found_though_not_new(
 def test_a_new_object_is_reported_once_and_still_searched() -> None:
     item = {"config": {"signing": {"alg": "x", "privateKeyV2": {"value": VALUE, "kid": "k"}}}}
     assert _drift(item) == ({"config.signing"}, {"config.signing.privateKeyV2.value"})
+
+
+@pytest.mark.parametrize(
+    ("secret", "path"),
+    [
+        ([{"data": VALUE, "kid": "k", "created": "2026"}], "data"),
+        ({"current": VALUE}, "current"),
+        ({"a": {"b": [{"pem": VALUE}]}}, "a.b.pem"),
+    ],
+)
+def test_a_string_anywhere_inside_an_undocumented_secret_like_object_counts(
+    secret: Any, path: str
+) -> None:
+    assert _drift({"config": {"clientSecretV2": secret}}) == (
+        {"config.clientSecretV2"},
+        {f"config.clientSecretV2.{path}"},
+    )
+
+
+def test_a_value_inside_a_documented_secret_like_object_counts() -> None:
+    assert _drift({"credentials": {"provider": "x", "value": VALUE, "note": "x"}}) == (
+        {"credentials.value", "credentials.note"},
+        {"credentials.value"},
+    )
+
+
+def test_a_json_schema_that_names_a_secret_field_is_not_one() -> None:
+    definition = {"type": "string", "title": "HEC token", "pattern": "x"}
+    assert _drift({"profile": {"properties": {"token": definition}}}) == (set(), set())
+    assert _drift({"profile": {"properties": {"token": {"value": VALUE}}}}) == (
+        set(),
+        {"profile.properties.token.value"},
+    )
+
+
+def test_settings_inside_a_secret_like_object_are_only_new() -> None:
+    assert _drift({"config": {"passwordPolicy": {"minLength": 8, "expires": True}}}) == (
+        {"config.passwordPolicy"},
+        set(),
+    )
 
 
 @pytest.mark.parametrize("value", [None, "", REDACTED, True, False, [], [REDACTED], {}])
@@ -156,15 +205,15 @@ def test_every_command(command: Command) -> None:
     items = _items(command)
     assert _found(command, items).secret_like == set()
 
-    def objects(value: Any, path: tuple[str, ...] = ()) -> list[tuple[str, dict[str, Any]]]:
+    def objects(value: Any) -> list[dict[str, Any]]:
         if isinstance(value, list):
-            return [o for v in value for o in objects(v, path)]
+            return [o for v in value for o in objects(v)]
         if not isinstance(value, dict):
             return []
-        nested = [o for k, v in value.items() if k != "_links" for o in objects(v, (*path, k))]
-        return [(".".join((*path, "plantedSecret")), value), *nested]
+        return [value, *(o for k, v in value.items() if k != "_links" for o in objects(v))]
 
-    spots = objects(items)
-    for _, target in spots:
+    for target in objects(items):
         target["plantedSecret"] = VALUE
-    assert len(_found(command, items).secret_like) == len({path for path, _ in spots})
+        (path,) = _found(command, items).secret_like
+        assert path.rsplit(".", 1)[-1] in ("plantedSecret", "<key>")
+        del target["plantedSecret"]
