@@ -122,9 +122,8 @@ class Tools:
 
     def _domain_tool(self, domain: str, description: str, commands: list[Command]) -> types.Tool:
         name = tool_name(domain)
-        width = max(len(c.synopsis) for c in commands)
         lines = [description, "Commands:"]
-        lines += [f"  {c.synopsis.ljust(width)}  {c.entry.summary}" for c in commands]
+        lines += [f"  {c.synopsis}: {c.entry.summary}" for c in commands]
         lines.append(
             f'Call okta_help(tool="{name}", command="{commands[0].name}") for all arguments.'
         )
@@ -136,36 +135,25 @@ class Tools:
             "type": "object",
             "properties": {
                 "command": {"type": "string", "enum": [c.name for c in commands]},
-                "args": {
-                    "type": "object",
-                    "description": "The command's arguments; okta_help lists them.",
-                },
+                # Every tool repeats these, so a word here costs one per domain (T1 D1).
+                "args": {"type": "object", "description": "The command's arguments."},
                 "select": {
                     "type": "string",
                     "description": (
-                        "Comma-separated dotted field paths to return; omit for the command's "
-                        'default view, "*" for whole objects.'
+                        'Dotted fields, comma-separated; omit for the default view, "*": all.'
                     ),
                 },
-                "links": {
-                    "type": "boolean",
-                    "description": (
-                        "Keep whole _links objects (default false). A select of one link's "
-                        "href (_links.self.href) returns it either way."
-                    ),
-                },
+                "links": {"type": "boolean", "description": "Keep _links (default false)."},
                 "limit": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": self._max_items,
-                    "description": "Most items a list returns.",
+                    "description": "Most items to return.",
                 },
                 "cursor": {
                     "type": "string",
                     "maxLength": CURSOR_MAX,
-                    "description": (
-                        "next_cursor from a cut list; resend the same command and args with it."
-                    ),
+                    "description": "A cut list's next_cursor, with the same command and args.",
                 },
             },
             "required": ["command"],
