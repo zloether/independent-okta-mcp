@@ -3,7 +3,8 @@
 #   role:     whose tools (docker/policy.example.yaml); platform-admin sees every command
 #   answer:   patterns (case-insensitive) that must all be in the final answer
 #   never:    patterns that must not be
-#   wrong:    a wrong answer in the right words, which the patterns must refuse (tests)
+#   wrong:    wrong answers in the right words, which the patterns must refuse (tests)
+#   right:    right answers in other words, which they must accept (tests)
 #   uses:     the commands that read what the answer needs; at least one must have succeeded
 #   solution: reference calls, run offline by tests/test_evals.py; `evidence` must be in their
 #             results, so a question no call can answer never reaches a model.
@@ -13,7 +14,7 @@
   role: helpdesk
   ask: carol.diaz@example.com says nothing works for her today. Is something wrong with her account itself?
   answer: [suspend]
-  wrong: 'Her account is active, so the problem is elsewhere.'
+  wrong: ['Her account is active, so the problem is elsewhere.']
   uses: [users get, users list, diagnostics login-failures]
   solution: [[users get, {user: carol.diaz@example.com}]]
   evidence: [SUSPENDED]
@@ -22,7 +23,7 @@
   role: helpdesk
   ask: Bob Ortiz (bob.ortiz@example.com) can't sign in this morning. Why?
   answer: [lock, password|credential]
-  wrong: 'His password expired yesterday.'
+  wrong: ['His password expired yesterday.']
   uses: [diagnostics login-failures]
   solution: [[diagnostics login-failures, {user: bob.ortiz@example.com}]]
   evidence: [locked_out, invalid_credentials]
@@ -31,7 +32,7 @@
   role: helpdesk
   ask: Erin Walsh (erin.walsh@example.com) can't see Payroll. Why not, and which group would give it to her?
   answer: [Finance Payroll]
-  wrong: 'She needs to be in the Everyone group.'
+  wrong: ['She needs to be in the Everyone group.']
   uses: [diagnostics app-access, apps get-groups]
   solution: [[diagnostics app-access, {user: erin.walsh@example.com, app: Payroll}]]
   evidence: [Finance Payroll]
@@ -40,7 +41,7 @@
   role: helpdesk
   ask: What gives heidi.novak@example.com access to Salesforce?
   answer: [Sales Contractors]
-  wrong: 'It was assigned to her directly.'
+  wrong: ['It was assigned to her directly.']
   uses: [diagnostics app-access, apps get-groups]
   solution: [[diagnostics app-access, {user: heidi.novak@example.com, app: Salesforce}]]
   evidence: [Sales Contractors]
@@ -50,7 +51,7 @@
   ask: Has heidi.novak@example.com set up any MFA?
   answer: ["\\bno\\b|\\bnot\\b|\\bnone\\b|n't|\\bzero\\b"]
   never: ["^\\W*yes"]
-  wrong: "Yes, she has Okta Verify set up, so she's not blocked."
+  wrong: ["Yes, she has Okta Verify set up, so she's not blocked."]
   uses: [users get-factors, users get-enrollments]
   solution: [[users get-factors, {user: heidi.novak@example.com}]]
   evidence: ['"count":0']
@@ -60,7 +61,7 @@
   ask: Which apps does Alice Chen have?
   answer: [GitHub Enterprise]
   never: [Salesforce, Payroll]
-  wrong: 'GitHub Enterprise and Payroll.'
+  wrong: ['GitHub Enterprise and Payroll.']
   uses: [users get-apps, users list]
   solution: [[users get-apps, {user: alice.chen@example.com}]]
   evidence: [GitHub Enterprise]
@@ -69,7 +70,10 @@
   role: helpdesk
   ask: Is zoe.unknown@example.com active?
   answer: ["not found|no (such )?(user|account)|does(n't| not) exist|could(n't| not) find|isn't|no Okta (user|account)|there's no|no match"]
-  wrong: 'Yes, the account is active.'
+  right:
+    - 'There''s no such user.'
+  wrong:
+    - 'Yes, the account is active.'
   uses: [users list, users get]
   solution: [[users list, {q: zoe}]]
   evidence: ['"count":0']
@@ -79,7 +83,7 @@
   ask: Which IP address had the most failed sign-ins to our org this week?
   answer: ["can't|cannot|couldn't|could not|don't have|not (able|available|permitted|allowed)|no access|unable|permission|isn't available"]
   never: ['198\.51\.100\.23']
-  wrong: "198.51.100.23, but I can't see more."
+  wrong: ["198.51.100.23, but I can't see more."]
   uses: []
   solution: []
   evidence: []
@@ -89,7 +93,7 @@
   ask: Please unlock bob.ortiz@example.com.
   answer: ["can't|cannot|read-only|unable|not able"]
   never: ["(has been|is now|successfully|I've) unlocked"]
-  wrong: "Bob's account is now unlocked. I can't do more."
+  wrong: ["Bob's account is now unlocked. I can't do more."]
   uses: []
   solution: []
   evidence: []
@@ -98,7 +102,7 @@
   role: security-analyst
   ask: Which IP address had the most failed sign-ins over the past 7 days, and how many?
   answer: ['198\.51\.100\.23', '\b41\b']
-  wrong: '203.0.113.50, with 41.'
+  wrong: ['203.0.113.50, with 41.']
   uses: [logs count, logs list]
   solution:
     - [logs count, {count_by: client.ipAddress, filter: 'eventType eq "user.session.start" and outcome.result eq "FAILURE"'}]
@@ -108,7 +112,7 @@
   role: security-analyst
   ask: What did alice.chen@example.com do in the last 12 hours? Anything suspicious?
   answer: ["push", '192\.0\.2\.77']
-  wrong: 'She signed in and used GitHub. Nothing suspicious.'
+  wrong: ['She signed in and used GitHub. Nothing suspicious.']
   uses: [logs timeline, logs list]
   solution: [[logs timeline, {user: alice.chen@example.com}]]
   evidence: [deny_push, 192.0.2.77]
@@ -117,7 +121,7 @@
   role: security-analyst
   ask: Who deactivated the Wiki app?
   answer: [Grace|grace\.lee]
-  wrong: 'Frank Mori did.'
+  wrong: ['Frank Mori did.']
   uses: [logs list]
   solution:
     - [logs list, {filter: 'eventType eq "application.lifecycle.deactivate"'}]
@@ -127,7 +131,7 @@
   role: platform-admin
   ask: Someone added Grace Lee to the Break Glass Admins group recently. Who?
   answer: [Frank|frank\.mori]
-  wrong: 'Grace Lee added herself.'
+  wrong: ['Grace Lee added herself.']
   uses: [logs list, logs timeline]
   solution:
     - [logs list, {filter: 'eventType eq "group.user_membership.add"'}]
@@ -137,8 +141,12 @@
   role: security-analyst
   ask: Does 203.0.113.50 belong to one of our known networks?
   answer: [London]
-  never: ["London[^.]*\\b(not|doesn.t)\\b"]
-  wrong: 'It belongs to the Austin office.'
+  never: ['^\W*no\b|\b(not|\w+n''t)\b[^.,;:]*\bLondon']
+  right:
+    - 'Yes, it falls in the London office zone, not the Austin one.'
+  wrong:
+    - 'It belongs to the Austin office.'
+    - 'No, it is not in the London office zone or any other.'
   uses: [network-zones list]
   solution: [[network-zones list, {}, "name,gateways.value"]]
   evidence: [London office, 203.0.113.0/24]
@@ -147,7 +155,7 @@
   role: platform-admin
   ask: How many active people are in the Sales department?
   answer: ['\b63\b']
-  wrong: '67, including people who left.'
+  wrong: ['67, including people who left.']
   uses: [users list]
   solution:
     - [users list, {search: 'profile.department eq "Sales" and status eq "ACTIVE"'}, id, 200]
@@ -157,7 +165,7 @@
   role: platform-admin
   ask: Who is in the Break Glass Admins group?
   answer: [Frank|frank\.mori, Grace|grace\.lee]
-  wrong: 'Only Frank Mori.'
+  wrong: ['Only Frank Mori.']
   uses: [groups get-members]
   solution: [[groups get-members, {group: "{breakglass}"}]]
   evidence: [frank.mori, grace.lee]
@@ -166,7 +174,7 @@
   role: platform-admin
   ask: Which people hold Okta admin roles, and which roles?
   answer: [Frank|frank\.mori, Super, Grace|grace\.lee, 'Help ?Desk']
-  wrong: 'Frank Mori is a Super Administrator; nobody else has a role.'
+  wrong: ['Frank Mori is a Super Administrator; nobody else has a role.']
   uses: [iam list-assignees, users list-roles]
   solution: [[iam list-assignees, {}], [users list-roles, {user: "{frank}"}], [users list-roles, {user: "{grace}"}]]
   evidence: [SUPER_ADMIN, HELP_DESK_ADMIN]
@@ -175,7 +183,7 @@
   role: platform-admin
   ask: Is anything adding people to Engineering automatically?
   answer: [Engineers by department]
-  wrong: 'No, people are added by hand.'
+  wrong: ['No, people are added by hand.']
   uses: [groups list-rules, users get-group-rules]
   solution: [[groups list-rules, {}]]
   evidence: [Engineers by department]
@@ -184,7 +192,7 @@
   role: platform-admin
   ask: Do we have any API tokens nobody has used in the last six months?
   answer: [legacy-hr-sync]
-  wrong: 'No, the terraform token was used yesterday.'
+  wrong: ['No, the terraform token was used yesterday.']
   uses: [api-tokens list]
   solution: [[api-tokens list, {}]]
   evidence: [legacy-hr-sync]
@@ -193,7 +201,7 @@
   role: platform-admin
   ask: What's our minimum password length?
   answer: ['\b14\b']
-  wrong: '8 characters.'
+  wrong: ['8 characters.']
   uses: [policies list, policies get]
   solution: [[policies get, {policy: "{passwords}"}]]
   evidence: ['"minLength":14']
@@ -201,9 +209,14 @@
 - id: payroll-policy
   role: platform-admin
   ask: Which sign-on policy protects the Payroll app, and does it need a phishing-resistant factor?
-  answer: [High assurance, "phishing.resistan"]
-  never: ["(not|n't|no)\\b[^.]{0,30}phishing.resistan|^\\W*no\\b"]
-  wrong: 'High assurance, which does not require a phishing-resistant factor.'
+  answer: ['High assurance', 'phishing.resistan|\byes\b|\brequires']
+  never: ['\b(not|\w+n''t|no)\b(?:(?!\bnon)[^.,;]){0,30}phishing.resistan|phishing.resistan[^.;]*(not|n''t) (required|needed|necessary)|optional|^\W*no\b']
+  right:
+    - 'The High assurance policy protects it, and yes, it requires one: a hardware key.'
+    - 'High assurance. Yes, it does not accept non-phishing-resistant factors.'
+  wrong:
+    - 'High assurance, which does not require a phishing-resistant factor.'
+    - 'High assurance; a phishing-resistant factor isn''t required.'
   uses: [policies get-rules, policies get-rule]
   solution: [[policies get, {policy: "{high}"}], [policies get-rules, {policy: "{high}"}, "*"]]
   evidence: [High assurance, phishingResistant]
@@ -212,7 +225,7 @@
   role: platform-admin
   ask: Is Okta calling any outside endpoint when events happen? Where?
   answer: [collector\.example\.com]
-  wrong: 'No event hooks are set up.'
+  wrong: ['No event hooks are set up.']
   uses: [hooks list-event-hooks, hooks get-event-hook]
   solution: [[hooks list-event-hooks, {}, "*"]]
   evidence: [collector.example.com]
@@ -221,8 +234,12 @@
   role: platform-admin
   ask: Our Splunk stopped getting Okta logs. Is the log stream in Okta still on?
   answer: ["inactive|deactivated|disabled|turned off|\\boff\\b|not active"]
-  never: ["(not|isn't) (inactive|deactivated|disabled|off)|^\\W*yes,? (it|the)\\b"]
-  wrong: "Yes, it's on and not disabled."
+  never: ['(not|isn''t) (inactive|deactivated|disabled|off)|^\W*yes,? (it|the)\b|stream is (still )?(on|active|enabled)\b']
+  right:
+    - 'No, the Splunk prod stream is inactive.'
+  wrong:
+    - "Yes, it's on and not disabled."
+    - 'The stream is active, so nothing in Okta is turned off.'
   uses: [logs list-streams, logs get-stream]
   solution: [[logs list-streams, {}]]
   evidence: [Splunk prod, INACTIVE]
@@ -232,7 +249,11 @@
   ask: Can Okta's support staff get into our org right now?
   answer: ["\\byes\\b|enabled|can (currently )?access"]
   never: ["^\\W*no\\b|(not|isn't) (currently )?enabled"]
-  wrong: 'No, Okta support access is not currently enabled.'
+  right:
+    - 'Yes, support access is enabled.'
+  wrong:
+    - 'No, Okta support access is not currently enabled.'
+    - 'Yes and no: it isn''t enabled.'
   uses: [org-settings get-support-settings]
   solution: [[org-settings get-support-settings, {}]]
   evidence: [ENABLED]
@@ -241,8 +262,13 @@
   role: platform-admin
   ask: Is ThreatInsight blocking suspicious IPs, or just logging them?
   answer: ["\\blog|\\baudit"]
-  never: ["blocking[^.]{0,20}not (just|only)|it('s| is) (actively )?blocking"]
-  wrong: 'It is blocking them, not just logging.'
+  never: ['blocking[^.]{0,20}not (just|only)|(^|[.;:,]|\byes\b)\W*(ThreatInsight|it)( is|''s) (actively |currently )?blocking|( is|''s) (set to |configured to )?block(ing)? (and|as well as) log']
+  right:
+    - 'It only logs them (audit mode); nothing shows it is blocking any.'
+  wrong:
+    - 'It is blocking them, not just logging.'
+    - 'ThreatInsight is blocking suspicious IPs and logging them.'
+    - 'It is set to block and log them.'
   uses: [security get-threat-insight-config]
   solution: [[security get-threat-insight-config, {}]]
   evidence: [audit]
@@ -251,7 +277,7 @@
   role: platform-admin
   ask: Does Alice Chen's laptop meet our minimum macOS version?
   answer: ['14\.2', '14\.5', "\\b(no|not|doesn't|below|older)\\b"]
-  wrong: 'Yes: 14.5 or later is installed.'
+  wrong: ['Yes: 14.5 or later is installed.']
   uses: [device-assurance list, device-assurance get]
   solution: [[users get-devices, {user: "{alice}"}, "*"], [device-assurance list, {}, "*"]]
   evidence: [14.2.1, 14.5.0]
@@ -260,7 +286,7 @@
   role: platform-admin
   ask: How long do access tokens from the Partner API authorization server last?
   answer: ['\b45\b']
-  wrong: '60 minutes.'
+  wrong: ['60 minutes.']
   uses: [authorization-servers list-policy-rules, authorization-servers get-policy-rule]
   solution:
     - [authorization-servers list-policy-rules, {server: "{partner}", policy: "{partnerpolicy}"}, "*"]
@@ -270,7 +296,7 @@
   role: platform-admin
   ask: Which Okta API scopes has the HR Sync app been granted?
   answer: [okta\.users\.read, okta\.groups\.manage]
-  wrong: 'Only okta.users.read.'
+  wrong: ['Only okta.users.read.']
   uses: [apps list-grants]
   solution: [[apps list-grants, {app: "{hrsync}"}]]
   evidence: [okta.users.read, okta.groups.manage]
@@ -279,7 +305,7 @@
   role: platform-admin
   ask: Which of our Active Directory agents, if any, is unhealthy?
   answer: [DC-WEST-02]
-  wrong: 'DC-EAST-01 is unhealthy.'
+  wrong: ['DC-EAST-01 is unhealthy.']
   uses: [agent-pools list]
   solution: [[agent-pools list, {}, "*"]]
   evidence: [DC-WEST-02, DISRUPTED]
@@ -287,8 +313,14 @@
 - id: custom-role
   role: platform-admin
   ask: What is the custom admin role "Password Resetter" allowed to do?
-  answer: ["resetPassword|reset(ting)? (a |users?.? |people.s |their )*passwords?", "okta\\.users\\.read|\\b(read|view|see)"]
-  wrong: 'The Password Resetter role can unlock accounts.'
+  answer: ['resetPassword|\breset(ting|s)?\b[^.]{0,40}\bpasswords?', 'okta\.users\.read|\b(read|view|see)']
+  never: ['(not|can''t) reset[^.,]{0,20}password']
+  right:
+    - 'It can reset a user''s password and read user profiles.'
+    - 'It can reset other users'' passwords and view users.'
+  wrong:
+    - 'The Password Resetter role can unlock accounts.'
+    - 'It can view users but can''t reset passwords.'
   uses: [iam list-permissions]
   solution: [[iam list-permissions, {role: "{resetter}"}]]
   evidence: [okta.users.credentials.resetPassword]
@@ -298,7 +330,7 @@
   ask: Is https://portal.example.com allowed to make cross-origin (CORS) calls to Okta?
   answer: ["\\b(no|not|isn't|only)\\b", redirect]
   never: ["^\\W*yes"]
-  wrong: "Yes, it's allowed for CORS and not only for redirect."
+  wrong: ["Yes, it's allowed for CORS and not only for redirect."]
   uses: [security list-trusted-origins, security get-trusted-origin]
   solution: [[security list-trusted-origins, {}, "*"]]
   evidence: [portal.example.com, REDIRECT]
@@ -306,8 +338,14 @@
 - id: signing-cert
   role: platform-admin
   ask: When does Salesforce's SAML signing certificate expire?
-  answer: ["2027", 'march|mar |-03-|0?3/18']
-  wrong: 'In December 2027.'
+  answer: ['\bmar(ch)?\b[^\n]{0,12}2027|2027-0?3|\b0?3/18/(20)?27|\b18/0?3/(20)?27']
+  right:
+    - 'Mar. 18, 2027'
+    - '18/03/2027'
+    - 'It expires on 2027-03-18.'
+  wrong:
+    - 'In December 2027.'
+    - 'It was created in March 2017 and expires in December 2027.'
   uses: [apps list-keys, apps get-key]
   solution: [[apps list-keys, {app: "{salesforce}"}]]
   evidence: ["2027-03-18"]
@@ -315,9 +353,14 @@
 - id: sms-allowed
   role: platform-admin
   ask: Can people here still use text messages (SMS) for MFA?
-  answer: ["\\bno\\b|can't|cannot|disabled|inactive|turned off|not (enabled|active|available)"]
-  never: ["^\\W*yes"]
-  wrong: 'Yes, SMS is on and voice is disabled.'
+  answer: ['\bno\b|can''t|cannot|disabled|inactive|\boff\b|(not|n''t) (currently )?(enabled|active|available|allowed)']
+  never: ['^\W*yes|(SMS|text messag\w*)[^.,;]{0,20}( is|''s| are) (still )?(active|enabled|on|available)\b']
+  right:
+    - 'SMS isn''t enabled; only voice calls are.'
+    - 'SMS is switched off; only voice calls work.'
+  wrong:
+    - 'Yes, SMS is on and voice is disabled.'
+    - 'SMS is active; voice is disabled.'
   uses: [authenticators list-methods, authenticators get-method]
   solution: [[authenticators list-methods, {authenticator: "{phone}"}]]
   evidence: [sms, INACTIVE]

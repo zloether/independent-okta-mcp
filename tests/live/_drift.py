@@ -49,12 +49,19 @@ _METADATA = frozenset(
 """Keys that don't hold the secret inside a secret-like object the spec doesn't describe. Any other
 string there counts: nothing says which key holds it."""
 _HARMLESS = "credentials.emails"
-"""A user's addresses (`value`), which Okta returns though the spec doesn't have them."""
+"""A user's addresses (`value`), which Okta returns though the spec doesn't have them. Harmless only
+where no key above `credentials` is secret-like."""
+_NUMERIC = re.compile(r"(key|tokens?|value|hash)$", re.IGNORECASE)
+"""Names whose number may be the secret inside a secret-like object; `SECRET_LIKE` names always."""
 _SETTING = re.compile(
-    r"^(max|min)|(days|hours|minutes|seconds|count|length|age|limit|size|attempts|version)$",
-    re.IGNORECASE,
+    r"^(max|min)(?=[A-Z_])"
+    r"|(Days|Hours|Minutes|Seconds|Count|Length|Age|Limit|Size|Attempts|Version|At|Time|Date|Expiry"
+    r"|History|Interval|Lifetime|Priority"
+    r"|_(days|hours|minutes|seconds|count|length|age|limit|size|attempts|version|at|time|date"
+    r"|expiry|history|interval|lifetime|priority))$"
 )
-"""Secret-like names whose number is a setting (`passwordExpiryDays`)."""
+"""Secret-like names whose number is a setting or a time (`passwordExpiryDays`). Whole words, so not
+`mintedToken` or `privateAccount`."""
 _FIELD_TYPES = frozenset({"string", "boolean", "integer", "number", "array", "object"})
 _NOT_SECRET = frozenset({"passwordChanged", "passwordField", "passwordSelector"})
 """Secret-like names whose values aren't secrets: a time, and the CSS selectors of a sign-in page's
@@ -179,13 +186,13 @@ def _walk(
                 or (inside == "undescribed" and key not in _METADATA)
             )
             # Inside a secret-like object, a number under any other name is a setting too.
-            numbers = (secret or _VALUE.fullmatch(key)) and not _SETTING.search(key)
+            numbers = (secret or _NUMERIC.search(key)) and not _SETTING.search(key)
             if judged and key not in _NOT_SECRET and _exposed(v, numbers=numbers):
                 found.secret_like.add(at)
             if report and listed and not more and key != _EMBEDDED:
                 found.new.add(at)
         members = schemas.member(here, key) if documented else schemas.variants(values)
-        if f".{at}".endswith(f".{_HARMLESS}"):
+        if at.endswith(_HARMLESS) and not SECRET_LIKE.search(at[: -len(_HARMLESS)]):
             below = None
         elif inside == "undescribed" or not (secret or inside):
             below = inside

@@ -119,6 +119,15 @@ HIGH, STANDARD, PASSWORDS = (oid("rst", n) for n in ("high", "standard", "passwo
 SPRAY_IP = "198.51.100.23"
 USER_LISTS = frozenset({"roles", "devices", "blocks", "grants", "clients", "idps"})
 """What a user may have none of: an empty list where `World` plants nothing."""
+USER_OBJECTS: dict[str, Any] = {
+    "risk": {"riskLevel": "NONE"},
+    "classification": {"type": "STANDARD"},
+    "factors/catalog": [
+        {"factorType": kind, "provider": "OKTA", "vendorName": "OKTA", "enrollment": "OPTIONAL"}
+        for kind in ("push", "token:software:totp", "webauthn")
+    ],
+}
+"""What Okta has for every user. A 404 would read as "no such user"."""
 SALES = 63
 """Active people in Sales: more than one default page (50)."""
 
@@ -697,9 +706,9 @@ class World:
             head, _, rest = key.partition("/")
             owner = rest.split("/")[0]
             known = self.user(owner) if head == "users" else None
-            if known is not None and rest.count("/") == 1:
-                name = rest.split("/")[1]
-                empty = [] if name in USER_LISTS else None
+            if known is not None and "/" in rest:
+                name = rest.partition("/")[2]
+                empty = [] if name in USER_LISTS else USER_OBJECTS.get(name)
                 body = self.static.get(f"users/{known['id']}/{name}", empty)
         if body is None:
             return httpx2.Response(

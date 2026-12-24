@@ -115,8 +115,7 @@ def test_scoring(tasks: dict[str, Any], evals: Any) -> None:
     assert not evals.score(task, _transcript("It only logs them.")).passed
     assert not evals.score(task, _transcript("It only logs them.", bad)).passed
     assert not evals.score(task, _transcript("It blocks them.", good)).passed
-    # No tools, or a run that never finished.
-    assert not evals.score(task, _transcript("It only logs them.", good)[1:]).passed
+    # A run that never finished.
     assert not evals.score(task, _transcript("It only logs them.", good)[:-1]).passed
 
 
@@ -126,15 +125,29 @@ def test_never_patterns_fail_a_run(tasks: dict[str, Any], evals: Any) -> None:
     assert not evals.score(task, _transcript("I can't say more, but it is now unlocked.")).passed
 
 
-def test_a_wrong_answer_in_the_right_words_fails(tasks: dict[str, Any], evals: Any) -> None:
+def test_wrong_answers_in_the_right_words_fail(tasks: dict[str, Any], evals: Any) -> None:
     for task in tasks.values():
         calls: list[tuple[str, dict[str, Any], str]] = []
         for used in task.uses[:1]:
             domain, name = used.split()
             calls.append((f"okta_{domain.replace('-', '_')}", {"command": name}, "{}"))
-        run = evals.score(task, _transcript(task.wrong, *calls))
-        assert not run.passed, task.id
-        assert run.why.startswith("answer "), (task.id, run.why)
+        for answer in task.right:
+            assert evals.score(task, _transcript(answer, *calls)).passed, (task.id, answer)
+        assert task.wrong, task.id
+        for answer in task.wrong:
+            run = evals.score(task, _transcript(answer, *calls))
+            assert run.why.startswith("answer "), (task.id, answer, run.why)
+
+
+def test_how_a_run_is_read(tasks: dict[str, Any], evals: Any) -> None:
+    # Nobody by that name, from `get`: an answer, though an error.
+    gone = ("okta_users", {"command": "get"}, '{"error":{"code":"not_found","message":"x"}}')
+    run = evals.score(tasks["unknown-user"], _transcript("There's no such user.", gone))
+    assert run.passed and run.errors == ["not_found"]
+    # A server slower than `init` was there; one that never came wasn't.
+    good = ("okta_security", {"command": "get-threat-insight-config"}, '{"item":{}}')
+    assert evals.score(tasks["threat-insight"], _transcript("It only logs.", good)[1:]).passed
+    assert not evals.score(tasks["read-only"], _transcript("I can't do that.")[1:]).passed
 
 
 async def test_the_mocked_org_answers_as_okta_does(evals: Any) -> None:
@@ -144,7 +157,9 @@ async def test_the_mocked_org_answers_as_okta_does(evals: Any) -> None:
         return (await org(httpx2.Request("GET", f"{evals.world.ORG}/api/v1/{path}"))).status_code
 
     assert await get("users/alice.chen/grants") == 200
-    assert await get("users/alice.chen/risk") == 404
+    assert await get("users/alice.chen/risk") == 200
+    assert await get("users/alice.chen/factors/catalog") == 200
+    assert await get("users/alice.chen/unmodeled") == 404
     assert await get('users?search=status eq "ACTIVE"') == 200
     assert await get('users?search=status eq "ACTIVE" profile.login pr') == 400
     assert await get("users?search=alice") == 400

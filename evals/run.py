@@ -46,8 +46,9 @@ class Task:
     uses: list[str]
     solution: list[list[Any]]
     evidence: list[str]
-    wrong: str
+    wrong: list[str]
     never: list[str] = field(default_factory=list[str])
+    right: list[str] = field(default_factory=list[str])
 
 
 @dataclass
@@ -133,9 +134,11 @@ def score(task: Task, lines: Iterable[str]) -> Run:
                 pending[block["id"]] = command
             elif block.get("type") == "tool_result" and block.get("tool_use_id") in pending:
                 code = re.match(r'\s*\{"error":\{"code":"(\w+)"', _text(block.get("content")))
-                if code or block.get("is_error"):
-                    run.errors.append(code.group(1) if code else "client_error")
-                else:
+                kind = code.group(1) if code else "client_error" if block.get("is_error") else ""
+                connected = connected or kind != "client_error"  # it may connect after `init`
+                if kind:
+                    run.errors.append(kind)
+                if kind in ("", "not_found"):  # that there is none is an answer too
                     worked.add(pending[block["tool_use_id"]])
     if not connected:
         # Without tools, "I can't" would pass the questions whose right answer is a refusal.
