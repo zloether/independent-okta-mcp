@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,10 @@ async def _server(role: str, surface: str = "eager") -> AsyncIterator[tuple[Any,
         yield built.tools, caller
 
 
+def _filled(args: dict[str, str], ids: dict[str, str]) -> dict[str, str]:
+    return {k: v.format(**ids) if "{" in v else v for k, v in args.items()}
+
+
 async def test_every_question_can_be_answered(tasks: dict[str, Any], evals: Any) -> None:
     ids = evals.ids()
     for role in {t.role for t in tasks.values()}:
@@ -50,8 +55,7 @@ async def test_every_question_can_be_answered(tasks: dict[str, Any], evals: Any)
                 said = ""
                 for command, args, *rest in task.solution:
                     domain, name = command.split()
-                    args = {k: v.format(**ids) if "{" in v else v for k, v in args.items()}
-                    call = {"command": name, "args": args}
+                    call = {"command": name, "args": _filled(args, ids)}
                     call |= dict(zip(("select", "limit"), rest, strict=False))
                     tool = f"okta_{domain.replace('-', '_')}"
                     out = await tools.call(caller, tool, call)
@@ -59,6 +63,35 @@ async def test_every_question_can_be_answered(tasks: dict[str, Any], evals: Any)
                     said += out.text
                 missing = [e for e in task.evidence if e not in said]
                 assert not missing, (task.id, missing, said[:1500])
+
+
+async def test_a_guide_question_needs_its_guide(tasks: dict[str, Any], evals: Any) -> None:
+    """What the answer rests on is in the guide, and nowhere else the model could read it."""
+    ids = evals.ids()
+    guides = files("okta_mcp") / "data" / "resources"
+
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    for task in (t for t in tasks.values() if t.guide):
+        async with _server(task.role) as (tools, caller):
+            listed = tools.list_tools(caller)
+            seen = [t.description or "" for t in listed]
+            seen += [
+                tools.help(caller, t.name, c).text
+                for t in listed
+                if "command" in t.input_schema["properties"] and t.name != "okta_help"
+                for c in t.input_schema["properties"]["command"]["enum"]
+            ]
+            for command, args, *rest in task.solution:
+                domain, name = command.split()
+                call = {"command": name, "args": _filled(args, ids)}
+                call |= dict(zip(("select", "limit"), rest, strict=False))
+                out = await tools.call(caller, f"okta_{domain.replace('-', '_')}", call)
+                seen.append(out.text)
+        ((domain, words),) = task.guide.items()
+        assert words in flat((guides / f"{domain}.md").read_text()), (task.id, words)
+        assert not [s for s in seen if words in flat(s)], (task.id, words)
 
 
 async def test_every_command_a_task_names_exists(tasks: dict[str, Any]) -> None:
@@ -137,6 +170,14 @@ def test_wrong_answers_in_the_right_words_fail(tasks: dict[str, Any], evals: Any
         for answer in task.wrong:
             run = evals.score(task, _transcript(answer, *calls))
             assert run.why.startswith("answer "), (task.id, answer, run.why)
+
+
+def test_guide_reads_are_counted(tasks: dict[str, Any], evals: Any) -> None:
+    guide = ("okta_help", {"tool": "okta_security"}, "# Okta security guide")
+    command = ("okta_help", {"tool": "okta_security", "command": "get-x"}, "okta_security get-x")
+    refused = ("okta_help", {"tool": "okta_logs"}, '{"error":{"code":"invalid_arguments"}}')
+    run = evals.score(tasks["threat-insight"], _transcript("x", guide, command, refused))
+    assert run.guides == ["okta_security"] and run.helps == 3
 
 
 def test_how_a_run_is_read(tasks: dict[str, Any], evals: Any) -> None:

@@ -50,6 +50,8 @@ class Task:
     never: list[str] = field(default_factory=list[str])
     right: list[str] = field(default_factory=list[str])
     absent: bool = False
+    guide: dict[str, str] = field(default_factory=dict[str, str])
+    """The guide the answer needs: its domain, and the words in it that a test looks for."""
 
 
 @dataclass
@@ -62,6 +64,8 @@ class Run:
     """What failed: the answer, or how it was reached."""
     calls: int = 0
     helps: int = 0
+    guides: list[str] = field(default_factory=list[str])
+    """Tools or references whose guide `okta_help` returned (no `command`), in order."""
     commands: list[str] = field(default_factory=list[str])
     errors: list[str] = field(default_factory=list[str])
     """Error codes the server answered, in order."""
@@ -82,6 +86,7 @@ def ids() -> dict[str, str]:
     return {
         "alice": world.ALICE,
         "frank": world.FRANK,
+        "heidi": world.HEIDI,
         "grace": world.GRACE,
         "breakglass": world.BREAK_GLASS,
         "passwords": world.PASSWORDS,
@@ -92,6 +97,8 @@ def ids() -> dict[str, str]:
         "partnerpolicy": world.oid("00p", "partner"),
         "resetter": world.oid("cr0", "resetter"),
         "phone": world.oid("aut", "phone"),
+        "vendors": world.VENDORS,
+        "franklaptop": world.oid("guo", "franklaptop"),
     }
 
 
@@ -105,6 +112,7 @@ def score(task: Task, lines: Iterable[str]) -> Run:
     """A run from its `stream-json` transcript."""
     run = Run(task.id, why="no answer")
     pending: dict[str, str] = {}
+    asked: dict[str, str] = {}
     worked: set[str] = set()
     done = connected = False
     for line in lines:
@@ -133,12 +141,16 @@ def score(task: Task, lines: Iterable[str]) -> Run:
                 command += f" {block['input'].get('command', '')}"
                 run.commands.append(command.strip())
                 pending[block["id"]] = command
+                if name == "okta_help" and not block["input"].get("command"):
+                    asked[block["id"]] = str(block["input"].get("tool"))
             elif block.get("type") == "tool_result" and block.get("tool_use_id") in pending:
                 code = re.match(r'\s*\{"error":\{"code":"(\w+)"', _text(block.get("content")))
                 kind = code.group(1) if code else "client_error" if block.get("is_error") else ""
                 connected = connected or kind != "client_error"  # it may connect after `init`
                 if kind:
                     run.errors.append(kind)
+                if not kind and block["tool_use_id"] in asked:
+                    run.guides.append(asked[block["tool_use_id"]])
                 if not kind or (task.absent and kind == "not_found"):
                     worked.add(pending[block["tool_use_id"]])
     if not connected:
@@ -196,16 +208,20 @@ def attempt(task: Task, model: str, surface: str, out: Path) -> Run:
 
 def summary(runs: list[Run]) -> str:
     rows = [
-        "| Model | Tools | Passed | Calls, median | Help calls | Errors | Context, median |",
-        "|---|---|---:|---:|---:|---:|---:|",
+        "| Model | Tools | Passed | Read a guide | Calls, median | Help calls | Errors "
+        "| Context, median | Context, mean | Cost, mean |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for model, surface in dict.fromkeys((r.model, r.surface) for r in runs):
         some = [r for r in runs if (r.model, r.surface) == (model, surface)]
         rows.append(
             f"| {model} | {surface} | {sum(r.passed for r in some)}/{len(some)} "
+            f"| {sum(bool(r.guides) for r in some)} "
             f"| {statistics.median(r.calls for r in some):g} | {sum(r.helps for r in some)} "
             f"| {sum(len(r.errors) for r in some)} "
-            f"| {statistics.median(r.context for r in some):,.0f} |"
+            f"| {statistics.median(r.context for r in some):,.0f} "
+            f"| {statistics.mean(r.context for r in some):,.0f} "
+            f"| ${statistics.mean(r.cost for r in some):.3f} |"
         )
     failed = [f"- {r.model} {r.surface} {r.task}: {r.why}" for r in runs if not r.passed]
     return "\n".join([*rows, "", *failed])
@@ -216,11 +232,13 @@ def main() -> None:
     parser.add_argument("--model", action="append", help="a claude model alias; repeatable")
     parser.add_argument("--surface", action="append", choices=SURFACES, help="repeatable")
     parser.add_argument("--task", action="append", help="only this task; repeatable")
+    parser.add_argument("--guides", action="store_true", help="only tasks that need a guide")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--jobs", type=int, default=6, help="runs at once")
     parser.add_argument("--out", type=Path, required=True, help="folder for transcripts")
     args = parser.parse_args()
     tasks = [t for t in load_tasks() if not args.task or t.id in args.task]
+    tasks = [t for t in tasks if t.guide or not args.guides]
     jobs = [
         (task, model, surface, args.out / str(n))
         for n in range(args.repeat)
