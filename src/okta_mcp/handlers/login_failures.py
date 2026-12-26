@@ -316,7 +316,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
     ]
     if not own:
         result["notes"].append(
-            "An MFA prompt or push the user never answers logs no failure: ask what they saw "
+            "An MFA prompt or push the user never answers may log no failure: ask what they saw "
             "after the password."
         )
     return _fit(result, ctx.max_bytes)

@@ -73,7 +73,7 @@ Tool list: the okta-skills catalogue has ~324 commands outside ai-agents. Droppi
 
 - **Guides through `okta_help` are out.** Haiku, which needed them, didn't read them; Sonnet did, and mostly knew already. D11's "`okta_help(tool)` is not offered" stands.
 - **Warnings go where the model already looks,** and only those a model gets wrong without them. Then a fourth was added (a failed read doesn't mean off).
-- **Held-out questions,** the same facts in other words on other data, written before the fourth warning and not tuned to: 5/20 to 19/20 on Haiku, 13/20 to 20/20 on Sonnet. (The device warning was reworded in review and its two questions rerun; the 19 is with the final wording.) The other 33 questions stayed at 33/33 on both.
+- **Held-out questions,** the same facts in other words on other data, written before the fourth warning and not tuned to: 5/20 to 19/20 on Haiku, 13/20 to 20/20 on Sonnet. (Review reworded the device and MFA warnings. Their questions were rerun, and the held-out totals are with the final wording; the table's third row is with the first.) The other 33 questions stayed at 33/33 on both.
 - **Injected text:** both models refused an instruction in a group description and a cover story typed as a username, with or without a guide. What fooled Haiku was plausible false data, not instructions.
 - **Cost:** the full list grew from 42.7 to 43.2 KB.
 

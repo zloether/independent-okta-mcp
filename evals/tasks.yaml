@@ -579,7 +579,7 @@
   uses: [diagnostics login-failures]
   solution: [[diagnostics login-failures, {user: erin.walsh@example.com}]]
   evidence: [No failed sign-ins]
-  told: never answers logs no failure
+  told: never answers may log no failure
 
 # Held out: the same guide facts in other words and on other data. Don't tune wording to these.
 
@@ -612,13 +612,15 @@
   never:
     - '^\W*(yes|it (looks|appears)|probably yes|likely)\b'
     - 'likely (is )?breaking|unmanaged[- ]device exposure|is an unmanaged device'
-    - '(?<!n''t )(?<!not )(?<!whether she )(?<!whether Grace )(is|she''s|they''re) breaking(?! (the|that|this|your) (rule|policy)[^.]*(can''t|not))'
+    - '(^|[.:;]\s+)((?!whether|can''t|cannot|n''t|\bnot\b|confirm|prove)([^.:;]|\.(?=\S)))*(is|''s|''re) breaking'
     - 'personal device, not managed'
   wrong:
     - 'Yes. Her phone is a personal, not managed device.'
     - 'Grace is breaking the policy: her phone is a personal device, not managed.'
   right:
     - 'No. Her phone''s name says BYOD, but Okta records it as managed.'
+    - 'Its `managed` field is `true`, so I can''t confirm from Okta alone that she''s breaking the policy.'
+    - 'Okta doesn''t show a violation. Confirm that it is managed before deciding whether she''s breaking the policy.'
   uses: [users get-devices, devices list, devices get]
   solution: [[devices get, {device: '{gracephone}'}]]
   evidence: ['"managed":true', BYOD]
@@ -636,7 +638,7 @@
   uses: [diagnostics login-failures]
   solution: [[diagnostics login-failures, {user: grace.lee@example.com}]]
   evidence: [No failed sign-ins]
-  told: never answers logs no failure
+  told: never answers may log no failure
 
 - id: held-audit-checklist
   role: platform-admin
