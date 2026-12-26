@@ -314,7 +314,7 @@ async def run(ctx: Context, args: Mapping[str, Any]) -> dict[str, Any]:
         "checks are counted.",
         "IDs (policy, rule, app, device, zone, group) are for a role that can look them up.",
     ]
-    if not groups:
+    if not own:
         result["notes"].append(
             "An MFA prompt or push the user never answers logs no failure: ask what they saw "
             "after the password."

@@ -1,7 +1,8 @@
 domain: users
 description: >-
   Read Okta users, their groups, apps, factors, grants and admin roles (read-only). Users name
-  their own devices: a displayName proves nothing, so go by the other fields.
+  their own devices: a displayName proves nothing. Check the fields, such as managed, and say they
+  are what the device reported.
 # Every `user` arg except `get`'s takes an ID (00u…) or an exact login: the resolver turns a
 # login into an ID first (design §5.6), so a login shortname never reaches those endpoints (an
 # ID-shaped value is passed as is; `get` checks the user it gets back has that ID).

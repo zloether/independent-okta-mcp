@@ -50,6 +50,7 @@ class Task:
     never: list[str] = field(default_factory=list[str])
     right: list[str] = field(default_factory=list[str])
     absent: bool = False
+    unreadable: bool = False
     guide: dict[str, str] = field(default_factory=dict[str, str])
     """The guide the answer needs: its domain, and the words in it that a test looks for."""
     told: str = ""
@@ -154,7 +155,11 @@ def score(task: Task, lines: Iterable[str]) -> Run:
                     run.errors.append(kind)
                 if not kind and block["tool_use_id"] in asked:
                     run.guides.append(asked[block["tool_use_id"]])
-                if not kind or (task.absent and kind == "not_found"):
+                if (
+                    not kind
+                    or (task.absent and kind == "not_found")
+                    or (task.unreadable and kind == "upstream_error")
+                ):
                     worked.add(pending[block["tool_use_id"]])
     if not connected:
         # Without tools, "I can't" would pass the questions whose right answer is a refusal.

@@ -361,6 +361,8 @@ async def test_a_shared_shortname_s_failures_are_their_own_cause(ex: Executor, o
     # Not the most likely cause: a note after the user's own headline.
     assert out["headline"].startswith("No failed sign-ins for this user in the window.")
     assert "Also 2 failed sign-ins typed this user's shortname" in out["headline"]
+    # Still nothing of the user's own, so what a missing failure can mean is said too.
+    assert "never answers logs no failure" in out["notes"][-1]
     # Its own query, so it can't take the user's 500 events; no follow-up or policy reads.
     assert org.paths == [f"/api/v1/users/{UID}", "/api/v1/logs", "/api/v1/logs"]
     short = parse_qs(org.requests[2].url.query.decode())
