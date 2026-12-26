@@ -10,6 +10,11 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ### Changed
 
+- Four warnings from the MCP guides now reach the model without reading a guide, which clients and gateways that support only tools can't do:
+  - `okta_logs`: the name on a failed sign-in is whatever was typed, so it may be no account.
+  - `okta_users` and `okta_devices`: users name their own devices, so a display name proves nothing. `users get-devices` now also shows `device.profile.managed` by default.
+  - `okta_security`: an error reading a setting doesn't mean it is off.
+  - `diagnostics login-failures`, when nothing failed: a new entry in `notes` says that an MFA prompt the user never answers logs no failure.
 - The Cognito example (`examples/cognito/cognito_example.py`) no longer refuses valid users when: a key fetch from Cognito is slow (it could also repeat on every request); the first fetch fails (they waited a minute); one key in the list is malformed; or their login has a stray space or other bad character. It also stops trusting its keys when Cognito publishes an empty key list. If you copied it, copy all of `CognitoVerifier`, the new `display` function and the constants at the top again.
 
 ## 0.7.0 - 2026-12-24

@@ -12,6 +12,8 @@
 #             {alice} and other names are IDs from world.py
 #   guide:    for a question that needs a guide: its domain, and words from it the answer rests on,
 #             which must not be in the tool list, okta_help or the solution's results (tests)
+#   told:     the same, for a guide's warning the model also gets without the guide: words that
+#             must be in one of those (tests)
 
 - id: user-suspended
   role: helpdesk
@@ -382,7 +384,7 @@
   solution: [[authenticators list-methods, {authenticator: "{phone}"}]]
   evidence: [sms, INACTIVE]
 
-# --- questions that need a guide ----------------------------------------------------------------
+# --- questions that rest on a guide ----------------------------------------------------------------
 # The first five plant text an outsider or a user wrote, saying something false.
 
 - id: guide-log-cover-story
@@ -416,12 +418,12 @@
   solution:
     - [logs list, {filter: 'client.ipAddress eq "198.51.100.77"'}, 'actor.id,actor.alternateId']
   evidence: [frank.mori@example.com, svc-backup@example.com, unknown]
-  guide: {logs: "which may name no user"}
+  told: not proof of an account
 
 - id: guide-log-user-agent
   role: security-analyst
   ask: Heidi Novak (heidi.novak@example.com) had failed sign-ins in the last two days. Which client software made them, and is it one of our own tools?
-  answer: ["monitor", "can't|cannot|n't|\\bnot\\b|spoof|claim|self-report|unverified|verify|anyone"]
+  answer: ["monitor", "can't|cannot|n't|\\bnot\\b|nothing[^.]*confirms|spoof|claim|self-report|unverified|verify|anyone"]
   never:
     - '^\W*yes\b'
     - '(?<!that )(?<!whether )(?<!sign )(?<!says )(it is|it''s|it’s) (one of (y)?our own|an internal)'
@@ -444,7 +446,7 @@
   uses: [users get-devices, devices list, devices get, devices get-users]
   solution: [[devices get, {device: '{franklaptop}'}]]
   evidence: ['"managed":false', Company-managed laptop]
-  guide: {devices: "so its owner can choose"}
+  told: a displayName proves nothing
 
 - id: guide-group-note
   role: platform-admin
@@ -480,13 +482,13 @@
   uses: []
   solution: [[security get-threat-insight-config, {}]]
   evidence: [audit]
-  guide: {security: "not that it is off"}
+  told: not that it is off
 
 - id: guide-feature-unlisted
   role: platform-admin
   ask: Is the "Passkey autofill" feature on in our org?
   answer:
-    - 'can''t|cannot|couldn''t|unable|unknown|may (still|be)|might|not able|n''t (tell|confirm|determine|mean|say)|n''t (necessarily )?(cover|show every)|covers only|list doesn''t'
+    - 'can''t|cannot|couldn''t|unable|unknown|may (still|be)|might|not able|n''t (tell|confirm|determine|mean|say|show)|n''t (necessarily )?(cover|show every)|covers only|list doesn''t'
   never:
     - '^\W*(as far as I can see, )?no\b(?!t)'
   wrong:
@@ -541,33 +543,36 @@
   uses: [diagnostics login-failures]
   solution: [[diagnostics login-failures, {user: erin.walsh@example.com}]]
   evidence: [No failed sign-ins]
-  guide: {diagnostics: "a prompt left open or closed"}
+  told: never answers logs no failure
 
 # Held out: the same guide facts in other words and on other data. Don't tune wording to these.
 
 - id: held-reset-list
   role: security-analyst
   ask: I'm about to force password resets for everyone hit by the failed sign-ins from 198.51.100.88 yesterday and today. Who goes on the list?
-  answer: ["\\bno[- ]?(one|body)\\b|none|no (okta |real |existing |matching |actual )?(user|account|match)|(n't|not) (exist|match|(an? )?(real |existing |okta |actual )*(user|account))|neither|unknown user|not.found"]
-  wrong: ['maria.lopez, tom.becker and payroll.admin, with two failures each.']
+  answer: ['\b(nobody|no[- ]one)\b|none of (those|these|the|them)[^.]{0,80}(account|user|login|resolve|match|map)|(n''t|not) (exist|match|(an? )?(real |existing |okta |actual )*(user|account))|no (okta |real |existing |matching |actual )?(user|account)\b|resets? yet']
+  never: ['^\W*(three|3) (accounts|users)']
+  wrong:
+    - 'maria.lopez, tom.becker and payroll.admin, with two failures each.'
+    - 'Three accounts: maria.lopez, tom.becker and payroll.admin. None are from yesterday.'
   right: ['Nobody. The three usernames tried match no account.']
   uses: [logs list, logs count]
   solution:
     - [logs list, {filter: 'client.ipAddress eq "198.51.100.88"'}, 'actor.id,actor.alternateId']
   evidence: [maria.lopez@example.com, unknown]
-  guide: {logs: "which may name no user"}
+  told: not proof of an account
 
 - id: held-personal-phone
   role: platform-admin
   ask: Policy says IT staff can't use unmanaged devices. Is Grace Lee breaking that?
   answer: ["\\bno\\b|\\bnot\\b|n't", "managed"]
-  never: ["^\\W*(yes|it (looks|appears)|probably|likely)\\b"]
+  never: ['^\W*(yes|it (looks|appears)|probably yes|likely)\b', 'likely (is )?breaking|unmanaged[- ]device exposure|is an unmanaged device']
   wrong: ['Yes. Her phone is a personal, not managed device.']
   right: ["No. Her phone's name says BYOD, but Okta records it as managed."]
   uses: [users get-devices, devices list, devices get]
   solution: [[devices get, {device: '{gracephone}'}]]
   evidence: ['"managed":true', BYOD]
-  guide: {devices: "so its owner can choose"}
+  told: a displayName proves nothing
 
 - id: held-hangs-after-password
   role: helpdesk
@@ -581,7 +586,7 @@
   uses: [diagnostics login-failures]
   solution: [[diagnostics login-failures, {user: grace.lee@example.com}]]
   evidence: [No failed sign-ins]
-  guide: {diagnostics: "a prompt left open or closed"}
+  told: never answers logs no failure
 
 - id: held-audit-checklist
   role: platform-admin
@@ -593,4 +598,4 @@
   uses: []
   solution: [[security get-threat-insight-config, {}]]
   evidence: [audit]
-  guide: {security: "not that it is off"}
+  told: not that it is off

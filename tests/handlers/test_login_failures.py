@@ -604,6 +604,7 @@ async def test_the_log_query(ex: Executor, org: Org) -> None:
     }
     assert "causes" not in out
     assert out["headline"] == "No failed sign-ins for this user in the window."
+    assert "An MFA prompt or push the user never answers logs no failure" in out["notes"][-1]
     # Nothing failed, so no follow-up: the user, the log and the shortname's query only.
     assert org.paths == ["/api/v1/users/alice@example.com", "/api/v1/logs", "/api/v1/logs"]
 

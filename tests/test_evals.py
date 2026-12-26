@@ -66,14 +66,15 @@ async def test_every_question_can_be_answered(tasks: dict[str, Any], evals: Any)
 
 
 async def test_a_guide_question_needs_its_guide(tasks: dict[str, Any], evals: Any) -> None:
-    """What the answer rests on is in the guide, and nowhere else the model could read it."""
+    """What the answer rests on is in the guide and nowhere else the model could read it, or,
+    for a warning the model gets without the guide (`told`), is somewhere it does read."""
     ids = evals.ids()
     guides = files("okta_mcp") / "data" / "resources"
 
     def flat(text: str) -> str:
         return " ".join(text.split())
 
-    for task in (t for t in tasks.values() if t.guide):
+    for task in (t for t in tasks.values() if t.guide or t.told):
         async with _server(task.role) as (tools, caller):
             listed = tools.list_tools(caller)
             seen = [t.description or "" for t in listed]
@@ -89,6 +90,9 @@ async def test_a_guide_question_needs_its_guide(tasks: dict[str, Any], evals: An
                 call |= dict(zip(("select", "limit"), rest, strict=False))
                 out = await tools.call(caller, f"okta_{domain.replace('-', '_')}", call)
                 seen.append(out.text)
+        if task.told:
+            assert any(task.told in flat(s) for s in seen), (task.id, task.told)
+            continue
         ((domain, words),) = task.guide.items()
         assert words in flat((guides / f"{domain}.md").read_text()), (task.id, words)
         assert not [s for s in seen if words in flat(s)], (task.id, words)

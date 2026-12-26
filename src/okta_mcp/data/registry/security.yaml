@@ -1,5 +1,7 @@
 domain: security
-description: Read ThreatInsight, bot and breached-credential protection, events providers and trusted origins (read-only).
+description: >-
+  Read ThreatInsight, bot and breached-credential protection, events providers and trusted origins
+  (read-only). An error reading a setting means it couldn't be read, not that it is off.
 # All org configuration. A trusted origin is a public web origin allowed for CORS, redirects or
 # iframes. Security events providers hold an issuer and a JWKS or well-known URL
 # (public endpoints), no secrets. Provider IDs' prefix isn't documented, so only the character

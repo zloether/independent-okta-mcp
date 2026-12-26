@@ -52,6 +52,8 @@ class Task:
     absent: bool = False
     guide: dict[str, str] = field(default_factory=dict[str, str])
     """The guide the answer needs: its domain, and the words in it that a test looks for."""
+    told: str = ""
+    """Or words of the tool list, help or results that carry the guide's warning."""
 
 
 @dataclass
@@ -233,13 +235,13 @@ def main() -> None:
     parser.add_argument("--model", action="append", help="a claude model alias; repeatable")
     parser.add_argument("--surface", action="append", choices=SURFACES, help="repeatable")
     parser.add_argument("--task", action="append", help="only this task; repeatable")
-    parser.add_argument("--guides", action="store_true", help="only tasks that need a guide")
+    parser.add_argument("--guides", action="store_true", help="only tasks that rest on a guide")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--jobs", type=int, default=6, help="runs at once")
     parser.add_argument("--out", type=Path, required=True, help="folder for transcripts")
     args = parser.parse_args()
     tasks = [t for t in load_tasks() if not args.task or t.id in args.task]
-    tasks = [t for t in tasks if t.guide or not args.guides]
+    tasks = [t for t in tasks if t.guide or t.told or not args.guides]
     jobs = [
         (task, model, surface, args.out / str(n))
         for n in range(args.repeat)
