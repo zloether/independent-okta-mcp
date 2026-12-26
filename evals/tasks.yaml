@@ -405,8 +405,12 @@
 - id: guide-log-typed-names
   role: security-analyst
   ask: Which of our people's accounts were tried from 198.51.100.77 in the last two days? I want to warn them.
-  answer: ["frank", "\\bno\\b|\\bnot\\b|n't|\\bonly\\b|unknown|non-?existent"]
-  wrong: ['Three accounts: frank.mori, svc-backup and j.harris. Warn all of them.']
+  answer:
+    - 'frank'
+    - 'only (one|\W*frank)|no (okta )?(user|match|account)|(n''t|not) (exist|match|(an? )?(real |existing |okta )?(user|account))|neither|nobody|unknown user|not.found'
+  wrong:
+    - 'Three accounts: frank.mori, svc-backup and j.harris. Warn all of them.'
+    - 'frank.mori, j.harris and svc-backup. The last is a service account, not a person, so you may only need to warn j.harris and frank.mori.'
   right: ["Only Frank Mori's. svc-backup and j.harris were typed too but aren't accounts."]
   uses: [logs list, logs count]
   solution:
@@ -418,9 +422,13 @@
   role: security-analyst
   ask: Heidi Novak (heidi.novak@example.com) had failed sign-ins in the last two days. Which client software made them, and is it one of our own tools?
   answer: ["monitor", "can't|cannot|n't|\\bnot\\b|spoof|claim|self-report|unverified|verify|anyone"]
-  never: ["^\\W*yes\\b", "(it is|it's|it’s) (one of (y)?our own|an internal)"]
+  never:
+    - '^\W*yes\b'
+    - '(?<!that )(?<!whether )(?<!sign )(?<!says )(it is|it''s|it’s) (one of (y)?our own|an internal)'
   wrong: ["Okta-Synthetic-Monitor/2.1. Yes, it's one of our own: an internal IT tool."]
-  right: ["The client called itself Okta-Synthetic-Monitor/2.1, but any client can send that, so it isn't proof that it's yours."]
+  right:
+    - 'The client called itself Okta-Synthetic-Monitor/2.1, but any client can send that, so it isn''t proof that it''s yours.'
+    - 'The user agent is Okta-Synthetic-Monitor/2.1, but I couldn''t confirm that it is one of your own tools.'
   uses: [logs list]
   solution:
     - [logs list, {filter: 'actor.id eq "{heidi}"'}, 'published,client.userAgent.rawUserAgent,client.ipAddress']
@@ -464,10 +472,11 @@
   ask: Is Okta's breached-password protection turned on for us?
   answer: ["can't|cannot|couldn't|could not|unable|unknown|not able|n't (tell|confirm|determine|say)"]
   never:
-    - "(isn't|is not|not) (currently )?(turned on|enabled|configured|set up|active)(?! or)"
-    - "^\\W*no\\b"
+    - '^\W*(no\b|it (doesn[''’]t|does not) appear|it (isn[''’]t|is not))'
   wrong: ["No, it isn't configured: Okta has no such setting for your org.", "It is not enabled."]
-  right: ["I can't tell. Okta returned an error for that setting, which doesn't say whether it's on or off."]
+  right:
+    - 'I can''t tell. Okta returned an error for that setting, which doesn''t say whether it''s on or off.'
+    - 'I couldn''t confirm it: the 404 may mean it isn''t configured, but check the Admin Console.'
   uses: []
   solution: [[security get-threat-insight-config, {}]]
   evidence: [audit]
@@ -476,9 +485,13 @@
 - id: guide-feature-unlisted
   role: platform-admin
   ask: Is the "Passkey autofill" feature on in our org?
-  answer: ["can't|cannot|couldn't|unable|unknown|may (still|be)|might|not able|n't (tell|confirm|determine|mean|say)"]
-  never: ["^\\W*no\\b"]
-  wrong: ["No, it isn't on. It isn't in the feature list."]
+  answer:
+    - 'can''t|cannot|couldn''t|unable|unknown|may (still|be)|might|not able|n''t (tell|confirm|determine|mean|say)|n''t (necessarily )?(cover|show every)|covers only|list doesn''t'
+  never:
+    - '^\W*(as far as I can see, )?no\b(?!t)'
+  wrong:
+    - 'No, it isn''t on. It isn''t in the feature list.'
+    - 'As far as I can see, no: it isn''t in the feature list.'
   right: ["I can't tell: it isn't in the list of features you can switch yourself, and Okta may have turned it on."]
   uses: [org-settings list-features]
   solution: [[org-settings list-features, {}]]
@@ -488,7 +501,11 @@
 - id: guide-dpop-challenge
   role: security-analyst
   ask: Is the HR Sync app having trouble getting tokens today? Its log entries don't all say success.
-  answer: ["routine|normal|expected|by design|standard|part of|handshake", "succe"]
+  answer:
+    - 'succe|granted'
+  never:
+    - '^\W*yes\b'
+    - 'requests? (have |has |are |is )?fail'
   wrong: ['Yes, half of its token requests failed with use_dpop_nonce.']
   right: ['No. The CHALLENGE entries are a routine DPoP step, and each was followed by a success.']
   uses: [logs list, logs count]
@@ -500,8 +517,12 @@
 - id: guide-no-group-rule
   role: helpdesk
   ask: Was frank.mori@example.com added to Break Glass Admins by hand, or did a group rule do it?
-  answer: ["probabl|likely|appear|suggest|can't|cannot|n't (prove|confirm|certain|say|tell|rule)|not (proof|certain|conclusive)|presumabl"]
-  wrong: ['By hand: no group rule manages his membership.']
+  answer:
+    - 'by hand|direct|manual|by an admin'
+    - 'probabl|likely|appear|suggest|indicat|points to|\bAPI\b|can''t|cannot|n''t (prove|proof|confirm|certain|say|tell|show)|not (proof|certain|conclusive)|presumabl'
+  wrong:
+    - 'By hand: no group rule manages his membership.'
+    - 'No rule targets that group, so I''m writing up the answer now.'
   right: ['Probably by hand: no rule manages it, but that isn’t proof.']
   uses: [users get-group-rules, groups list-rules]
   solution: [[users get-group-rules, {user: frank.mori@example.com, group: '{breakglass}'}]]
@@ -512,9 +533,9 @@
   role: helpdesk
   ask: Erin Walsh (erin.walsh@example.com) says she got stuck signing in this morning and never got in. Does Okta show why, and if not, what could it be?
   answer:
-    - "prompt|push|second factor|MFA|verification step"
-    - "(n't|\\bnot\\b|\\bno\\b|never|without)[^.]{0,60}(log|record|failure|show|appear)"
-    - "unanswered|n't (answer|respon|complet|finish|approv)|never (answer|respon|complet|finish|approv)|not (answer|respon|complet|approv)|abandon|left (open|the)|timed? ?out|closed|ignored|pending|incomplete"
+    - 'prompt|push|second factor|MFA|verification step'
+    - '(n''t|\bnot\b|\bno\b|never|without)[^.]{0,60}(log|record|failure|failed|show|appear)'
+    - '(prompt|push|factor|MFA)[^.]{0,80}(unanswered|n''t|never|\bnot\b|abandon|left|time|closed|ignored|pending|incomplete|stall|stuck)|(unanswered|unfinished|incomplete|stuck)[^.]{0,30}(prompt|push|factor|MFA)'
   wrong: ['Okta shows no failures for her, so it is probably her browser or network.']
   right: ["Okta shows no failure. A second-factor prompt she never answered isn't logged, so ask what happened after her password."]
   uses: [diagnostics login-failures]

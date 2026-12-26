@@ -602,8 +602,6 @@ class World:
             f"users/{FRANK}/devices": [
                 {
                     "created": self.ago(days=30),
-                    "managementStatus": "NOT_MANAGED",
-                    "screenLockType": "PASSCODE",
                     "device": laptop,
                 }
             ],
