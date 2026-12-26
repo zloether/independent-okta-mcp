@@ -238,6 +238,52 @@ async def test_a_malformed_key_does_not_cost_the_good_one() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("bad_first", [True, False])
+async def test_a_malformed_duplicate_does_not_bring_back_a_replaced_key(bad_first: bool) -> None:
+    replaced = {**json.loads(RSAAlgorithm.to_jwk(OTHER_KEY.public_key())), "kid": "k1"}
+    listed: list[dict[str, Any]] = [replaced, {"kty": "RSA", "kid": "k1"}]
+    if bad_first:
+        listed.reverse()
+    check = verifier()
+    await check.verify(token())
+    check.http = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(lambda _r: httpx2.Response(200, json={"keys": listed}))
+    )
+    await check.refresh()
+    await check.verify(token(key=OTHER_KEY))
+    with pytest.raises(example.TokenError, match=r"^invalid$"):
+        await check.verify(token())
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("status", "body", "kept"),
+    [
+        (200, {"keys": []}, False),
+        (200, {"keys": [{"kty": "EC", "kid": "k1"}]}, False),
+        (200, {"error": "starting"}, True),
+        (200, [], True),
+        (503, {"keys": []}, True),
+    ],
+)
+async def test_an_empty_jwks_withdraws_held_keys_but_a_failed_fetch_does_not(
+    status: int, body: object, kept: bool
+) -> None:
+    check = verifier()
+    await check.verify(token())
+    check.http = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(lambda _r: httpx2.Response(status, json=body))
+    )
+    check._fetched = check._tried = -float("inf")
+    if kept:
+        assert (await check.verify(token())).sub == "sub-alice"
+    else:
+        with pytest.raises(example.TokenError, match=r"^unknown kid$"):
+            await check.verify(token())
+    assert check._failed is True
+
+
+@pytest.mark.anyio
 async def test_a_held_key_survives_its_entry_turning_malformed_but_not_its_removal() -> None:
     other = {**json.loads(RSAAlgorithm.to_jwk(OTHER_KEY.public_key())), "kid": "k2"}
     listed: list[dict[str, Any]] = [{"kty": "RSA", "kid": "k1"}, other]

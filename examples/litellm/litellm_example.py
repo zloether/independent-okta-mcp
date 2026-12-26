@@ -215,7 +215,9 @@ class SignerVerifier:
         data: object = response.json()
         listed = cast(dict[str, object], data).get("keys") if isinstance(data, dict) else None
         keys: dict[str, jwt.PyJWK] = {}
-        for entry in cast(list[object], listed) if isinstance(listed, list) else []:
+        if not isinstance(listed, list):
+            raise ValueError("not a JWKS")
+        for entry in cast(list[object], listed):
             if not isinstance(entry, dict):
                 continue
             jwk = cast(dict[str, Any], entry)
@@ -227,14 +229,14 @@ class SignerVerifier:
                 and isinstance(kid, str)
             ):
                 # A malformed entry mustn't cost the others, or a key held for the same `kid`.
-                if kid in self._keys:
+                if kid in self._keys and kid not in keys:
                     keys[kid] = self._keys[kid]
                 with contextlib.suppress(Exception):
                     keys[kid] = jwt.PyJWK(jwk, algorithm="RS256")
-        if not keys:
-            raise ValueError("JWKS has no RS256 signing key")
         self._keys = keys
         self._fetched = time.monotonic()
+        if not keys:  # withdrawn: nothing is trusted, and `_key` asks again soon
+            raise ValueError("JWKS has no RS256 signing key")
 
     async def _key(self, kid: str) -> jwt.PyJWK:
         now = time.monotonic()
@@ -365,7 +367,8 @@ class UserPermissions(AuthorizationProvider):
         if verified is None or verified.sub != request.caller.id:
             return None
         # Every MCP server behind the signer gets tokens with the same `aud`. The scope names
-        # the tool, so a token another server was sent can't be replayed here to read Okta.
+        # the tool, so a token another server was sent can't be replayed here to read Okta,
+        # unless that server has a tool of the same name.
         if tool_scope(request.domain) not in verified.scopes:
             return None
         wanted = (request.domain, request.command)

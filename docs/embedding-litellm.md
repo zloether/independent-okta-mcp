@@ -9,7 +9,7 @@ The code is [`examples/litellm/litellm_example.py`](../examples/litellm/litellm_
 ## How it works
 
 1. The user's MCP client connects to LiteLLM with the user's own LiteLLM credential.
-2. For each list or call, LiteLLM sends this server a token valid for five minutes, naming the user (`sub`, `email`) and the one tool being called (`scope`).
+2. For each tool list or tool call, LiteLLM sends this server a token valid for five minutes, naming the user (`sub`, `email`) and the one tool being called (`scope`).
 3. The example verifies the token, looks the user up in its own list, and allows the commands their roles grant.
 
 The user list and roles are a toy permission service, read at startup. Replace `UserPermissions` with your own, and keep its scope check.
@@ -63,7 +63,8 @@ The user list and roles are a toy permission service, read at startup. Replace `
 
 - **`sub` depends on how users sign in.** With LiteLLM keys it is the LiteLLM user ID. If LiteLLM accepts your identity provider's tokens, the signer's default takes their `sub` first. Keep `end_user_claim_sources` to an ID that is never reassigned, not an email, and list that ID in `LITELLM_USERS`.
 - **`client_id` in the audit log** is the LiteLLM team or organization of the key, or `litellm-proxy` if it has none. Which MCP client was used is only in LiteLLM's logs.
+- **If LiteLLM's signing key leaks,** replace or remove it in LiteLLM, then restart this server: it keeps the keys it has for up to an hour, and for as long as LiteLLM's key list can't be fetched.
 - **Changing access** in `LITELLM_USERS` or `LITELLM_ROLES` needs a restart.
 - **An unlisted user sees no tools, not a sign-in prompt:** LiteLLM accepted them, so it shows an empty list, and a call fails with "upstream authentication required (HTTP 401)".
-- **Some requests arrive with no token**, and get 401. A few appeared in every run, with every signed-in user's request signed; they are probably LiteLLM's own.
+- **The server's guides can't be read.** LiteLLM 1.115.1 signs only tool lists and tool calls. Reading or listing resources (`okta://guide/…`, which some tool descriptions point to) and listing prompts reach this server with no token and get 401; LiteLLM shows the lists as empty. Tools and `okta_help` work, but the model goes without the guides' advice on interpreting results. Expect these 401s in the server's log.
 - **MCP versions:** LiteLLM 1.115.1 speaks 2025-11-25 and older.
