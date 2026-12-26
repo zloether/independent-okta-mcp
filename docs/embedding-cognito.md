@@ -91,7 +91,7 @@ The roles are a toy permission service: a JSON map of group name to commands (`C
 
   The scope is what binds a token to this server. Cognito access tokens carry `aud` only under resource binding, when the client sent `resource` (RFC 8707) to a Managed Login domain.
 
-  The JWKS is fetched hourly. An unknown `kid` triggers a refetch at most once a minute, so made-up `kid`s can't flood Cognito with requests.
+  The JWKS is fetched hourly. An unknown `kid` triggers a refetch at most once a minute, so made-up `kid`s can't flood Cognito with requests, or after five seconds if the last fetch failed.
 - **Groups come from the verified token, never from `Caller.labels`.** Labels are display only, the caller can see them, and they are capped at 16. `identify` keeps the verified token for the request, and `visible` and `authorize` check that it belongs to the same caller.
 - **The Lambda trusts `custom:okta_groups` only for users federated through Okta.** Anyone else gets `okta_groups: []`. So do names outside the prefix or the plain alphabet (letters, digits, space, `.`, `_`, `-`), and so does a list of more than 50 groups. The Lambda always sets the claim, so no other source can supply it.
 - **Discovery is served by this origin.** Cognito publishes OpenID discovery but not RFC 8414 metadata. So the protected resource metadata names this server's own origin as the authorization server, and the example serves that origin's metadata, pointing at the pool's endpoints. It lists public clients with PKCE, and no `openid` scope: an ID token's `iss` is the pool, which would fail an OIDC client's issuer check.

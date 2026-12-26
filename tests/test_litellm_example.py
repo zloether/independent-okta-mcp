@@ -160,6 +160,15 @@ async def test_a_bad_claim_is_refused(claims: dict[str, Any], reason: str) -> No
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("bad", ["alice@example.com ", "alice\n@example.com", "a" * 257, "", 7])
+async def test_a_bad_display_claim_is_dropped_not_refused(tmp_path: Path, bad: object) -> None:
+    app = app_for(tmp_path, Okta())
+    good = token(email=bad, act={"sub": bad})
+    async with serving(app), client_for(app, authorization=f"Bearer {good}") as client:
+        assert "okta_groups" in [t.name for t in (await client.list_tools()).tools]
+
+
+@pytest.mark.anyio
 async def test_a_token_signed_by_another_key_or_alg_is_refused() -> None:
     with pytest.raises(example.TokenError, match=r"^invalid$"):
         await verifier().verify(token(key=OTHER_KEY))
@@ -202,6 +211,65 @@ async def test_a_hanging_jwks_neither_refuses_a_held_key_nor_lifts_the_retry_lim
         await check.verify(token())
     assert (await check.verify(token())).sub == "alice"
     assert fetches == 2
+
+
+@pytest.mark.anyio
+async def test_a_failed_first_fetch_is_retried_after_seconds_not_a_minute(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 1000.0
+    monkeypatch.setattr(example.time, "monotonic", lambda: now)
+    source = LiteLLM()
+    down = True
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        good = source(request)
+        return httpx2.Response(503) if down else good
+
+    check = verifier()
+    check.http = httpx2.AsyncClient(transport=httpx2.MockTransport(answer))
+    for _ in range(2):
+        with pytest.raises(example.TokenError, match=r"^unknown kid$"):
+            await check.verify(token())
+    assert source.fetches == 1
+    down = False
+    now += example.JWKS_RETRY_FAILED
+    assert (await check.verify(token())).sub == "alice"
+    assert source.fetches == 2
+    now += example.JWKS_RETRY_FAILED
+    with pytest.raises(example.TokenError, match=r"^unknown kid$"):
+        await check.verify(token(kid="made-up"))
+    assert source.fetches == 2  # the last fetch worked: back to once a minute
+
+
+@pytest.mark.anyio
+async def test_a_malformed_key_does_not_cost_the_good_one() -> None:
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        keys = LiteLLM()(request).json()["keys"]
+        bad = [{"kty": "RSA", "kid": "b"}, {"kty": "RSA", "kid": "c", "n": 7, "e": "AQAB"}]
+        return httpx2.Response(200, json={"keys": [*bad, *keys]})
+
+    check = verifier()
+    check.http = httpx2.AsyncClient(transport=httpx2.MockTransport(answer))
+    assert (await check.verify(token())).sub == "alice"
+
+
+@pytest.mark.anyio
+async def test_a_held_key_survives_its_entry_turning_malformed_but_not_its_removal() -> None:
+    other = {**json.loads(RSAAlgorithm.to_jwk(OTHER_KEY.public_key())), "kid": "k2"}
+    listed: list[dict[str, Any]] = [{"kty": "RSA", "kid": "k1"}, other]
+
+    check = verifier()
+    await check.verify(token())
+    check.http = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(lambda _r: httpx2.Response(200, json={"keys": listed}))
+    )
+    await check.refresh()
+    assert (await check.verify(token())).sub == "alice"
+    listed.pop(0)
+    await check.refresh()
+    with pytest.raises(example.TokenError, match=r"^unknown kid$"):
+        await check.verify(token())
 
 
 # --- served: identity, roles, the token's tool ------------------------------------------------

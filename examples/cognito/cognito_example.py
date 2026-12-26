@@ -56,11 +56,14 @@ TOKEN_MAX = 16 * 1024
 LEEWAY = 30
 JWKS_TTL = 3600.0
 JWKS_RETRY = 60.0
+JWKS_RETRY_FAILED = 5.0
+"""After a failed fetch, for a `kid` not held: a blip at startup mustn't lock everyone out."""
 JWKS_TIMEOUT = 3.0
 """Under `build_app`'s provider timeout (5 s), so a slow fetch fails here, not `identify`."""
 LABELS_MAX = 16
 LABEL_MAX = 64
 BASIS_MAX = 128
+TEXT_MAX = 256
 
 _URL = re.compile(r"https://[a-z0-9.-]+(:\d{1,5})?/mcp")
 _DOMAIN = re.compile(r"https://[a-z0-9-]+(\.[a-z0-9-]+)+")
@@ -159,6 +162,14 @@ class TokenError(Exception):
     """A token that doesn't pass. `str()` is a fixed reason, never the token or a claim."""
 
 
+def display(value: object) -> str | None:
+    """A claim that is only shown and logged, or `None` if `Caller` would refuse it: a stray
+    space in someone's email must not lock them out."""
+    if not isinstance(value, str) or not 0 < len(value) <= TEXT_MAX:
+        return None
+    return value if value.isprintable() and value == value.strip() else None
+
+
 @dataclass(frozen=True)
 class Verified:
     sub: str
@@ -174,7 +185,8 @@ class CognitoVerifier:
     to a pool on Managed Login); then it must name this server too.
 
     JWKS: fetched on first use and hourly; an unknown `kid` refetches at most once a minute, so
-    made-up `kid`s can't drive requests to Cognito; a failed fetch keeps the keys held."""
+    made-up `kid`s can't drive requests to Cognito; a failed fetch keeps the keys held, and an
+    unknown `kid` may retry it after a few seconds."""
 
     def __init__(
         self,
@@ -195,6 +207,7 @@ class CognitoVerifier:
         self._keys: dict[str, jwt.PyJWK] = {}
         self._fetched = -float("inf")
         self._tried = -float("inf")
+        self._failed = False
         self._lock = anyio.Lock()
 
     async def refresh(self) -> None:
@@ -214,7 +227,11 @@ class CognitoVerifier:
                 and jwk.get("use", "sig") == "sig"
                 and isinstance(kid, str)
             ):
-                keys[kid] = jwt.PyJWK(jwk, algorithm="RS256")
+                # A malformed entry mustn't cost the others, or a key held for the same `kid`.
+                if kid in self._keys:
+                    keys[kid] = self._keys[kid]
+                with contextlib.suppress(Exception):
+                    keys[kid] = jwt.PyJWK(jwk, algorithm="RS256")
         if not keys:
             raise ValueError("JWKS has no RS256 signing key")
         self._keys = keys
@@ -223,13 +240,17 @@ class CognitoVerifier:
     async def _key(self, kid: str) -> jwt.PyJWK:
         now = time.monotonic()
         stale = now - self._fetched >= JWKS_TTL
-        if (kid not in self._keys or stale) and now - self._tried >= JWKS_RETRY:
+        missing = kid not in self._keys
+        retry = JWKS_RETRY_FAILED if missing and self._failed else JWKS_RETRY
+        if (missing or stale) and now - self._tried >= retry:
             async with self._lock:
-                if now - self._tried >= JWKS_RETRY:
+                if now - self._tried >= retry:
+                    self._failed = True
                     try:
                         # A total deadline: httpx's applies to each connect and read.
                         with contextlib.suppress(Exception), anyio.fail_after(JWKS_TIMEOUT):
                             await self.refresh()
+                            self._failed = False
                     finally:  # also when the request is cancelled, or every one would refetch
                         self._tried = now
         key = self._keys.get(kid)
@@ -288,10 +309,9 @@ class CognitoVerifier:
             isinstance(g, str) for g in cast(list[object], groups)
         ):
             raise TokenError("groups")
-        name = claims.get("okta_login") or claims.get("username")
         return Verified(
             sub=sub,
-            name=name if isinstance(name, str) else None,
+            name=display(claims.get("okta_login")) or display(claims.get("username")),
             client_id=client_id,
             groups=frozenset(cast(list[str], groups)),
         )

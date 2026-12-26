@@ -52,11 +52,14 @@ MAX_AGE = 300
 """Oldest `iat` accepted, in seconds: the signer's default `ttl_seconds`."""
 JWKS_TTL = 3600.0
 JWKS_RETRY = 60.0
+JWKS_RETRY_FAILED = 5.0
+"""After a failed fetch, for a `kid` not held: a blip at startup mustn't lock everyone out."""
 JWKS_TIMEOUT = 3.0
 """Under `build_app`'s provider timeout (5 s), so a slow fetch fails here, not `identify`."""
 LABELS_MAX = 16
 LABEL_MAX = 64
 BASIS_MAX = 128
+TEXT_MAX = 256
 NOT_PEOPLE = frozenset({"litellm-proxy", "default_user_id"})
 """What LiteLLM puts in `sub` for a caller with no user, and for its master key: shared by
 everyone who holds one, so never a person."""
@@ -165,6 +168,14 @@ class TokenError(Exception):
     """A token that doesn't pass. `str()` is a fixed reason, never the token or a claim."""
 
 
+def display(value: object) -> str | None:
+    """A claim that is only shown and logged, or `None` if `Caller` would refuse it: a stray
+    space in someone's email must not lock them out."""
+    if not isinstance(value, str) or not 0 < len(value) <= TEXT_MAX:
+        return None
+    return value if value.isprintable() and value == value.strip() else None
+
+
 @dataclass(frozen=True)
 class Verified:
     sub: str
@@ -179,7 +190,8 @@ class SignerVerifier:
     """Verifies the tokens LiteLLM's `mcp_jwt_signer` guardrail makes.
 
     JWKS: fetched on first use and hourly; an unknown `kid` refetches at most once a minute, so
-    made-up `kid`s can't drive requests to LiteLLM; a failed fetch keeps the keys held."""
+    made-up `kid`s can't drive requests to LiteLLM; a failed fetch keeps the keys held, and an
+    unknown `kid` may retry it after a few seconds."""
 
     def __init__(
         self,
@@ -194,6 +206,7 @@ class SignerVerifier:
         self._keys: dict[str, jwt.PyJWK] = {}
         self._fetched = -float("inf")
         self._tried = -float("inf")
+        self._failed = False
         self._lock = anyio.Lock()
 
     async def refresh(self) -> None:
@@ -213,7 +226,11 @@ class SignerVerifier:
                 and jwk.get("use", "sig") == "sig"
                 and isinstance(kid, str)
             ):
-                keys[kid] = jwt.PyJWK(jwk, algorithm="RS256")
+                # A malformed entry mustn't cost the others, or a key held for the same `kid`.
+                if kid in self._keys:
+                    keys[kid] = self._keys[kid]
+                with contextlib.suppress(Exception):
+                    keys[kid] = jwt.PyJWK(jwk, algorithm="RS256")
         if not keys:
             raise ValueError("JWKS has no RS256 signing key")
         self._keys = keys
@@ -222,13 +239,17 @@ class SignerVerifier:
     async def _key(self, kid: str) -> jwt.PyJWK:
         now = time.monotonic()
         stale = now - self._fetched >= JWKS_TTL
-        if (kid not in self._keys or stale) and now - self._tried >= JWKS_RETRY:
+        missing = kid not in self._keys
+        retry = JWKS_RETRY_FAILED if missing and self._failed else JWKS_RETRY
+        if (missing or stale) and now - self._tried >= retry:
             async with self._lock:
-                if now - self._tried >= JWKS_RETRY:
+                if now - self._tried >= retry:
+                    self._failed = True
                     try:
                         # A total deadline: httpx's applies to each connect and read.
                         with contextlib.suppress(Exception), anyio.fail_after(JWKS_TIMEOUT):
                             await self.refresh()
+                            self._failed = False
                     finally:  # also when the request is cancelled, or every one would refetch
                         self._tried = now
         key = self._keys.get(kid)
@@ -275,12 +296,12 @@ class SignerVerifier:
             raise TokenError("sub")
         if not isinstance(scope, str):
             raise TokenError("scope")
-        email, act = claims.get("email"), claims.get("act")
+        act = claims.get("act")
         via = cast(dict[str, object], act).get("sub") if isinstance(act, dict) else None
         return Verified(
             sub=sub,
-            email=email if isinstance(email, str) and email else None,
-            via=via if isinstance(via, str) and via else None,
+            email=display(claims.get("email")),
+            via=display(via),
             scopes=frozenset(scope.split()),
         )
 

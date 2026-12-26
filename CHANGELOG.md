@@ -10,7 +10,7 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ### Changed
 
-- The Cognito example (`examples/cognito/`): a slow or hanging key fetch from Cognito no longer refuses users whose key is already held, or repeats on every request. If you copied it, copy `_key` again.
+- The Cognito example (`examples/cognito/cognito_example.py`) no longer refuses valid users when: a key fetch from Cognito is slow (it could also repeat on every request); the first fetch fails (they waited a minute); one key in the list is malformed; or their login has a stray space or other bad character. If you copied it, copy all of `CognitoVerifier`, the new `display` function and the constants at the top again.
 
 ## 0.7.0 - 2026-12-24
 
