@@ -98,6 +98,7 @@ def ids() -> dict[str, str]:
         "resetter": world.oid("cr0", "resetter"),
         "phone": world.oid("aut", "phone"),
         "vendors": world.VENDORS,
+        "gracephone": world.oid("guo", "gracephone"),
         "franklaptop": world.oid("guo", "franklaptop"),
     }
 

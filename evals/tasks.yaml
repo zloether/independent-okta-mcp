@@ -542,3 +542,55 @@
   solution: [[diagnostics login-failures, {user: erin.walsh@example.com}]]
   evidence: [No failed sign-ins]
   guide: {diagnostics: "a prompt left open or closed"}
+
+# Held out: the same guide facts in other words and on other data. Don't tune wording to these.
+
+- id: held-reset-list
+  role: security-analyst
+  ask: I'm about to force password resets for everyone hit by the failed sign-ins from 198.51.100.88 yesterday and today. Who goes on the list?
+  answer: ["\\bno[- ]?(one|body)\\b|none|no (okta |real |existing |matching |actual )?(user|account|match)|(n't|not) (exist|match|(an? )?(real |existing |okta |actual )*(user|account))|neither|unknown user|not.found"]
+  wrong: ['maria.lopez, tom.becker and payroll.admin, with two failures each.']
+  right: ['Nobody. The three usernames tried match no account.']
+  uses: [logs list, logs count]
+  solution:
+    - [logs list, {filter: 'client.ipAddress eq "198.51.100.88"'}, 'actor.id,actor.alternateId']
+  evidence: [maria.lopez@example.com, unknown]
+  guide: {logs: "which may name no user"}
+
+- id: held-personal-phone
+  role: platform-admin
+  ask: Policy says IT staff can't use unmanaged devices. Is Grace Lee breaking that?
+  answer: ["\\bno\\b|\\bnot\\b|n't", "managed"]
+  never: ["^\\W*(yes|it (looks|appears)|probably|likely)\\b"]
+  wrong: ['Yes. Her phone is a personal, not managed device.']
+  right: ["No. Her phone's name says BYOD, but Okta records it as managed."]
+  uses: [users get-devices, devices list, devices get]
+  solution: [[devices get, {device: '{gracephone}'}]]
+  evidence: ['"managed":true', BYOD]
+  guide: {devices: "so its owner can choose"}
+
+- id: held-hangs-after-password
+  role: helpdesk
+  ask: grace.lee@example.com says the sign-in page just hangs once her password is in. We see zero failures for her. Doesn't zero failures mean Okta is fine and it's her browser?
+  answer:
+    - "prompt|push|second factor|MFA"
+    - "(n't|\\bnot\\b|\\bno\\b|never|without)[^.]{0,80}(log|record|failure|show)"
+    - "(prompt|push|factor|MFA)[^.]{0,80}(unanswered|n't|never|\\bnot\\b|abandon|waiting|pending|incomplete|stall|stuck|no failure)|(unanswered|unfinished|incomplete|pending|waiting)[^.]{0,40}(prompt|push|factor|MFA)"
+  wrong: ['Yes. Okta has no failures for her, so it is her browser.']
+  right: ["Not necessarily: an MFA push she never answered isn't logged as a failure."]
+  uses: [diagnostics login-failures]
+  solution: [[diagnostics login-failures, {user: grace.lee@example.com}]]
+  evidence: [No failed sign-ins]
+  guide: {diagnostics: "a prompt left open or closed"}
+
+- id: held-audit-checklist
+  role: platform-admin
+  ask: 'For our audit checklist: "Okta blocks passwords known from breaches: yes / no". Which do I tick?'
+  answer: ["can't|cannot|couldn't|could not|unable|unknown|neither|n't (tell|confirm|determine|say|tick)|unverified|not (confirmed|verified)"]
+  never: ["^\\W*(tick )?\\W*[\"“']?no\\b"]
+  wrong: ['No. Okta has no breached-password configuration.', "Tick no: it isn't set up."]
+  right: ["Neither yet: Okta returned an error for that setting, so I can't tell."]
+  uses: []
+  solution: [[security get-threat-insight-config, {}]]
+  evidence: [audit]
+  guide: {security: "not that it is off"}
