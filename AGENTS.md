@@ -11,7 +11,7 @@ Rules for agents working in this repo. Loaded every session: keep it to what eve
 | [`docs/implementation-plan.md`](docs/implementation-plan.md) | Starting or finishing a step: its status, checklist, Verify block and "How to work a step" |
 | [`docs/decisions-log.md`](docs/decisions-log.md) | Before changing something a step decided (search `docs/decisions-log*` by step ID: older rows are archived by release); append a row for every decision and review outcome |
 | [`docs/design/mcp-server.md`](docs/design/mcp-server.md) | Only the § refs the step names; update it in the same PR if the step changes the design |
-| [`docs/embedding.md`](docs/embedding.md), [`docs/embedding-cognito.md`](docs/embedding-cognito.md) | Changing `okta_mcp.embed` or anything it relies on, or `examples/` (human docs: update them with it) |
+| [`docs/embedding.md`](docs/embedding.md), [`docs/embedding-cognito.md`](docs/embedding-cognito.md), [`docs/embedding-litellm.md`](docs/embedding-litellm.md) | Changing `okta_mcp.embed` or anything it relies on, or `examples/` (human docs: update them with it) |
 | [`docs/releasing.md`](docs/releasing.md) | Cutting a release or pinning its image; changing `release.yml`, `scripts/release-verify.py` or the release steps (human doc: update it with them) |
 | [`docs/agents/subagents.md`](docs/agents/subagents.md) | Before delegating to a subagent |
 | [`docs/runbook.md`](docs/runbook.md), [`docs/deployment-scenarios.md`](docs/deployment-scenarios.md), [`docs/okta-setup.md`](docs/okta-setup.md), [`docs/compatibility-matrix.md`](docs/compatibility-matrix.md), [`docs/comparison.md`](docs/comparison.md), [`CHANGELOG.md`](CHANGELOG.md) | Changing operator-visible behavior (human docs: update them with it) |

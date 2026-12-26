@@ -70,6 +70,8 @@ The roles are a toy permission service: a JSON map of group name to commands (`C
    | `COGNITO_CLIENT_IDS` | The app clients whose tokens are accepted, comma-separated |
    | `COGNITO_ROLES` | `{"mcp-okta-readers": ["users get", "groups get"], …}` |
 
+   Set `MCP_ENV=production` yourself: only the published image sets it for you.
+
    Run `uv run python examples/cognito/cognito_example.py` (it serves on `127.0.0.1:8080`), with TLS in front as for the standalone server.
 6. **Clients:** give each one its app client ID and no secret.
    - claude.ai: add a custom connector with the URL and the client ID.

@@ -9,6 +9,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import anyio
 import httpx2
 import jwt
 import pytest
@@ -166,6 +167,33 @@ async def test_unknown_kids_refetch_at_most_once_a_minute() -> None:
         with pytest.raises(example.TokenError, match=r"^unknown kid$"):
             await check.verify(token(kid="made-up"))
     assert cognito.fetches == 1
+
+
+@pytest.mark.anyio
+async def test_a_hanging_jwks_neither_refuses_a_held_key_nor_lifts_the_retry_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fetches = 0
+
+    async def hang(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal fetches
+        fetches += 1
+        await anyio.sleep_forever()
+        raise AssertionError
+
+    check = verifier()
+    await check.verify(token())
+    check.http = httpx2.AsyncClient(transport=httpx2.MockTransport(hang))
+    check._fetched = check._tried = -float("inf")
+    monkeypatch.setattr(example, "JWKS_TIMEOUT", 0.05)
+    assert (await check.verify(token())).sub == "sub-alice"
+    assert fetches == 1
+    check._tried = -float("inf")
+    monkeypatch.setattr(example, "JWKS_TIMEOUT", 60)
+    with anyio.move_on_after(0.05):  # as `build_app`'s provider timeout does
+        await check.verify(token())
+    assert (await check.verify(token())).sub == "sub-alice"
+    assert fetches == 2
 
 
 # --- served: discovery, identity, permissions ---------------------------------------------

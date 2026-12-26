@@ -4,6 +4,14 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+### Added
+
+- A reference embedder for running behind a LiteLLM gateway, with users signed in to LiteLLM and no Okta user token: [`docs/embedding-litellm.md`](docs/embedding-litellm.md) and [`examples/litellm/`](examples/litellm/). It imports only `okta_mcp.embed`.
+
+### Changed
+
+- The Cognito example (`examples/cognito/`): a slow or hanging key fetch from Cognito no longer refuses users whose key is already held, or repeats on every request. If you copied it, copy `_key` again.
+
 ## 0.7.0 - 2026-12-24
 
 No breaking change: a policy, configuration or client that works with `0.6.0` works unchanged.

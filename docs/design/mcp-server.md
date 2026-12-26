@@ -223,7 +223,7 @@ independent-okta-mcp/
 │   ├── sanitize-fixture.py      # scrub recorded dev-org responses (§14)
 │   └── fixturelib.py            # reserved hosts/mail/IP rewriting shared by the two above
 ├── tests/                       # mirrors src/; live/ runs against a real org (live.yml)
-├── examples/embedded/           # embedded-mode example, imports only okta_mcp.embed (§8.7)
+├── examples/                    # embedded-mode examples (embedded, cognito, litellm), import only okta_mcp.embed (§8.7)
 ├── terraform/okta/              # the same Okta objects as okta-setup.py, for Terraform users
 ├── .github/                     # workflows/{ci,live,release}.yml, allowed_signers, dependabot.yml
 ├── Dockerfile

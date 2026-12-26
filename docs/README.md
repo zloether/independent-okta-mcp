@@ -12,6 +12,7 @@ Start with the guide for what you're doing. The project overview is the [top-lev
 | [`embedding.md`](embedding.md) | Running the server inside your own Python app, behind your own identity provider and permission service |
 | [`compatibility-matrix.md`](compatibility-matrix.md) | Connecting an MCP client, rolling one out to many users, and which clients have been tried |
 | [`embedding-cognito.md`](embedding-cognito.md) | Embedding for an org without API Access Management, with Amazon Cognito as the authorization server |
+| [`embedding-litellm.md`](embedding-litellm.md) | Embedding behind a LiteLLM gateway, with users signed in to LiteLLM |
 | [`comparison.md`](comparison.md) | Choosing between this server and Okta's own MCP servers |
 | [`versioning.md`](versioning.md) | What a release may change, and how breaking changes are announced |
 | [`releasing.md`](releasing.md) | Cutting a release, checking one, taking down a compromised one (maintainers) |

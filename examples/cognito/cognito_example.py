@@ -226,9 +226,12 @@ class CognitoVerifier:
         if (kid not in self._keys or stale) and now - self._tried >= JWKS_RETRY:
             async with self._lock:
                 if now - self._tried >= JWKS_RETRY:
-                    with contextlib.suppress(Exception):
-                        await self.refresh()
-                    self._tried = now
+                    try:
+                        # A total deadline: httpx's applies to each connect and read.
+                        with contextlib.suppress(Exception), anyio.fail_after(JWKS_TIMEOUT):
+                            await self.refresh()
+                    finally:  # also when the request is cancelled, or every one would refetch
+                        self._tried = now
         key = self._keys.get(kid)
         if key is None:
             raise TokenError("unknown kid")
