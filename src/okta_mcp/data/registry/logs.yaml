@@ -1,5 +1,8 @@
 domain: logs
-description: Query the Okta System Log and read where it is streamed (read-only).
+description: >-
+  Query the Okta System Log and read where it is streamed (read-only). On a failed sign-in, the
+  actor's name is whatever was typed, not proof of an account: look each one up with okta_users
+  before calling it a user.
 # Events name the actor and targets (pii), carry sign-in risk and behavior results (risk), and
 # record every admin and user action (audit-log). `target[].changeDetails` and
 # `debugContext.debugData` are free-form: scrub.yaml applies to them like any other key, but it

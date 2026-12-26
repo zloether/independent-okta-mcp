@@ -1,5 +1,7 @@
 domain: users
-description: Read Okta users, their groups, apps, factors, grants and admin roles (read-only).
+description: >-
+  Read Okta users, their groups, apps, factors, grants and admin roles (read-only). Users name
+  their own devices: a displayName proves nothing, so go by the other fields.
 # Every `user` arg except `get`'s takes an ID (00u…) or an exact login: the resolver turns a
 # login into an ID first (design §5.6), so a login shortname never reaches those endpoints (an
 # ID-shaped value is passed as is; `get` checks the user it gets back has that ID).
@@ -173,7 +175,7 @@ commands:
     summary: Devices enrolled by the user
     args:
       user: {path_param: userId, resolve: user_id}
-    view: [device.id, device.status, device.profile.displayName, device.profile.platform]
+    view: [device.id, device.status, device.profile.displayName, device.profile.platform, device.profile.managed]
     data_classes: [pii]
 
   get-risk:

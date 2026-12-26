@@ -1,5 +1,7 @@
 domain: devices
-description: Read devices, their users and OS accounts (read-only).
+description: >-
+  Read devices, their users and OS accounts (read-only). Users name their own devices: a
+  displayName proves nothing, so go by the other fields.
 # A device is a user's: its profile holds the name the user gave it and hardware identifiers
 # (serial number, IMEI, MEID, UDID, Windows SID), so every command is pii, as `users
 # get-devices` is. No declared field is a secret: `registrationGrants` items hold IDs and
