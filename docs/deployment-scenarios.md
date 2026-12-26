@@ -155,7 +155,7 @@ spec:
 
 ## D. Behind a central MCP gateway
 
-> **Not tested with any gateway product.** This section follows from the server's token checks ([design §8.5](design/mcp-server.md#85-token-validation-every-request)). Try it with two test users in different roles before rollout ([checks](#check-it-before-rollout)). If you run one, an issue with the result is welcome.
+> **Pass-through was run locally with two gateways** on 2026-12-26 ([results](#gateways-tried)), with signed test tokens and a mocked Okta: no browser sign-in, real client or real org. The rest of this section follows from the server's token checks ([design §8.5](design/mcp-server.md#85-token-validation-every-request)) and hasn't been run. Try your gateway with two test users in different roles before rollout ([checks](#check-it-before-rollout)). If you run one, an issue with the result is welcome.
 
 What matters is the credential the gateway sends to this server. The role, the per-user limit and the audit log's `uid` all come from it, so **each user's calls must carry that user's own identity.** Ask the vendor which of these it does:
 
@@ -172,8 +172,8 @@ A gateway that exchanges the user's token for a new one can use the standard ser
 
 The client signs in to Okta as it would without the gateway, so the gateway's address must be the one the client and the token know.
 
-- **Give this server its own hostname on the gateway**, and set `MCP_PUBLIC_URL` (and the setup tools' `mcp_public_url`) to it: `https://okta-mcp.example.com/mcp`. The path must be `/mcp`, so a gateway that serves each server under a path (`https://gateway.example.com/okta/mcp`) doesn't fit: clients expect the metadata's `resource` to match the URL they connect to.
-- **Forward unchanged:** `Authorization`, the 401 with its `WWW-Authenticate` header, and the two `/.well-known/oauth-protected-resource` paths.
+- **Simplest: give this server its own hostname on the gateway**, and set `MCP_PUBLIC_URL` (and the setup tools' `mcp_public_url`) to it: `https://okta-mcp.example.com/mcp`. The gateway then forwards everything unchanged, including `Authorization`, the 401 with its `WWW-Authenticate` header, and the two `/.well-known/oauth-protected-resource` paths.
+- **Under a path** (`https://gateway.example.com/okta/mcp`), this server can't describe itself: `MCP_PUBLIC_URL`'s path must be `/mcp`, and clients expect the metadata's `resource` to match the URL they connect to. It works if the gateway answers the 401 and serves the metadata itself, with its own URL as `resource`. Set `MCP_AUDIENCE` to that URL, `MCP_PUBLIC_URL` to the server's own name as an `https://<host>/mcp` URL (required even if the gateway connects over plain `http`: here it only fills the server's own metadata and 401, which clients never see), and the authorization server's audience in Okta to the gateway's URL. The setup tools only make an audience ending in `/mcp` at the root of a host: after you change it by hand, the script reports the authorization server as `manual` and stops there, and Terraform needs `audiences` changed in `terraform/okta/main.tf`.
 - `MCP_ALLOWED_CLIENT_IDS` lists the users' MCP clients, as without a gateway. The server can't tell a call through the gateway from a direct one, so only the network can stop users going around it.
 
 ### Per-user sign-in at the gateway
@@ -195,6 +195,19 @@ Some gateways can connect once, as an administrator, and use that connection for
 - **Check what the gateway logs.** Results hold Okta data and requests hold bearer tokens. This server logs neither.
 - **An `Origin` header is refused** (403) unless it is in `MCP_ALLOWED_ORIGINS`. Have the gateway drop it, or list it.
 - **Keep the policy here.** Gateway rules can narrow what a user reaches, but `policy.yaml` still decides each call, and the server's audit log is still the record of who read what.
+
+### Gateways tried
+
+Two users in different roles, one after the other and then 20 sessions at once, through each gateway to this server (`0.7.0`), over MCP 2026-07-28 and 2025-11-25. In every working setup each user got only their own identity, role and tools, the audit log had the right `uid`, and expired, wrong-audience and client-credentials tokens got no Okta data.
+
+| Gateway | Setup | Result |
+|---|---|---|
+| agentgateway 1.8.1 | Own hostname, as a plain HTTP proxy or with an MCP target, no gateway authentication | ✅ Everything passed |
+| agentgateway 1.8.1 | Under a path: `mcpAuthentication` with the authorization server's issuer, keys and the gateway's URL as audience and `resource`, plus `backendAuth: passthrough` | ✅ Everything passed. The gateway checks tokens too. Set `jwks` yourself: its docs say it derives the wrong URL for Okta |
+| LiteLLM 1.115.1 | `auth_type: oauth_delegate` | ⚠ Users stay separate, with limits: clients must also send a LiteLLM key in `x-litellm-api-key`; only MCP 2025-11-25 and older; a tool call with an expired token returns a tool error, not a 401, so a client may not refresh or sign in again until it lists tools. At `/mcp/<name>` its metadata named the parent `/mcp` as `resource`, which the MCP Python SDK accepts; other clients may not |
+| LiteLLM 1.115.1 | `auth_type: true_passthrough` | ✗ Don't use it here. Users stay separate, but its metadata named LiteLLM, not Okta, as the authorization server, and a refreshed token is refused (403) for the rest of the session |
+
+LiteLLM refuses internal addresses for OAuth discovery unless they are in `user_url_allowed_hosts`.
 
 ### Check it before rollout
 
