@@ -2,6 +2,8 @@
 
 For running the server behind your own MCP gateway and permission system, as a Python dependency, instead of `okta-mcp` with Okta OAuth and `policy.yaml`. Everything else is the same code: command validation, the read-only Okta client, pagination, redaction, budgets and the audit log.
 
+If your gateway can send each user's own Okta token instead, you may not need this mode: see [deployment scenarios, D](deployment-scenarios.md#d-behind-a-central-mcp-gateway).
+
 Status: first milestone (plan 10.4), **provisional until `1.0`**, when it joins the stable interface; see [What you can rely on](#what-you-can-rely-on).
 
 ## How it works

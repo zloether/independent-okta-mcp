@@ -1,6 +1,7 @@
 """Docs that describe what ships, checked against it (plan 8.3): drift a test can catch, so the
 documentation pass needn't be repeated by hand."""
 
+import json
 import re
 import tomllib
 from pathlib import Path
@@ -278,3 +279,20 @@ def test_marked_releases_check_is_not_vacuous() -> None:
     titles = [title for title, _ in _changelog_sections()]
     assert "Unreleased" in titles
     assert any(t.startswith("0.2.0 - ") for t in titles)
+
+
+def test_managed_client_config_matches_the_add_command() -> None:
+    text = (ROOT / "docs" / "compatibility-matrix.md").read_text(encoding="utf-8")
+    (block,) = re.findall(r"```json\n(.*?)```", text, re.S)
+    entry = json.loads(block)["managedMcpServers"]["okta"]
+    add = re.search(
+        r"claude mcp add --transport (\S+) okta (\S+) \\\n"
+        r"\s+--client-id (\S+) --callback-port (\d+)",
+        text,
+    )
+    assert add
+    assert entry == {
+        "type": add[1],
+        "url": add[2],
+        "oauth": {"clientId": add[3], "callbackPort": int(add[4])},
+    }

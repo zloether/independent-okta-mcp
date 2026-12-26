@@ -21,6 +21,10 @@ Rules of thumb:
 - **Start with A if you can.** Keeping the endpoint off the internet removes the largest class of risk (unauthenticated traffic and probing) at no cost. It works when every user runs a local MCP client, such as Claude Code, and can reach the network.
 - **You need B or C if anyone uses a hosted client.** A client that runs in its vendor's cloud connects from the vendor's network, not the user's. Narrow B or C to that vendor's published egress ranges where it publishes them. [`compatibility-matrix.md`](compatibility-matrix.md) lists which clients have been tried.
 - **Choose C when an outage would page someone.** Not for load: one process is enough for most teams (see [Capacity](#capacity)).
+- **If your company runs MCP servers behind a central gateway, read [D](#d-behind-a-central-mcp-gateway) as well.** It changes who reaches the server and how users are identified, not where it runs: host it as A, B or C.
+- **One deployment per Okta org.** A server reads one org (`OKTA_ORG_URL`). For production and preview, or an acquired company's org, run one each, with its own hostname, authorization server, service app, keys and policy, and give users' clients a name that says which org it is (`okta-prod`, `okta-preview`).
+
+To give the server to every user's client from one place, see [Rolling out to many users](compatibility-matrix.md#rolling-out-to-many-users).
 
 ## Every scenario
 
@@ -148,6 +152,59 @@ spec:
             secretName: okta-mcp-secrets   # keys: cursor_key, okta_private_key (and audit_hash_key)
             defaultMode: 0440
 ```
+
+## D. Behind a central MCP gateway
+
+> **Not tested with any gateway product.** This section follows from the server's token checks ([design §8.5](design/mcp-server.md#85-token-validation-every-request)). Try it with two test users in different roles before rollout ([checks](#check-it-before-rollout)). If you run one, an issue with the result is welcome.
+
+What matters is the credential the gateway sends to this server. The role, the per-user limit and the audit log's `uid` all come from it, so **each user's calls must carry that user's own identity.** Ask the vendor which of these it does:
+
+| The gateway sends | Use |
+|---|---|
+| The token the user's client got from Okta for this server, unchanged | The standard server: [pass-through](#pass-through) |
+| A token it got from Okta itself, by signing in each user separately | The standard server: [per-user sign-in at the gateway](#per-user-sign-in-at-the-gateway) |
+| Its own credential plus a verifiable statement of who the user is (a signed assertion, say) | [Embedded mode](embedding.md): your code verifies both. It is a Python app you build and run, not the published image |
+| One credential for all users | **Nothing: [don't](#never-one-shared-sign-in)** |
+
+A gateway that exchanges the user's token for a new one can use the standard server only if the new token passes every check in design §8.5, with the user's own `uid` and `groups`. Whether Okta's token exchange gives that hasn't been checked.
+
+### Pass-through
+
+The client signs in to Okta as it would without the gateway, so the gateway's address must be the one the client and the token know.
+
+- **Give this server its own hostname on the gateway**, and set `MCP_PUBLIC_URL` (and the setup tools' `mcp_public_url`) to it: `https://okta-mcp.example.com/mcp`. The path must be `/mcp`, so a gateway that serves each server under a path (`https://gateway.example.com/okta/mcp`) doesn't fit: clients expect the metadata's `resource` to match the URL they connect to.
+- **Forward unchanged:** `Authorization`, the 401 with its `WWW-Authenticate` header, and the two `/.well-known/oauth-protected-resource` paths.
+- `MCP_ALLOWED_CLIENT_IDS` lists the users' MCP clients, as without a gateway. The server can't tell a call through the gateway from a direct one, so only the network can stop users going around it.
+
+### Per-user sign-in at the gateway
+
+The gateway is the OAuth client: each user connects once, in the browser, and the gateway keeps that user's token.
+
+- **Register the gateway as a client app** with its callback URL. `clients:` in the setup tools covers a public client using PKCE. A gateway that needs a client secret needs an app made by hand, assigned to the role groups and added to the authorization server's access policy: the setup tools create only public clients, and the script refuses to use any other kind. With Terraform, add its client ID to `client_whitelist` in `terraform/okta/main.tf` rather than in the console: the next `apply` removes a client added there, and then nobody can sign in through the gateway.
+- **Set `MCP_ALLOWED_CLIENT_IDS` to the gateway's client ID alone** to refuse tokens issued to any other client. The audit log's `client_id` then always names the gateway, so which client the user had is only in the gateway's logs.
+- **The gateway now holds every user's token**, and under [option B](okta-setup.md#refresh-tokens-option-a-or-b) their refresh tokens: protect it like the service key. Under option A, users reconnect each time the access token expires.
+
+### Never one shared sign-in
+
+Some gateways can connect once, as an administrator, and use that connection for everyone. Don't, even for a trial: every user then gets that administrator's role, whatever their own groups, they share one rate limit, and the audit log names the administrator for every call. The server can't detect it, since each token is valid. A client-credentials token fails safe instead: it has no Okta user ID, so the server answers 401.
+
+### Whichever way
+
+- **Only the gateway should reach the server**, by network rule. Everything in [Every scenario](#every-scenario) still applies, the timeouts included.
+- **The gateway must not share cached results or tool lists between users.** Both depend on the caller; the server marks its tool lists private to them.
+- **Check what the gateway logs.** Results hold Okta data and requests hold bearer tokens. This server logs neither.
+- **An `Origin` header is refused** (403) unless it is in `MCP_ALLOWED_ORIGINS`. Have the gateway drop it, or list it.
+- **Keep the policy here.** Gateway rules can narrow what a user reaches, but `policy.yaml` still decides each call, and the server's audit log is still the record of who read what.
+
+### Check it before rollout
+
+With two test users in different roles, connected through the gateway one after the other, then at the same time:
+
+1. `okta_status` shows each user their own name and role, and each user's client lists only their role's tools.
+2. The audit log has each user's own `uid` on their calls.
+3. A command only one role allows is refused for the other user.
+4. Take one user out of their role group: once their access token expires, their calls are refused.
+5. From a user's machine, the server's own address doesn't answer.
 
 ## Capacity
 

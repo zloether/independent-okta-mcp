@@ -41,6 +41,32 @@ Like the Claude connector, it connects from the vendor's servers, so `MCP_PUBLIC
 - **Token endpoint auth method:** `none`. It defaults to `client_secret_jwt`, which a public client can't use.
 - **Scopes:** default scope `okta-mcp` (discovered); base scopes `offline_access` is optional (granted only under [option B](okta-setup.md#refresh-tokens-option-a-or-b)). With OIDC on (the default) it also requests `openid email`, which the setup tools' rule allows.
 
+## Rolling out to many users
+
+An admin can hand every user the server's settings, so nobody types a URL or client ID. Each user still signs in to Okta as themselves, and still needs a role group: the settings grant nothing, and the client ID is not a secret. These steps come from the vendor's documentation (read 2026-12-26) and haven't been run against this server.
+
+**Claude Code:** the [`managedMcpServers`](https://code.claude.com/docs/en/managed-mcp#provide-servers-through-managed-settings) managed setting (Claude Code 2.1.259 or later) adds the server for everyone and leaves users' own servers alone. It takes the same values as the `claude mcp add` command above:
+
+```json
+{
+  "managedMcpServers": {
+    "okta": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp",
+      "oauth": { "clientId": "0oa1client0000000000", "callbackPort": 8765 }
+    }
+  }
+}
+```
+
+To allow only the servers you choose, deploy a `managed-mcp.json` with the same entry under `mcpServers` instead; its [effect on users' other servers and connectors](https://code.claude.com/docs/en/managed-mcp#exclusive-control-with-managed-mcp-json) is on that page.
+
+**Claude connector (claude.ai):** on Team and Enterprise plans an Owner [adds the connector for the organization](https://claude.com/docs/connectors/custom/remote-mcp), under Organization settings → Connectors, with your own OAuth client: the app's client ID and no secret. Each member then connects with their own account.
+
+**ChatGPT and other clients:** not looked at.
+
+These settings decide what a managed client offers, not who can reach the server. That is still `MCP_ALLOWED_CLIENT_IDS`, the role groups and your network. If a central gateway sits in between, see [deployment scenarios, D](deployment-scenarios.md#d-behind-a-central-mcp-gateway).
+
 ## Matrix
 
 | Client | Version | Discovery used | Client ID | Redirect URI | Scopes requested | Result | Tested against |
