@@ -1564,13 +1564,13 @@ def test_a_helpdesk_principal_sees_only_the_diagnosis(
         executor=ex,
         org_url=ORG,
         max_items=1000,
-        resources=resources,
+        guides=resources.guides,
     )
     listed = {t.name: t for t in tools.list_tools(helpdesk())}
     assert set(listed) == {"okta_diagnostics", "okta_help", "okta_status"}
     description = listed["okta_diagnostics"].description or ""
     assert "login-failures <user> [options]" in description
-    assert 'okta_help(tool="okta_diagnostics") for how' in description
+    assert "okta://guide/diagnostics" in description
 
 
 @pytest.mark.anyio

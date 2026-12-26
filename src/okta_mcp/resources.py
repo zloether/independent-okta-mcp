@@ -104,23 +104,6 @@ def guide_links(text: str) -> set[str]:
     return {m.group(1) for uri in _URI.findall(text) if (m := _GUIDE.fullmatch(uri))}
 
 
-REFERENCES = {name: uri for _, uri, name, _, _ in _REFERENCES}
-"""`okta_help`'s names for the references, which are no domain's guide."""
-
-
-def as_help_calls(text: str) -> str:
-    """`text` with each `okta://` URI as the `okta_help` call that returns the same page, for a
-    reader who can't read resources."""
-    calls = {uri: name for name, uri in REFERENCES.items()}
-
-    def call(m: re.Match[str]) -> str:
-        guide = _GUIDE.fullmatch(m.group(0))
-        name = tool_name(guide.group(1)) if guide else calls[m.group(0)]
-        return f'okta_help(tool="{name}")'
-
-    return _URI.sub(call, text)
-
-
 def _read(entry: Traversable, problems: list[str]) -> str | None:
     try:
         return entry.read_bytes().decode("utf-8")

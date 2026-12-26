@@ -3,8 +3,6 @@
 import copy
 import dataclasses
 import json
-from importlib.resources.abc import Traversable
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -23,10 +21,12 @@ from okta_mcp.exec.executor import (
     Failure,
     Success,
 )
+from okta_mcp.policy.engine import Engine
+from okta_mcp.policy.loader import build_policy
 from okta_mcp.registry.loader import Domain, Registry, load_registry
 from okta_mcp.registry.schema import help_text
 from okta_mcp.registry.spec import Operation, load_spec
-from okta_mcp.resources import RESOURCES, Resources
+from okta_mcp.resources import Resources
 from okta_mcp.tools import NO_ROLES, Text, Tools
 
 ORG = "https://example.okta.com"
@@ -83,7 +83,7 @@ def build(
     okta: Okta,
     *,
     scopes: frozenset[str] = ALL_SCOPES,
-    guides: Traversable | None = None,
+    guides: frozenset[str] = frozenset(),
     roles: dict[str, Any] | None = None,
     org_url: str | None = ORG,
     get_user: Operation | None = None,
@@ -97,7 +97,7 @@ def build(
         executor=executor,
         org_url=org_url,
         max_items=1000,
-        resources=None if guides is None else Resources(registry, engine, guides),
+        guides=guides,
     )
 
 
@@ -443,65 +443,13 @@ def test_reserved_domain_names_rejected(registry: Registry, okta: Okta, name: st
 # --- 9. guides ----------------------------------------------------------------------------
 
 
-GUIDES = {
-    "filters.md": "Filters. See okta://guide/groups.\n",
-    "expression-language.md": "EL.\n",
-    "groups.md": "Groups. See okta://guide/network-zones, `okta://reference/filters`.\n",
-    "network-zones.md": "Zones.\n",
-}
-
-
-@pytest.fixture
-def guided(registry: Registry, okta: Okta, tmp_path: Path) -> Tools:
-    for name, text in GUIDES.items():
-        (tmp_path / name).write_text(text, encoding="utf-8")
-    return build(registry, okta, guides=tmp_path)
-
-
-def test_a_domain_tool_names_its_guide_call(registry: Registry, okta: Okta, guided: Tools) -> None:
-    line = 'Call okta_help(tool="okta_groups") for how to interpret results.'
-    listed = by_name(guided.list_tools(who(READERS)))
-    assert line in listed["okta_groups"].description
-    assert listed["okta_help"].input_schema["required"] == ["tool"]
-    assert "okta://" not in json.dumps([t.description for t in listed.values()])
+def test_guides_line_only_for_listed_domains(registry: Registry, okta: Okta) -> None:
+    t = build(registry, okta, guides=frozenset({"groups"}))
+    listed = by_name(t.list_tools(who(READERS)))
+    assert "okta://guide/groups" in listed["okta_groups"].description
+    assert "okta://guide/" not in listed["okta_network_zones"].description
     plain = by_name(build(registry, okta).list_tools(who(READERS)))
-    assert line not in plain["okta_groups"].description
-    assert plain["okta_help"].input_schema["required"] == ["tool", "command"]
-
-
-@pytest.mark.anyio
-async def test_help_without_a_command_is_the_guide(guided: Tools, okta: Okta) -> None:
-    p = who(READERS)
-    out = await guided.call(p, "okta_help", {"tool": "okta_groups"})
-    # Links are calls the reader can make, not resources it may be unable to read.
-    zones, filters = 'okta_help(tool="okta_network_zones")', 'okta_help(tool="filters")'
-    assert out == Text(f"Groups. See {zones}, `{filters}`.\n")
-    assert await guided.call(p, "okta_help", {"tool": "expression-language"}) == Text("EL.\n")
-    # With a command, as before.
-    helped = await guided.call(p, "okta_help", {"tool": "okta_groups", "command": "list"})
-    assert isinstance(helped, Text) and helped.text.startswith("okta_groups list")
-    for command in (None, "", 5):
-        given = {"tool": "okta_groups", "command": command}
-        failed(await guided.call(p, "okta_help", given), Code.FORBIDDEN_BY_POLICY, FORBIDDEN)
-    assert okta.requests == []
-
-
-@pytest.mark.anyio
-async def test_a_guide_is_shown_as_its_resource_is(guided: Tools) -> None:
-    async def tried(*groups: str) -> set[str]:
-        got: set[str] = set()
-        for tool in ("okta_groups", "okta_network_zones", "okta_nope", "filters", "groups"):
-            out = await guided.call(who(*groups), "okta_help", {"tool": tool})
-            if isinstance(out, Text):
-                got.add(tool)
-            else:
-                failed(out, Code.FORBIDDEN_BY_POLICY, FORBIDDEN)
-        return got
-
-    assert await tried(READERS) == {"okta_groups", "okta_network_zones", "filters"}
-    assert await tried(ANALYSTS) == {"okta_groups", "filters"}
-    assert await tried(ZONERS) == {"okta_network_zones", "filters"}
-    assert await tried(NOBODY) == {"filters"}  # as the resource: every authenticated caller
+    assert "okta://guide/" not in plain["okta_groups"].description
 
 
 def test_help_names_the_roles_field_limit(registry: Registry, okta: Okta) -> None:
@@ -559,13 +507,15 @@ def test_the_full_tool_list_fits_its_budget() -> None:
         "include_sensitive": ["*"],
         "search_attributes": ["*"],
     }
+    roles_doc = {"version": 1, "roles": {"all": everything}}
     tools = build(
         full,
         Okta(),
         scopes=every,
         roles={"all": everything},
         get_user=spec.operations["getUser"],
-        guides=RESOURCES,  # they add a line to each tool, as in `server.py`
+        # The shipped guides add a line to each tool, as in `server.py`.
+        guides=Resources(full, Engine(build_policy(roles_doc, full), full, every)).guides,
     )
     listed = tools.list_tools(who(READERS))
     assert len(listed) == len(full.domains) + 2
