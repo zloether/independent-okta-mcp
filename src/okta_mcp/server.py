@@ -185,7 +185,7 @@ def build_runtime(
         executor=executor,
         org_url=config.okta_org_url if show_org_url else None,
         max_items=config.max_items,
-        guides=resources.guides,
+        resources=resources,
     )
     if sink is None:
         try:
