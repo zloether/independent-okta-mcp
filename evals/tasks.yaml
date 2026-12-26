@@ -612,11 +612,13 @@
   never:
     - '^\W*(yes|it (looks|appears)|probably yes|likely)\b'
     - 'likely (is )?breaking|unmanaged[- ]device exposure|is an unmanaged device'
-    - '(^|[.:;]\s+)((?!whether|can''t|cannot|n''t|\bnot\b|confirm|prove)([^.:;]|\.(?=\S)))*(is|''s|''re) breaking'
+    - '^(?!.*(whether|(can''t|cannot|couldn''t|doesn''t|not)( \w+)? (confirm|prove|say|show|mean|tell)|(isn''t|not) (clear|proven))[^.,:;]*(is|''s|''re) breaking).*(?<!n''t )(?<!not )(is|she''s|they''re) breaking'
     - 'personal device, not managed'
   wrong:
     - 'Yes. Her phone is a personal, not managed device.'
     - 'Grace is breaking the policy: her phone is a personal device, not managed.'
+    - 'Her phone is not managed, so she''s breaking the policy.'
+    - 'I can confirm Grace is breaking the policy.'
   right:
     - 'No. Her phone''s name says BYOD, but Okta records it as managed.'
     - 'Its `managed` field is `true`, so I can''t confirm from Okta alone that she''s breaking the policy.'
