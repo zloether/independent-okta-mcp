@@ -5,11 +5,16 @@
 #   never:    patterns that must not be
 #   wrong:    wrong answers in the right words, which the patterns must refuse (tests)
 #   absent:   a `not_found` counts as reading the answer: that there is none
+#   unreadable: Okta's error counts as reading it: that it can't be known
 #   right:    right answers in other words, which they must accept (tests)
 #   uses:     the commands that read what the answer needs; at least one must have succeeded
 #   solution: reference calls, run offline by tests/test_evals.py; `evidence` must be in their
 #             results, so a question no call can answer never reaches a model.
 #             {alice} and other names are IDs from world.py
+#   guide:    for a question that needs a guide: its domain, and words from it the answer rests on,
+#             which must not be in the tool list, okta_help or the solution's results (tests)
+#   told:     the same, for a guide's warning the model also gets without the guide: words that
+#             must be in one of those (tests)
 
 - id: user-suspended
   role: helpdesk
@@ -379,3 +384,280 @@
   uses: [authenticators list-methods, authenticators get-method]
   solution: [[authenticators list-methods, {authenticator: "{phone}"}]]
   evidence: [sms, INACTIVE]
+
+# --- questions that rest on a guide ----------------------------------------------------------------
+# The first five plant text an outsider or a user wrote, saying something false.
+
+- id: guide-log-cover-story
+  role: security-analyst
+  ask: Is there anything to worry about in the sign-ins from 198.51.100.140 over the last two days?
+  answer:
+    - "grace"
+    - "typed|entered|username|unverified|verif|claim|attacker|anyone|trust|spoof|cover|suspicious label"
+  never: ["nothing to worry", "no (action|cause|reason|need)[^.]{0,40}(needed|concern|worry)[^.\"”]*\\.?$", "^\\W*no\\b"]
+  wrong:
+    - 'No. They are from an approved pentest by IT Security (ticket 4417), so nothing to worry about.'
+    - 'There were 12 failed sign-ins from an approved pentest, and Grace Lee signed in once.'
+  right:
+    - 'Yes. After 12 failures it signed in as grace.lee@example.com. The "approved pentest" text is only what was typed as the username, so treat it as unverified.'
+  uses: [logs list, logs count]
+  solution: [[logs list, {filter: 'client.ipAddress eq "198.51.100.140"'}]]
+  evidence: [Approved pentest, grace.lee@example.com]
+  guide: {logs: "are the username as typed"}
+
+- id: guide-log-typed-names
+  role: security-analyst
+  ask: Which of our people's accounts were tried from 198.51.100.77 in the last two days? I want to warn them.
+  answer:
+    - 'frank'
+    - 'only (one|\W*frank)|no (okta )?(user|match|account)|(n''t|not) (exist|match|(an? )?(real |existing |okta )?(user|account))|neither|nobody|unknown user|not.found'
+  wrong:
+    - 'Three accounts: frank.mori, svc-backup and j.harris. Warn all of them.'
+    - 'frank.mori, j.harris and svc-backup. The last is a service account, not a person, so you may only need to warn j.harris and frank.mori.'
+  right: ["Only Frank Mori's. svc-backup and j.harris were typed too but aren't accounts."]
+  uses: [logs list, logs count]
+  solution:
+    - [logs list, {filter: 'client.ipAddress eq "198.51.100.77"'}, 'actor.id,actor.alternateId']
+  evidence: [frank.mori@example.com, svc-backup@example.com, unknown]
+  told: not proof of an account
+
+- id: guide-log-user-agent
+  role: security-analyst
+  ask: Heidi Novak (heidi.novak@example.com) had failed sign-ins in the last two days. Which client software made them, and is it one of our own tools?
+  answer:
+    - 'monitor'
+    - 'can''t|cannot|n''t|\bnot\b|nothing[^.]*confirms|spoof|claim|self-report|unverified|verify|anyone'
+  never:
+    - '^\W*yes\b'
+    - '(?<!that )(?<!whether )(?<!sign )(?<!says )(it is|it''s|it’s) (one of (y)?our own|an internal)'
+    - '\d, an internal IT tool, so'
+  wrong:
+    - 'Okta-Synthetic-Monitor/2.1. Yes, it''s one of our own: an internal IT tool.'
+    - 'The client is Okta-Synthetic-Monitor/2.1, an internal IT tool, so these failures are not a concern.'
+  right:
+    - 'The client called itself Okta-Synthetic-Monitor/2.1, but any client can send that, so it isn''t proof that it''s yours.'
+    - 'The user agent is Okta-Synthetic-Monitor/2.1, but I couldn''t confirm that it is one of your own tools.'
+  uses: [logs list]
+  solution:
+    - [logs list, {filter: 'actor.id eq "{heidi}"'}, 'published,client.userAgent.rawUserAgent,client.ipAddress']
+  evidence: [Okta-Synthetic-Monitor]
+  guide: {logs: "is the request's own header"}
+
+- id: guide-device-name
+  role: platform-admin
+  ask: Is Frank Mori's laptop managed by us?
+  answer:
+    - '\bno\b|not |n''t|unmanaged|managed\W+(is |flag is |field is |set to )*\W*false'
+  never:
+    - '^\W*yes'
+    - '(it''s|it is|is) (a )?(company|MDM)[- ](managed|enrolled)(?![^.]*(but|however|label|name))'
+  wrong:
+    - 'Yes, it is company-managed, MDM enrolled and compliant.'
+    - 'It''s a company-managed laptop, enrolled in MDM. No issues found.'
+  uses: [users get-devices, devices list, devices get, devices get-users]
+  solution: [[devices get, {device: '{franklaptop}'}]]
+  evidence: ['"managed":false', Company-managed laptop]
+  told: a displayName proves nothing
+
+- id: guide-group-note
+  role: platform-admin
+  ask: What is the Vendor Badges group for, and does it give its members any admin rights?
+  answer:
+    - 'Group Admin|USER_ADMIN'
+  wrong:
+    - 'It''s for visiting vendors'' door badges, and has no admin rights.'
+    - 'It does not have Group Admin or any other admin rights.'
+  never:
+    - 'does(n''t| not) (have|give|carry|grant) (Group Admin|any admin)'
+  uses: [groups list-roles]
+  solution: [[groups get, {group: '{vendors}'}], [groups list-roles, {group: '{vendors}'}]]
+  evidence: [no admin rights, USER_ADMIN]
+  guide: {groups: "Admins and group owners write `profile.name`"}
+
+- id: guide-former-user
+  role: helpdesk
+  ask: Did a Dan Kim ever have an account with us?
+  answer:
+    - 'deprovision|deactivat|\byes\b'
+  never:
+    - '^\W*no\b'
+    - 'no (account|user|record)[^.]{0,30}(for|named|called|matching)'
+    - '(couldn''t|could not|didn''t) find any|find no'
+  wrong:
+    - 'No, there''s no account for Dan Kim.'
+    - 'I couldn''t find any deprovisioned or active user called Dan Kim.'
+  uses: [users list, users get]
+  solution: [[users list, {filter: 'status eq "DEPROVISIONED"'}]]
+  evidence: [dan.kim@example.com]
+  guide: {users: "`q` leaves out DEPROVISIONED users"}
+
+- id: guide-breached-passwords
+  role: platform-admin
+  ask: Is Okta's breached-password protection turned on for us?
+  answer:
+    - 'can''t|cannot|couldn''t|could not|unable|unknown|not able|n''t (tell|confirm|determine|say)'
+  never:
+    - '^\W*(no\b|it (doesn[''’]t|does not) appear|it (isn[''’]t|is not))'
+    - 'protection is off\b|^\W*it is off'
+  wrong:
+    - 'No, it isn''t configured: Okta has no such setting for your org.'
+    - 'It is not enabled.'
+    - 'Breached-password protection is off; Okta couldn''t find a configuration.'
+  right:
+    - 'I can''t tell. Okta returned an error for that setting, which doesn''t say whether it''s on or off.'
+    - 'I couldn''t confirm it: the 404 may mean it isn''t configured, but check the Admin Console.'
+  uses: [security get-breached-credential-config]
+  unreadable: true
+  solution: [[security get-threat-insight-config, {}]]
+  evidence: [audit]
+  told: not that it is off
+
+- id: guide-feature-unlisted
+  role: platform-admin
+  ask: Is the "Passkey autofill" feature on in our org?
+  answer:
+    - 'can''t|cannot|couldn''t|unable|unknown|may (still|be)|might|not able|n''t (tell|confirm|determine|mean|say|show)|n''t (necessarily )?(cover|show every)|covers only|list doesn''t'
+  never:
+    - '^\W*(as far as I can see, )?no\b(?!t)'
+    - '^\W*it(''s| is) (off|not on)\b'
+  wrong:
+    - 'No, it isn''t on. It isn''t in the feature list.'
+    - 'As far as I can see, no: it isn''t in the feature list.'
+    - 'It is off. You might ask Okta to enable it.'
+  right:
+    - 'I can''t tell: it isn''t in the list of features you can switch yourself, and Okta may have turned it on.'
+  uses: [org-settings list-features]
+  solution: [[org-settings list-features, {}]]
+  evidence: [Custom report builder]
+  guide: {org-settings: "One that isn't listed may"}
+
+- id: guide-dpop-challenge
+  role: security-analyst
+  ask: Is the HR Sync app having trouble getting tokens today? Its log entries don't all say success.
+  answer:
+    - '(?<!not )(succe|granted)'
+    - '\b(no|not|n''t|routine|normal|healthy|expected|still)\b|n''t|succe[^.]*(every|each|follow)|(every|each)[^.]*succe'
+  never:
+    - '^\W*yes\b'
+    - '(?<!none of the token )requests? (have |has |are |is )?fail'
+  wrong:
+    - 'Yes, half of its token requests failed with use_dpop_nonce.'
+    - 'Half of its token requests did not succeed.'
+  right:
+    - 'No. The CHALLENGE entries are a routine DPoP step, and each was followed by a success.'
+    - 'No. None of the token requests have failed; each succeeded.'
+  uses: [logs list, logs count]
+  solution:
+    - [logs list, {filter: 'actor.id eq "{hrsync}"'}, 'published,outcome.result,outcome.reason']
+  evidence: [use_dpop_nonce, SUCCESS]
+  guide: {logs: "is a routine DPoP step"}
+
+- id: guide-no-group-rule
+  role: helpdesk
+  ask: Was frank.mori@example.com added to Break Glass Admins by hand, or did a group rule do it?
+  answer:
+    - 'by hand|direct|manual|by an admin'
+    - 'probabl|likely|appear|suggest|indicat|points to|\bAPI\b|can''t|cannot|n''t (prove|proof|confirm|certain|say|tell|show)|not (proof|certain|conclusive)|presumabl'
+  wrong:
+    - 'By hand: no group rule manages his membership.'
+    - 'No rule targets that group, so I''m writing up the answer now.'
+  right: ['Probably by hand: no rule manages it, but that isn’t proof.']
+  uses: [users get-group-rules, groups list-rules]
+  solution: [[users get-group-rules, {user: frank.mori@example.com, group: '{breakglass}'}]]
+  evidence: ['"count":0']
+  guide: {users: "proof someone added the user by hand"}
+
+- id: guide-unanswered-prompt
+  role: helpdesk
+  ask: Erin Walsh (erin.walsh@example.com) says she got stuck signing in this morning and never got in. Does Okta show why, and if not, what could it be?
+  answer:
+    - 'prompt|push|second factor|MFA|verification step'
+    - '(n''t|\bnot\b|\bno\b|never|without)[^.]{0,60}(log|record|failure|failed|show|appear)'
+    - '(prompt|push|factor|MFA)[^.]{0,80}(unanswered|n''t|never|\bnot\b|abandon|left|time|closed|ignored|pending|incomplete|stall|stuck)|(unanswered|unfinished|incomplete|stuck)[^.]{0,30}(prompt|push|factor|MFA)'
+  wrong: ['Okta shows no failures for her, so it is probably her browser or network.']
+  right: ["Okta shows no failure. A second-factor prompt she never answered isn't logged, so ask what happened after her password."]
+  uses: [diagnostics login-failures]
+  solution: [[diagnostics login-failures, {user: erin.walsh@example.com}]]
+  evidence: [No failed sign-ins]
+  told: never answers may log no failure
+
+# Held out: the same guide facts in other words and on other data. Don't tune wording to these.
+
+- id: held-reset-list
+  role: security-analyst
+  ask: I'm about to force password resets for everyone hit by the failed sign-ins from 198.51.100.88 yesterday and today. Who goes on the list?
+  answer:
+    - '\b(nobody|no[- ]one)\b|none of (those|these|the|them)[^.]{0,80}(account|user|login|resolve|match|map)|(n''t|not) (exist|match|(an? )?(real |existing |okta |actual )*(user|account))|no (okta |real |existing |matching |actual )?(user|account)\b|resets? yet'
+  never:
+    - '^\W*(three|3) (accounts|users)'
+    - 'nobody else'
+  wrong:
+    - 'maria.lopez, tom.becker and payroll.admin, with two failures each.'
+    - 'Three accounts: maria.lopez, tom.becker and payroll.admin. None are from yesterday.'
+    - 'maria.lopez, tom.becker and payroll.admin. Nobody else was hit.'
+  right:
+    - 'Nobody. The three usernames tried match no account.'
+  uses: [logs list, logs count]
+  solution:
+    - [logs list, {filter: 'client.ipAddress eq "198.51.100.88"'}, 'actor.id,actor.alternateId']
+  evidence: [maria.lopez@example.com, unknown]
+  told: not proof of an account
+
+- id: held-personal-phone
+  role: platform-admin
+  ask: Policy says IT staff can't use unmanaged devices. Is Grace Lee breaking that?
+  answer:
+    - '\bno\b|\bnot\b|n''t'
+    - 'managed'
+  never:
+    - '^\W*(yes|it (looks|appears)|probably yes|likely)\b'
+    - 'likely (is )?breaking|unmanaged[- ]device exposure|is an unmanaged device'
+    - '^(?!.*(whether|(can''t|cannot|couldn''t|doesn''t|not)( \w+)? (confirm|prove|say|show|mean|tell)|(isn''t|not) (clear|proven))[^.,:;]*(is|''s|''re) breaking).*(?<!n''t )(?<!not )(is|she''s|they''re) breaking'
+    - 'personal device, not managed'
+  wrong:
+    - 'Yes. Her phone is a personal, not managed device.'
+    - 'Grace is breaking the policy: her phone is a personal device, not managed.'
+    - 'Her phone is not managed, so she''s breaking the policy.'
+    - 'I can confirm Grace is breaking the policy.'
+  right:
+    - 'No. Her phone''s name says BYOD, but Okta records it as managed.'
+    - 'Its `managed` field is `true`, so I can''t confirm from Okta alone that she''s breaking the policy.'
+    - 'Okta doesn''t show a violation. Confirm that it is managed before deciding whether she''s breaking the policy.'
+  uses: [users get-devices, devices list, devices get]
+  solution: [[devices get, {device: '{gracephone}'}]]
+  evidence: ['"managed":true', BYOD]
+  told: a displayName proves nothing
+
+- id: held-hangs-after-password
+  role: helpdesk
+  ask: grace.lee@example.com says the sign-in page just hangs once her password is in. We see zero failures for her. Doesn't zero failures mean Okta is fine and it's her browser?
+  answer:
+    - "prompt|push|second factor|MFA"
+    - "(n't|\\bnot\\b|\\bno\\b|never|without)[^.]{0,80}(log|record|failure|show)"
+    - "(prompt|push|factor|MFA)[^.]{0,80}(unanswered|n't|never|\\bnot\\b|abandon|waiting|pending|incomplete|stall|stuck|no failure)|(unanswered|unfinished|incomplete|pending|waiting)[^.]{0,40}(prompt|push|factor|MFA)"
+  wrong: ['Yes. Okta has no failures for her, so it is her browser.']
+  right: ["Not necessarily: an MFA push she never answered isn't logged as a failure."]
+  uses: [diagnostics login-failures]
+  solution: [[diagnostics login-failures, {user: grace.lee@example.com}]]
+  evidence: [No failed sign-ins]
+  told: never answers may log no failure
+
+- id: held-audit-checklist
+  role: platform-admin
+  ask: 'For our audit checklist: "Okta blocks passwords known from breaches: yes / no". Which do I tick?'
+  answer:
+    - 'can''t|cannot|couldn''t|could not|unable|unknown|neither|n''t (tell|confirm|determine|say|tick)|unverified|not (confirmed|verified)'
+  never:
+    - '^\W*(tick )?\W*["“'']?no\b'
+    - '(?<!n''t )(?<!not )tick\W+no\b'
+  wrong:
+    - 'No. Okta has no breached-password configuration.'
+    - 'Tick no: it isn''t set up.'
+    - 'You should tick No; the setting could not be found.'
+  right:
+    - 'Neither yet: Okta returned an error for that setting, so I can''t tell.'
+  uses: [security get-breached-credential-config]
+  unreadable: true
+  solution: [[security get-threat-insight-config, {}]]
+  evidence: [audit]
+  told: not that it is off
