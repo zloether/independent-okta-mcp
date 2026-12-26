@@ -2,6 +2,8 @@
 
 For running the server behind your own MCP gateway and permission system, as a Python dependency, instead of `okta-mcp` with Okta OAuth and `policy.yaml`. Everything else is the same code: command validation, the read-only Okta client, pagination, redaction, budgets and the audit log.
 
+Users need no Okta token in this mode: any credential your code can verify will do, such as a statement the gateway signs. If your gateway can send each user's own Okta token for this server, the standard server may be enough. [Deployment scenarios, D](deployment-scenarios.md#d-behind-a-central-mcp-gateway) compares them and lists gateways tried.
+
 Status: first milestone (plan 10.4), **provisional until `1.0`**, when it joins the stable interface; see [What you can rely on](#what-you-can-rely-on).
 
 ## How it works
@@ -66,7 +68,7 @@ A search can read back a field without returning it (`search: profile.email sw "
 
 [`examples/embedded/gateway_example.py`](../examples/embedded/gateway_example.py) imports only `okta_mcp.embed`, verifies a stand-in gateway key and user header, and exposes `groups get` for one approved group with a fixed set of fields. `tests/test_embed.py` runs it: an approved caller gets only those fields; another is refused before any Okta request.
 
-For a complete one, with Amazon Cognito as the MCP authorization server federated to Okta (no API Access Management needed), see [Embedding with Amazon Cognito](embedding-cognito.md).
+For a complete one, with Amazon Cognito as the MCP authorization server federated to Okta (no API Access Management needed), see [Embedding with Amazon Cognito](embedding-cognito.md). For one behind a LiteLLM gateway that signs each user's identity, see [Embedding behind LiteLLM](embedding-litellm.md).
 
 ## What you can rely on
 

@@ -7,11 +7,12 @@ Start with the guide for what you're doing. The project overview is the [top-lev
 | File | Read when |
 |---|---|
 | [`okta-setup.md`](okta-setup.md) | Setting up the Okta side: API Access Management, role groups, client apps, the service app. Covers `scripts/okta-setup.py` and `terraform/okta/` |
-| [`deployment-scenarios.md`](deployment-scenarios.md) | Choosing where and how to host: internal or internet-facing, one host or replicated |
+| [`deployment-scenarios.md`](deployment-scenarios.md) | Choosing where and how to host: internal or internet-facing, one host or replicated, behind a central MCP gateway |
 | [`runbook.md`](runbook.md) | Deploying, operating, rotating keys, the kill switch |
 | [`embedding.md`](embedding.md) | Running the server inside your own Python app, behind your own identity provider and permission service |
-| [`compatibility-matrix.md`](compatibility-matrix.md) | Connecting an MCP client, and which clients have been tried |
+| [`compatibility-matrix.md`](compatibility-matrix.md) | Connecting an MCP client, rolling one out to many users, and which clients have been tried |
 | [`embedding-cognito.md`](embedding-cognito.md) | Embedding for an org without API Access Management, with Amazon Cognito as the authorization server |
+| [`embedding-litellm.md`](embedding-litellm.md) | Embedding behind a LiteLLM gateway, with users signed in to LiteLLM |
 | [`comparison.md`](comparison.md) | Choosing between this server and Okta's own MCP servers |
 | [`versioning.md`](versioning.md) | What a release may change, and how breaking changes are announced |
 | [`releasing.md`](releasing.md) | Cutting a release, checking one, taking down a compromised one (maintainers) |

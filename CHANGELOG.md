@@ -4,6 +4,14 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+### Added
+
+- A reference embedder for running behind a LiteLLM gateway, with users signed in to LiteLLM and no Okta user token: [`docs/embedding-litellm.md`](docs/embedding-litellm.md) and [`examples/litellm/`](examples/litellm/). It imports only `okta_mcp.embed`.
+
+### Changed
+
+- The Cognito example (`examples/cognito/cognito_example.py`) no longer refuses valid users when: a key fetch from Cognito is slow (it could also repeat on every request); the first fetch fails (they waited a minute); one key in the list is malformed; or their login has a stray space or other bad character. It also stops trusting its keys when Cognito publishes an empty key list. If you copied it, copy all of `CognitoVerifier`, the new `display` function and the constants at the top again.
+
 ## 0.7.0 - 2026-12-24
 
 No breaking change: a policy, configuration or client that works with `0.6.0` works unchanged.

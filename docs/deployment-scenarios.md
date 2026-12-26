@@ -21,6 +21,10 @@ Rules of thumb:
 - **Start with A if you can.** Keeping the endpoint off the internet removes the largest class of risk (unauthenticated traffic and probing) at no cost. It works when every user runs a local MCP client, such as Claude Code, and can reach the network.
 - **You need B or C if anyone uses a hosted client.** A client that runs in its vendor's cloud connects from the vendor's network, not the user's. Narrow B or C to that vendor's published egress ranges where it publishes them. [`compatibility-matrix.md`](compatibility-matrix.md) lists which clients have been tried.
 - **Choose C when an outage would page someone.** Not for load: one process is enough for most teams (see [Capacity](#capacity)).
+- **If your company runs MCP servers behind a central gateway, read [D](#d-behind-a-central-mcp-gateway) as well.** It changes who reaches the server and how users are identified, not where it runs: host it as A, B or C.
+- **One deployment per Okta org.** A server reads one org (`OKTA_ORG_URL`). For production and preview, or an acquired company's org, run one each, with its own hostname, authorization server, service app, keys and policy, and give users' clients a name that says which org it is (`okta-prod`, `okta-preview`).
+
+To give the server to every user's client from one place, see [Rolling out to many users](compatibility-matrix.md#rolling-out-to-many-users).
 
 ## Every scenario
 
@@ -148,6 +152,84 @@ spec:
             secretName: okta-mcp-secrets   # keys: cursor_key, okta_private_key (and audit_hash_key)
             defaultMode: 0440
 ```
+
+## D. Behind a central MCP gateway
+
+> **Pass-through and embedded mode were run locally with two gateways** on 2026-12-26 ([results](#gateways-tried)), with test credentials and a mocked Okta: no browser sign-in, real client or real org. The rest of this section follows from the server's token checks ([design §8.5](design/mcp-server.md#85-token-validation-every-request)) and hasn't been run. Try your gateway with two test users in different roles before rollout ([checks](#check-it-before-rollout)). If you run one, an issue with the result is welcome.
+
+Start from what your approved gateway can send: most can be made to fit. The role, the per-user limit and the audit log's `uid` all come from the credential this server receives, so **each user's calls should carry something that identifies that user.**
+
+| The gateway can send | Use |
+|---|---|
+| The token the user's client got from Okta for this server, unchanged | The standard server: [pass-through](#pass-through) |
+| A token it got from Okta itself, by signing in each user separately | The standard server: [per-user sign-in at the gateway](#per-user-sign-in-at-the-gateway) |
+| Anything else that proves who the user is: a statement the gateway signs, a token from your company's identity provider, a key per user | [Embedded mode](#embedded-mode-behind-a-gateway) |
+| Only one credential for all users | Either, for access everyone may have: [one shared identity](#one-shared-identity) |
+
+A gateway that exchanges the user's token for a new one can use the standard server only if the new token passes every check in design §8.5, with the user's own `uid` and `groups`. Whether Okta's token exchange gives that hasn't been checked.
+
+### Pass-through
+
+The client signs in to Okta as it would without the gateway, so the gateway's address must be the one the client and the token know.
+
+- **Simplest: give this server its own hostname on the gateway**, and set `MCP_PUBLIC_URL` (and the setup tools' `mcp_public_url`) to it: `https://okta-mcp.example.com/mcp`. The gateway then forwards everything unchanged, including `Authorization`, the 401 with its `WWW-Authenticate` header, and the two `/.well-known/oauth-protected-resource` paths.
+- **Under a path** (`https://gateway.example.com/okta/mcp`), this server can't describe itself: `MCP_PUBLIC_URL`'s path must be `/mcp`, and clients expect the metadata's `resource` to match the URL they connect to. It works if the gateway answers the 401 and serves the metadata itself, with its own URL as `resource`. Set `MCP_AUDIENCE` to that URL, `MCP_PUBLIC_URL` to the server's own name as an `https://<host>/mcp` URL (required even if the gateway connects over plain `http`: here it only fills the server's own metadata and 401, which clients never see), and the authorization server's audience in Okta to the gateway's URL. The setup tools only make an audience ending in `/mcp` at the root of a host: after you change it by hand, the script reports the authorization server as `manual` and stops there, and Terraform needs `audiences` changed in `terraform/okta/main.tf`.
+- `MCP_ALLOWED_CLIENT_IDS` lists the users' MCP clients, as without a gateway. The server can't tell a call through the gateway from a direct one, so only the network can stop users going around it.
+
+### Per-user sign-in at the gateway
+
+The gateway is the OAuth client: each user connects once, in the browser, and the gateway keeps that user's token.
+
+- **Register the gateway as a client app** with its callback URL. `clients:` in the setup tools covers a public client using PKCE. A gateway that needs a client secret needs an app made by hand, assigned to the role groups and added to the authorization server's access policy: the setup tools create only public clients, and the script refuses to use any other kind. With Terraform, add its client ID to `client_whitelist` in `terraform/okta/main.tf` rather than in the console: the next `apply` removes a client added there, and then nobody can sign in through the gateway.
+- **Set `MCP_ALLOWED_CLIENT_IDS` to the gateway's client ID alone** to refuse tokens issued to any other client. The audit log's `client_id` then always names the gateway, so which client the user had is only in the gateway's logs.
+- **The gateway now holds every user's token**, and under [option B](okta-setup.md#refresh-tokens-option-a-or-b) their refresh tokens: protect it like the service key. Under option A, users reconnect each time the access token expires.
+
+### Embedded mode behind a gateway
+
+In [embedded mode](embedding.md) users need no Okta token, Okta sign-in or API Access Management: your code verifies whatever the gateway sends and names the caller, and your permission code decides each call. (The server's own calls to Okta still use the service app.) It is a small Python app you build and run, not the published image.
+
+- **Verify, don't trust.** Check a signature, issuer, audience and expiry, or look the key up. A plain header naming the user is only as good as the network rule that stops anyone but the gateway from sending it.
+- **Identify people by a stable ID** (`Caller.id`), and refuse any ID you don't know. Gateways may fill in a fallback for a caller they can't name, such as a key with no user, and everyone behind it would share one identity.
+- **Clients that sign in through OAuth** need your app to serve the metadata and point its 401 there, at the gateway's URL for this server. [`examples/cognito/`](../examples/cognito/) does this for a gateway that gives the server its own hostname (`https://<host>/mcp`); under a path, change its URL check, metadata paths and 401 to match. Clients that sign in to the gateway itself don't need it.
+
+### One shared identity
+
+Some gateways connect once and use that connection for everyone. The server then sees one user: everyone gets that identity's role, whatever their own groups, they share one rate limit, and the audit log can't say who made a call. It can't detect this, since the token is valid.
+
+If that is all your gateway can do, connect it as a dedicated account whose role holds only what every user of the gateway may read, never as an administrator, and rely on the gateway's own log for who made each call. First check whether it can also send who the user is, even in a second header: then embedded mode gives each person their own access. With the standard server the account must be an Okta user; a client-credentials token has no user ID and gets 401.
+
+### Whichever way
+
+- **Only the gateway should reach the server**, by network rule. Everything in [Every scenario](#every-scenario) still applies, the timeouts included.
+- **The gateway must not share cached results or tool lists between users.** Both depend on the caller; the server marks its tool lists private to them.
+- **Check what the gateway logs.** Results hold Okta data and requests hold bearer tokens. This server logs neither.
+- **An `Origin` header is refused** (403) unless it is in `MCP_ALLOWED_ORIGINS`. Have the gateway drop it, or list it.
+- **Keep the policy here.** Gateway rules can narrow what a user reaches, but `policy.yaml` still decides each call, and the server's audit log is still the record of who read what.
+
+### Gateways tried
+
+Two users in different roles, one after the other and then 20 sessions at once, through each gateway to this server (`0.7.0`). In every setup below each user got only their own identity, role and tools, the audit log had the right ID, and bad credentials got no Okta data. What differs is what each needs.
+
+| Gateway | Gateway's setup | This server | What it needs |
+|---|---|---|---|
+| agentgateway 1.8.1 | Own hostname, as a plain HTTP proxy or with an MCP target, no gateway authentication | Standard | Nothing more |
+| agentgateway 1.8.1 | Under a path: `mcpAuthentication` with the authorization server's issuer, keys and the gateway's URL as audience and `resource`, plus `backendAuth: passthrough` | Standard | `MCP_AUDIENCE` set to the gateway's URL (see [pass-through](#pass-through)). Set `jwks` yourself: its docs say it derives the wrong URL for Okta |
+| LiteLLM 1.115.1 | [JWT signer](https://docs.litellm.ai/docs/mcp_zero_trust), users signed in to LiteLLM with their own keys | Embedded | [Embedding behind LiteLLM](embedding-litellm.md) has the code and the setup. Give every key a user, and set LiteLLM's signing key yourself. The server's guides (MCP resources) can't be read: LiteLLM doesn't sign those requests |
+| LiteLLM 1.115.1 | `auth_type: true_passthrough`, each user sending a company credential of their own | Embedded | The credential must stay the same for a session: LiteLLM ties the session to it, and answers 403 to a new one until the client starts another session |
+| LiteLLM 1.115.1 | `auth_type: oauth_delegate` | Standard | Clients also send a LiteLLM key in `x-litellm-api-key`. At `/mcp/<name>` the metadata's `resource` is the parent `/mcp`, which the MCP Python SDK accepts; check your client |
+| LiteLLM 1.115.1 | `auth_type: true_passthrough`, with Okta tokens | Standard | A new session after each token refresh, for the reason above. Clients must be told Okta's authorization server directly: the server's 401 points to metadata for `/mcp`, where LiteLLM names itself. Embedded mode can point it to the right path |
+
+All the LiteLLM setups speak MCP 2025-11-25 and older. With both pass-through types, a tool call with an expired token returns a tool error, not a 401, so a client may not sign in again until it lists tools. LiteLLM refuses internal addresses for OAuth discovery unless they are in `user_url_allowed_hosts`.
+
+### Check it before rollout
+
+With two test users in different roles, connected through the gateway one after the other, then at the same time:
+
+1. `okta_status` shows each user their own name and role, and each user's client lists only their role's tools.
+2. The audit log has each user's own `uid` on their calls.
+3. A command only one role allows is refused for the other user.
+4. Take one user out of their role group: once their access token expires, their calls are refused.
+5. From a user's machine, the server's own address doesn't answer.
 
 ## Capacity
 

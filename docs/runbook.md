@@ -288,9 +288,17 @@ Results are Okta data, and some of it is controlled by outsiders. For example, f
 
 That drops `actor.displayName`, `client.userAgent`, `debugContext` and `displayMessage`. It keeps `actor.alternateId`, which is attacker-chosen on a failed sign-in but needed to see who was targeted; leave it out too if the role only needs counts and IDs. Under a limit the role can still `filter` the System Log on the fields the limit returns, but not on others; elsewhere it can't use `q` or a filter the registry marks as reviewed (such as `groups list`'s), and `okta_help` shows the limit. A limit is per command: if the role is also allowed `diagnostics login-failures`, which reads the same events, give that command an entry too or don't allow it. A composite command's result fields can change in a minor release ([versioning](versioning.md#composite-command-results)), so after an upgrade check a `diagnostics` entry against the changelog's **Changed**. A limit hides values, it doesn't keep them secret: plain arguments such as `type` or `status` filters still select on fields it may hide. For `logs count` and `logs timeline` the limit on `logs list` holds by itself: they can't count by, match on or show an event field it hides, and `logs timeline` is refused unless it returns `actor.id`, `target.id` and `published` (its `leave_out_token_grants` also needs `eventType` and `outcome.result`). An entry of their own narrows them further, and names event fields too. A role that denies `logs list` denies both as well. In the same way, a limit on or a `deny` of `policies get`, `get-rules` or `get-rule` holds for the history and branch commands that return the same data. It doesn't hold for `policies list`, which returns the same policies as `get` (all fields with `select: "*"`): limit or deny both. Likewise `get-rules` and `get-rule`, which return the same rules.
 
-### 3.6 Without a container: install from a release
+<a id="36-without-a-container-install-from-a-release"></a>
 
-The image is the supported way to run the server. To install the package yourself (to build your own image, or on a host without Docker), use a release's assets, never a bare `pip install`: the wheel's dependency metadata holds version ranges, so a plain `pip install independent-okta-mcp` resolves whatever versions are newest that day, not the ones CI tested. That is **not supported for production**. Each release carries `requirements.lock` (every dependency pinned with its hashes, exported from `uv.lock`), the wheel and sdist, and `SHA256SUMS`.
+### 3.6 Build your own image, or install without a container
+
+The published image is the supported way to run the server. To put it on your own base (an internal mirror or a hardened image), build this repo's `Dockerfile` from a release tag with `BASE_IMAGE`, rather than writing your own: it keeps the locked dependencies and the image's hardening. The base's requirements, and the tests to run on the result, are in [deployment scenarios](deployment-scenarios.md#every-scenario).
+
+```sh
+docker build --build-arg BASE_IMAGE=registry.example.com/python:3.12-slim@sha256:<digest> -t okta-mcp .
+```
+
+To install the package yourself (in your own Dockerfile, or on a host without Docker), use a release's assets, never a bare `pip install`: the wheel's dependency metadata holds version ranges, so a plain `pip install independent-okta-mcp` resolves whatever versions are newest that day, not the ones CI tested. That is **not supported for production**. Each release carries `requirements.lock` (every dependency pinned with its hashes, exported from `uv.lock`), the wheel and sdist, and `SHA256SUMS`.
 
 Set `VERSION` to the release, without the `v`. `--repo` alone accepts any workflow or branch in the repository; the other flags pin the attestation to the release run. Run `okta-mcp --check` with the server's environment set, including `MCP_ENV=production`: the image sets it, a package install doesn't, and without it the server runs in `development`, which accepts dev mode, an `OKTA_API_TOKEN` and `http` URLs. Python 3.12 or later:
 
@@ -312,7 +320,29 @@ python3.12 -m venv /opt/okta-mcp
 
 `--require-hashes` refuses any dependency whose file doesn't match the lock; `--no-deps` on both steps keeps pip from resolving anything the lock doesn't name. The wheel isn't in the lock (it's the release's own build), so it is checked by `SHA256SUMS` and its attestation instead. From a checkout of the release tag, `uv sync --frozen --no-dev` installs the same set from `uv.lock`.
 
-The container's hardening (read-only filesystem, no capabilities, uid 10001; design §11.4) doesn't come with a package install: run it as an unprivileged user, give that user read access only to the policy and key files, and put it behind the same proxy (§3.3).
+**The wheel from PyPI.** PyPI serves the same wheel file as the release, so a build that can reach PyPI (or a proxy of it) but not GitHub can pin it by hash. On a machine that can reach GitHub, run the download and both checks above, then write the pin and commit it with `requirements.lock`, which only the release carries:
+
+```sh
+echo "independent-okta-mcp==$VERSION --hash=sha256:$(sha256sum independent_okta_mcp-"$VERSION"-py3-none-any.whl | cut -d' ' -f1)" > wheel.txt
+```
+
+The build then needs only those two files:
+
+```sh
+pip install --require-hashes --no-deps -r requirements.lock
+pip install --require-hashes --no-deps -r wheel.txt
+```
+
+**In your own Dockerfile,** a package install brings none of what the published image sets up. At least:
+
+- Set `MCP_ENV=production` (above) and `MCP_HOST=0.0.0.0`: the default, `127.0.0.1`, can't be reached from outside the container.
+- Pin the base image by digest. Its updates and scanning are yours.
+- Run as an unprivileged user (the image uses uid 10001) that can't write to the installed package. Keep keys and the policy out of the image: mount them, readable by that user.
+- Run it with the settings in [`docker/compose.example.yaml`](../docker/compose.example.yaml): read-only root filesystem, all capabilities dropped, `no-new-privileges`.
+
+The [`Dockerfile`](../Dockerfile) also removes pip and the setuid bits, and has a health check to copy.
+
+**On a host,** the container's hardening (read-only filesystem, no capabilities, uid 10001; design §11.4) doesn't come with a package install: run it as an unprivileged user, give that user read access only to the policy and key files, and put it behind the same proxy (§3.3).
 
 ## 4. Operate
 
