@@ -9,7 +9,7 @@ Rules for agents working in this repo. Loaded every session: keep it to what eve
 | File | Read when |
 |---|---|
 | [`docs/implementation-plan.md`](docs/implementation-plan.md) | Starting or finishing a step: its status, checklist, Verify block and "How to work a step" |
-| [`docs/decisions-log.md`](docs/decisions-log.md) | Before changing something a step decided (search `docs/decisions-log*` by step ID: older rows are archived by release); append a row for every decision and review outcome |
+| [`docs/decisions-log.md`](docs/decisions-log.md) | Before changing something a step decided (search `docs/decisions-log*` by step ID: older rows are archived by release); append a row only for what its header says to log |
 | [`docs/design/mcp-server.md`](docs/design/mcp-server.md) | Only the § refs the step names; update it in the same PR if the step changes the design |
 | [`docs/embedding.md`](docs/embedding.md), [`docs/embedding-cognito.md`](docs/embedding-cognito.md), [`docs/embedding-litellm.md`](docs/embedding-litellm.md) | Changing `okta_mcp.embed` or anything it relies on, or `examples/` (human docs: update them with it) |
 | [`docs/releasing.md`](docs/releasing.md) | Cutting a release or pinning its image; changing `release.yml`, `scripts/release-verify.py` or the release steps (human doc: update it with them) |
@@ -20,7 +20,7 @@ Rules for agents working in this repo. Loaded every session: keep it to what eve
 
 ## Working a step
 
-Follow the plan's "How to work a step": tests first, update the plan's status and the decisions log. Every change gets **`/code-review`** before a PR is opened (or, on a branch with one, before it's called done); fix the findings or log why not, then re-run the checks. A change to a trust boundary (below) also gets **`/security-review`**; neither replaces the other. Re-run both on fix commits that touch a trust boundary. Log each review's outcome.
+Follow the plan's "How to work a step": tests first, update the plan's status, log decisions worth keeping. Every change gets **`/code-review`** before a PR is opened (or, on a branch with one, before it's called done); fix the findings or say why not, then re-run the checks. A change to a trust boundary (below) also gets **`/security-review`**; neither replaces the other. Re-run both on fix commits that touch a trust boundary. Review outcomes go in the pull request description, not the decisions log; only a declined finding or accepted risk gets a log row.
 
 Never start `live.yml` by hand unless the task needs it: it shares the CI org's rate limit, and its sign-in job locks the test user for 15 minutes.
 

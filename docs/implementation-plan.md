@@ -11,8 +11,8 @@ Companion to [`design/mcp-server.md`](design/mcp-server.md) (r5). The design say
    ```
    uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest
    ```
-5. Run `/code-review` before opening a PR, on every step; fix the findings or record why not. Steps marked **🔒 trust boundary** (design §12.2) must also pass `/security-review` before merge. Neither replaces the other. Both outcomes go in the [decisions log](decisions-log.md).
-6. Record anything learned that changes later steps in the [decisions log](decisions-log.md). Resolve **Open questions** when their blocking step arrives.
+5. Run `/code-review` before opening a PR, on every step; fix the findings or say why not. Steps marked **🔒 trust boundary** (design §12.2) must also pass `/security-review` before merge. Neither replaces the other. Both outcomes go in the pull request description; a declined finding or accepted risk also gets a [decisions log](decisions-log.md) row.
+6. Record decisions, and anything learned that changes later steps, in the [decisions log](decisions-log.md). Resolve **Open questions** when their blocking step arrives.
 7. Update the step's status in the table below.
 
 Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
