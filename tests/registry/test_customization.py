@@ -132,6 +132,13 @@ def test_a_page_leaves_out_its_html_by_default(commands: dict[str, Command], nam
     assert "<html>" not in json.dumps(render(body, load_scrub(), links=False, cols=view))
 
 
+def test_the_default_view_and_caveat_say_what_is_missing(commands: dict[str, Command]) -> None:
+    view = commands["get-sign-in-page"].entry.view
+    assert view is not None
+    assert {"widgetConfiguration", "widgetCustomizations"} <= set(view)
+    assert "verif" in (commands["list-domains"].entry.caveat or "")
+
+
 def test_a_token_pasted_in_a_template_link_is_redacted() -> None:
     """With what follows it, up to a space (the guide says so): design §9.2 over-redacts."""
     body = {"body": '<a href="https://app.example.com/start?token=s3cr3t">Start</a> now'}

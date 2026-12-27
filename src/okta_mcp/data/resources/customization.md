@@ -13,7 +13,7 @@ All commands are normal, none are sensitive. Most take a `brand` ID from
 - **Look:** `okta_customization list-themes` and `okta_customization get-theme` return colors, logo,
   favicon and which hosted pages use the theme.
 - **Pages:** `okta_customization get-sign-in-page` and `okta_customization get-error-page` return the
-  live custom page's settings. Add `select: "pageContent"` for its HTML.
+  live custom page's settings, for sign-in the widget's too. Use `select: "pageContent"` for the HTML.
   `okta_customization get-sign-out-page` says where users land after signing out.
   `okta_customization list-widget-versions` lists the Sign-In Widget versions a page can use.
 - **Well-known files:** `okta_customization get-well-known` returns the brand's own content for one
@@ -29,6 +29,8 @@ All commands are normal, none are sensitive. Most take a `brand` ID from
 
 ## Reading results
 
+- `list-domains` lists verified custom domains, per Okta's docs. One that isn't there may still be
+  waiting for verification.
 - A domain with `validationStatus` `NOT_STARTED`, `IN_PROGRESS`, `POLLING` or `ERROR` isn't set up
   yet: compare the DNS records in `get-domain` or `get-email-domain` with what is published.
 - `certificateSourceType` `OKTA_MANAGED` means Okta renews the certificate. `MANUAL` means an admin

@@ -46,7 +46,7 @@ commands:
     summary: Custom sign-in page (pageContent)
     args:
       brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
-    view: [widgetVersion, widgetCustomizations, contentSecurityPolicySetting]
+    view: [widgetVersion, widgetConfiguration, widgetCustomizations, contentSecurityPolicySetting]
     data_classes: [org-config]
 
   get-error-page:
@@ -135,7 +135,11 @@ commands:
 
   list-domains:
     operation: listCustomDomains
-    summary: Custom domains of the org
+    summary: Verified custom domains
+    # The spec's words for this operation; not checked live (plan 5.10).
+    caveat: >-
+      Okta documents this as listing verified custom domains only: one missing here may still be
+      waiting for verification
     items_key: domains
     view: [id, domain, brandId, validationStatus, certificateSourceType, publicCertificate.expiration]
     data_classes: [org-config]
