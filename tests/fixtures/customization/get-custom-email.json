@@ -1,0 +1,49 @@
+{
+  "source": "generated",
+  "operation": "getEmailCustomization",
+  "body": {
+    "language": "en",
+    "isDefault": true,
+    "subject": "Welcome to ${org.name}!",
+    "body": "<!DOCTYPE html><html><body><p>Hello, ${user.profile.firstName}. Click <a href=\"${activationLink}\">here</a> to activate your account.</body></html>",
+    "id": "oel11u6DqUiMbQkpl0g4",
+    "created": "2021-11-09T20:38:10.000Z",
+    "lastUpdated": "2021-11-11T20:38:10.000Z",
+    "_links": {
+      "self": {
+        "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation/customizations/oel11u6DqUiMbQkpl0g4",
+        "hints": {
+          "allow": [
+            "GET",
+            "PUT",
+            "DELETE"
+          ]
+        }
+      },
+      "template": {
+        "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation",
+        "hints": {
+          "allow": [
+            "GET"
+          ]
+        }
+      },
+      "preview": {
+        "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation/customizations/oel11u6DqUiMbQkpl0g4/preview",
+        "hints": {
+          "allow": [
+            "GET"
+          ]
+        }
+      },
+      "test": {
+        "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation/test",
+        "hints": {
+          "allow": [
+            "POST"
+          ]
+        }
+      }
+    }
+  }
+}

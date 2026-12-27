@@ -714,6 +714,24 @@ class World:
                     ],
                 }
             ],
+            "domains": {
+                "domains": [
+                    {
+                        "id": oid("OcD", "login"),
+                        "domain": "login.example.com",
+                        "certificateSourceType": "OKTA_MANAGED",
+                        "validationStatus": "COMPLETED",
+                        "publicCertificate": {"expiration": self.ahead(days=60)},
+                    },
+                    {
+                        "id": oid("OcD", "partners"),
+                        "domain": "partners.example.com",
+                        "certificateSourceType": "MANUAL",
+                        "validationStatus": "COMPLETED",
+                        "publicCertificate": {"expiration": self.ahead(days=20)},
+                    },
+                ]
+            },
             "trustedOrigins": [
                 {
                     "id": oid("tos", "portal"),

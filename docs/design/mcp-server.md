@@ -79,9 +79,9 @@ A self-hosted, read-only [MCP](https://modelcontextprotocol.io) server that expo
 
 | Topic | Decision |
 |---|---|
-| Functional scope | Read-only coverage of the Okta Management API GET surface that admins use, grouped into **25 domains** (taxonomy borrowed from okta-skills, minus ai-agents) plus `diagnostics` for composite commands (**26**). v1 ships all single-endpoint commands and one composite, `diagnostics login-failures`; other composites (log analysis, batch fan-out) are added after v1 on demand (§5.6). |
+| Functional scope | Read-only coverage of the Okta Management API GET surface that admins use, grouped into **26 domains** (taxonomy borrowed from okta-skills, minus ai-agents) plus `diagnostics` for composite commands (**27**). v1 ships all single-endpoint commands and one composite, `diagnostics login-failures`; other composites (log analysis, batch fan-out) are added after v1 on demand (§5.6). |
 | Source of truth | A **declarative command registry** in this repo, validated against a **pinned Okta OpenAPI spec** vendored in this repo. |
-| Tool surface | **One MCP tool per domain** (26) with a `command` enum, plus `okta_help` and `okta_status` (28 total). Per-user filtering rewrites the enum so users only see commands they may call. |
+| Tool surface | **One MCP tool per domain** (27) with a `command` enum, plus `okta_help` and `okta_status` (29 total). Per-user filtering rewrites the enum so users only see commands they may call. |
 | Runtime | Python ≥3.12, fully async (`anyio`, `httpx2`), official MCP Python SDK v2. |
 | Transport | Streamable HTTP, **stateless**, behind a TLS-terminating reverse proxy. stdio for local development only. |
 | User authentication | MCP server is an OAuth 2.1 **resource server only**. Okta (dedicated custom authorization server) is the AS. v1 entry path: browser auth-code + PKCE. Okta Cross App Access / ID-JAG is future work (§8.4). |
@@ -97,7 +97,7 @@ A self-hosted, read-only [MCP](https://modelcontextprotocol.io) server that expo
 ### Goals
 
 1. Coverage: every admin-relevant Okta read endpoint in the 23 API domains is reachable via MCP, subject to policy.
-2. Small, model-friendly tool surface (26 tools, not one per endpoint).
+2. Small, model-friendly tool surface (27 tools, not one per endpoint).
 3. Least privilege for humans: a help-desk user cannot call log/IAM/secret-bearing commands unless a role grants them.
 4. Self-hostable as one container; secrets supplied by the container runtime.
 5. Compatible with standards-based MCP clients (RFC 9728 and OIDC discovery, PKCE, resource indicators).
@@ -239,7 +239,7 @@ The paths below `src/okta_mcp/data/` are abbreviated as `specs/`, `registry/`, `
 
 ### 5.1 One tool per domain
 
-Tool name = `okta_<domain>`: `okta_users`, `okta_groups`, `okta_apps`, `okta_policies`, `okta_devices`, `okta_network_zones`, `okta_device_assurance`, `okta_device_posture`, `okta_logs`, `okta_api_tokens`, `okta_sessions`, `okta_iam`, `okta_authenticators`, `okta_behaviors`, `okta_authorization_servers`, `okta_identity_providers`, `okta_schemas`, `okta_security`, `okta_attack_protection`, `okta_device_integrations`, `okta_org_settings`, `okta_realms`, `okta_oauth_client_roles`, `okta_hooks`, `okta_agent_pools` (**25**), `okta_diagnostics` (composite commands, §5.6), plus:
+Tool name = `okta_<domain>`: `okta_users`, `okta_groups`, `okta_apps`, `okta_policies`, `okta_devices`, `okta_network_zones`, `okta_device_assurance`, `okta_device_posture`, `okta_logs`, `okta_api_tokens`, `okta_sessions`, `okta_iam`, `okta_authenticators`, `okta_behaviors`, `okta_authorization_servers`, `okta_identity_providers`, `okta_schemas`, `okta_security`, `okta_attack_protection`, `okta_device_integrations`, `okta_org_settings`, `okta_realms`, `okta_oauth_client_roles`, `okta_hooks`, `okta_agent_pools`, `okta_customization` (**26**), `okta_diagnostics` (composite commands, §5.6), plus:
 
 - `okta_help` — compact text help (every argument and constraint, the default view) for one command the caller may use (§5.3).
 - `okta_status` — the Okta org the server reads (`org_url`, the configured `OKTA_ORG_URL`; embedded mode's `build_app(show_org_url=False)` leaves it out), the caller's effective roles/domains and, for commands their role permits but the server cannot execute, why (e.g. service app lacks a scope). No data about other users.
@@ -1047,7 +1047,7 @@ Future work: Path B (XAA), more composite commands (§5.6), per-bucket 429 handl
 | **Generate tools mechanically from the whole OpenAPI spec** | Fast coverage, but ~290 GET ops with no domain grouping, classification or gotcha handling; the registry approach uses the spec for mechanics and humans for classification. |
 | **Fork Okta's open-source `okta-mcp-server`** | A different goal: this design wants a read-only server with per-user, group-driven authorization over one shared credential, generated from the spec. Not evaluated in depth. Ideas borrowed: scope-aware pruning, cursor pagination, status tool. |
 | One MCP tool per command (~250) | Context cost and tool-selection accuracy collapse. |
-| Discovery meta-tools (`search_operations`/`call_operation`) | Weaker model reliability, awkward per-tool authorization. Revisit if 26 tools is too many for some clients. |
+| Discovery meta-tools (`search_operations`/`call_operation`) | Weaker model reliability, awkward per-tool authorization. Revisit if 27 tools is too many for some clients. |
 | Per-user delegated Okta tokens | Strongest least-privilege and native attribution, but requires every user to hold Okta admin roles. Candidate hybrid for sensitive domains later. |
 | Embedded authorization server | Makes us a token issuer; only if Okta cannot be the resource AS. |
 | Synchronous `requests` + threads | r2's model; async gives real cancellation and simpler context propagation. |

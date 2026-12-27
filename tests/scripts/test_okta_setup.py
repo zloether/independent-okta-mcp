@@ -366,6 +366,11 @@ UNVERIFIED_SCOPES = {
     "okta.deviceIntegrations.read",
     # Added 2026-12-22 (plan 5.8), not offered by the deploy org.
     "okta.breachedCredentialProtection.read",
+    # Added 2026-12-27 (plan 5.10), not run on any org yet.
+    "okta.brands.read",
+    "okta.templates.read",
+    "okta.domains.read",
+    "okta.emailDomains.read",
 }
 
 

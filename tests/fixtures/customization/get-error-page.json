@@ -1,0 +1,14 @@
+{
+  "source": "generated",
+  "operation": "getCustomizedErrorPage",
+  "body": {
+    "pageContent": "pageContent",
+    "contentSecurityPolicySetting": {
+      "mode": "enforced",
+      "reportUri": "reportUri",
+      "srcList": [
+        "srcList"
+      ]
+    }
+  }
+}

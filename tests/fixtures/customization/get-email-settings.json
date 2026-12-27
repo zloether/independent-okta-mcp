@@ -1,0 +1,26 @@
+{
+  "source": "generated",
+  "operation": "getEmailSettings",
+  "body": {
+    "recipients": "ALL_USERS",
+    "_links": {
+      "self": {
+        "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation/settings",
+        "hints": {
+          "allow": [
+            "GET",
+            "PUT"
+          ]
+        }
+      },
+      "template": {
+        "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation",
+        "hints": {
+          "allow": [
+            "GET"
+          ]
+        }
+      }
+    }
+  }
+}

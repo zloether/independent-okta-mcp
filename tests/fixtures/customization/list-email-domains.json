@@ -1,0 +1,36 @@
+{
+  "source": "generated",
+  "operation": "listEmailDomains",
+  "body": [
+    {
+      "id": "OeD114iNkrcN6aR680g4",
+      "validationStatus": "NOT_STARTED",
+      "displayName": "Admin",
+      "userName": "admin",
+      "domain": "example.com",
+      "validationSubdomain": "mail",
+      "dnsValidationRecords": [
+        {
+          "recordType": "TXT",
+          "fqdn": "_oktaverification.example.com",
+          "verificationValue": "759080212bda43e3bc825a7d73b4bb64"
+        },
+        {
+          "recordType": "CNAME",
+          "fqdn": "mail.example.com",
+          "verificationValue": "u22224444.wl024.sendgrid.net"
+        },
+        {
+          "recordType": "CNAME",
+          "fqdn": "t02._domainkey.example.com",
+          "verificationValue": "t02.domainkey.u22224444.wl024.sendgrid.net"
+        },
+        {
+          "recordType": "CNAME",
+          "fqdn": "t022._domainkey.example.com",
+          "verificationValue": "t02.domainkey.u22224444.wl024.sendgrid.net"
+        }
+      ]
+    }
+  ]
+}

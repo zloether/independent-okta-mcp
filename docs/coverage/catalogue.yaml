@@ -296,6 +296,84 @@ domains:
       operations: [getBehaviorDetectionRule]
       kind: simple
       paginate: none
+  customization:
+    list-brands:
+      operations: [listBrands]
+      kind: simple
+      paginate: link
+    get-brand:
+      operations: [getBrand]
+      kind: simple
+      paginate: none
+    list-themes:
+      operations: [listBrandThemes]
+      kind: simple
+      paginate: none
+    get-theme:
+      operations: [getBrandTheme]
+      kind: simple
+      paginate: none
+    get-sign-in-page:
+      operations: [getCustomizedSignInPage]
+      kind: simple
+      paginate: none
+    get-error-page:
+      operations: [getCustomizedErrorPage]
+      kind: simple
+      paginate: none
+    get-sign-out-page:
+      operations: [getSignOutPageSettings]
+      kind: simple
+      paginate: none
+    list-widget-versions:
+      operations: [listAllSignInWidgetVersions]
+      kind: simple
+      paginate: none
+    get-well-known:
+      operations: [getBrandWellKnownURI]
+      kind: simple
+      paginate: none
+    list-email-templates:
+      operations: [listEmailTemplates]
+      kind: simple
+      paginate: link
+    get-email-settings:
+      operations: [getEmailSettings]
+      kind: simple
+      paginate: none
+    list-custom-emails:
+      operations: [listEmailCustomizations]
+      kind: simple
+      paginate: link
+    get-custom-email:
+      operations: [getEmailCustomization]
+      kind: simple
+      paginate: none
+    list-sms-templates:
+      operations: [listSmsTemplates]
+      kind: simple
+      paginate: none
+    get-sms-template:
+      operations: [getSmsTemplate]
+      kind: simple
+      paginate: none
+    list-domains:
+      operations: [listCustomDomains]
+      kind: simple
+      paginate: none
+      items_key: domains
+    get-domain:
+      operations: [getCustomDomain]
+      kind: simple
+      paginate: none
+    list-email-domains:
+      operations: [listEmailDomains]
+      kind: simple
+      paginate: none
+    get-email-domain:
+      operations: [getEmailDomain]
+      kind: simple
+      paginate: none
   device-assurance:
     list:
       operations: [listDeviceAssurancePolicies]

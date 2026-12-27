@@ -4,8 +4,14 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
+**Roles with `"*": ["*"]` gain a domain on upgrade**, once you grant its scopes: `customization`, below.
+
 ### Added
 
+- `customization`, a new domain (19 normal commands): brands, themes, the custom sign-in, error and sign-out pages, well-known files, email and SMS templates, and custom and email domains.
+  - It needs `okta.brands.read`, `okta.templates.read`, `okta.domains.read` and `okta.emailDomains.read`; each command stays hidden until you grant its scope. The setup tools can't grant them yet, because the admin role they need hasn't been checked ([okta-setup](docs/okta-setup.md#service-app-scopes-and-admin-roles)).
+  - Not yet run against a live org: tested against a mocked Okta built from its published spec.
+  - Unpublished page drafts, Okta's default pages and emails, and rendered email previews aren't included.
 - A reference embedder for running behind a LiteLLM gateway, with users signed in to LiteLLM and no Okta user token: [`docs/embedding-litellm.md`](docs/embedding-litellm.md) and [`examples/litellm/`](examples/litellm/). It imports only `okta_mcp.embed`.
 
 ### Changed

@@ -1,0 +1,24 @@
+{
+  "source": "generated",
+  "operation": "getBrandWellKnownURI",
+  "body": {
+    "representation": {
+      "key1": "value1",
+      "key2": "value2",
+      "key3": {
+        "key3.1": "value3.1"
+      }
+    },
+    "_links": {
+      "self": {
+        "href": "https://example.okta.com/api/v1/brands/bnd114iNkrcN6aR680g4/well-known-uris/apple-app-site-association/customized",
+        "hints": {
+          "allow": [
+            "GET",
+            "PUT"
+          ]
+        }
+      }
+    }
+  }
+}
