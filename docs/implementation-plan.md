@@ -26,7 +26,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 2. Okta client & executor | 2.1–2.10 | ☑ |
 | 3. Policy & tool surface | 3.1–3.4 | ☑ |
 | 4. MCP server & auth | 4.1–4.6 | ☑ |
-| 5. Registry authoring (all domains) | 5.0–5.10 | ◐ |
+| 5. Registry authoring (all domains) | 5.0–5.11 (5.11 blocked on a live check) | ◐ |
 | 6. Audit, limits, logging | 6.1–6.2 | ☑ |
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.7.0`; 8.7 whole-repo review fixes released in `0.6.0`; next 8.6 Stable) | ◐ |
@@ -426,6 +426,26 @@ Read parity with the Okta Managed MCP Server's `read_customization` tool.
 - [ ] Evals before and after the added tool (`evals/README.md`): not run
 
 **Verify:** the batch checks above, plus `uv run pytest tests/registry/test_customization.py`.
+
+### 5.11 Identity Governance: certifications, requests, entitlements 🔒 ⏸
+Design: [governance spike](design/governance-spike.md), §5.1, §6.1, §6.2, §6.5, §9.2, §10 · Depends: 5.10 · Not release-blocking
+
+Read parity with the Okta Managed MCP Server's `read_governance_*` tools: 58 GETs from a second pinned spec. The desk spike (2026-12-27) found no hard no. **Blocked on licensing (user decision, 2026-12-27):** Identity Governance is a paid add-on that free developer orgs don't include (reported by the user), so the gate can't be run. Resume with a licensed or trial org, or when someone who has one runs the probe. Write no code before the gate passes.
+
+- [x] Spike: spec source, roles, loader design, classification, scope
+- [ ] **Gate (needs an org with Identity Governance):** run the probe in [the spike's §2](design/governance-spike.md#2-service-app-with-dpop-and-read-scopes-unanswered) under each role, and the client-secrets check. Apply that section's table: stop if all three reads are refused under Super Admin or DPoP is refused; drop the batch of a single refused one. Record the answers in the decisions log
+- [ ] **User decisions:** the tool-list budget (10.1 or a higher limit; batches 1 to 3 pass 50 KB), and whether to ship with no nightly live coverage
+
+Then, one PR each:
+
+- [ ] **Foundation, no commands:** second spec and pin, scheme name per source, operations keyed by source, `oneOf` lists; `next` links re-sent to the org's origin 🔒; the `free-text` class 🔒; roles as a set in `okta-setup.py` and Terraform 🔒
+- [ ] **Batch 1, certifications** (4): campaigns, reviews
+- [ ] **Batch 2, requests** (17): requests v1 and v2, request types, teams, conditions, sequences, settings, catalog
+- [ ] **Batch 3, entitlements** (14): entitlements, values, bundles, grants, principal access and entitlements
+- [ ] **Batch 4** (14): collections v2, labels, resource owners, delegates
+- [ ] **Batch 5** (9): security access reviews. Documented for Super Admin only
+
+**Verify:** gate: the probe's output. Foundation: tests that a `next` link on the `-admin` host is followed on the org's own origin, that one with another path is refused, and that no request leaves that origin; that the first call's `filter` is still sent on page 2 when the link lacks it; that both `getOrgSettings` load; that `CUSTOM` doesn't satisfy a certifications, requests or entitlements scope. Batches: the batch checks above.
 
 ### 5.7 Full example policy ☑
 Design: §9.3 · Depends: 5.1–5.6
