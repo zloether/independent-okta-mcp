@@ -12,7 +12,7 @@ derived values: status codes, error codes, key names, counts. Never on a result 
 name commands and fields from the registry, never values from Okta. `no_secrets` fails a test
 whose captured output holds the service token or a line of the private key.
 
-Seed objects come from `okta-ci-org-terraform` in the infra repo, found by name from
+Seed objects come from the infra repo's Terraform, found by name from
 `OKTA_LIVE_SEED_PREFIX` (default `okta-mcp-ci`) and `OKTA_LIVE_SEED_DOMAIN` (`example.com`).
 Nothing here creates or changes anything in Okta (the client has only `get`), except
 `test_signin.py`: its sign-ins fail on purpose, as the seeded test user, and lock that user
