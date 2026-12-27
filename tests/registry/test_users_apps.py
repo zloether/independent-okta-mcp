@@ -53,12 +53,19 @@ def test_users_commands(registry: Registry) -> None:
 
 
 def test_apps_commands(registry: Registry) -> None:
-    # Left out: `list-jwks` (Okta wraps the list the spec declares bare) and
-    # `get-saml-metadata` (XML; post-v1 composite).
+    # Left out: `get-saml-metadata` (XML; post-v1 composite).
     ops = set(_commands(registry, "apps").values())
-    assert "listJwk" not in ops
     assert "previewSAMLmetadataForApplication" not in ops
-    assert len(ops) == 31
+    assert len(ops) == 32
+
+
+def test_client_jwks_are_read_wrapped(registry: Registry) -> None:
+    # The spec declares a bare array and its example nests `jwks.keys`; Okta sends `keys`.
+    cmd = registry.domains["apps"].commands["list-jwks"]
+    assert cmd.op().operation_id == "listJwk" and cmd.op().response.kind == "list"
+    override = cmd.entry.response_override
+    assert override is not None and override.kind == "wrapped"
+    assert cmd.entry.items_key == "keys" and cmd.is_list
 
 
 def _sensitive(registry: Registry, domain: str) -> set[str]:
@@ -102,6 +109,7 @@ def test_apps_sensitivity(registry: Registry) -> None:
         "get-connection-jwks",
         "list-csrs",
         "get-csr",
+        "list-jwks",
         "get-jwk",
         "list-keys",
         "get-key",

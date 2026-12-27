@@ -7,13 +7,13 @@ the registry and the pinned spec 2026.42.1. Do not edit; rerun the script.
 
 | Kind | Commands | Done |
 |---|---|---|
-| simple | 216 | 215 |
+| simple | 216 | 216 |
 | resolved | 29 | 29 |
 | composite (post-v1) | 4 | — |
 | excluded | 8 | — |
-| **total** | **257** | **244** |
+| **total** | **257** | **245** |
 
-Gotcha endpoints (record a fixture): 6, 1 to do
+Gotcha endpoints (record a fixture): 6, 0 to do
 
 ## By domain
 
@@ -21,7 +21,7 @@ Gotcha endpoints (record a fixture): 6, 1 to do
 |---|---|---|---|---|---|---|---|
 | agent-pools | 4 | 4 | 0 | 0 | 0 | 4 | 0 |
 | api-tokens | 2 | 2 | 0 | 0 | 0 | 2 | 0 |
-| apps | 34 | 32 | 0 | 1 | 1 | 31 | 1 |
+| apps | 34 | 32 | 0 | 1 | 1 | 32 | 0 |
 | attack-protection | 2 | 2 | 0 | 0 | 0 | 2 | 0 |
 | authenticators | 6 | 6 | 0 | 0 | 0 | 6 | 0 |
 | authorization-servers | 18 | 18 | 0 | 0 | 0 | 18 | 0 |
@@ -48,7 +48,7 @@ Gotcha endpoints (record a fixture): 6, 1 to do
 
 ## To do
 
-- **apps**: list-jwks
+None.
 
 ## Registry commands outside the catalogue
 

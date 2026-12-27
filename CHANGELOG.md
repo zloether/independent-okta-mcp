@@ -14,6 +14,8 @@ Changes an operator or user of the server would notice. The format follows [Keep
   - Unpublished page drafts, Okta's default pages and emails, and rendered email previews aren't included.
 - A reference embedder for running behind a LiteLLM gateway, with users signed in to LiteLLM and no Okta user token: [`docs/embedding-litellm.md`](docs/embedding-litellm.md) and [`examples/litellm/`](examples/litellm/). It imports only `okta_mcp.embed`.
 
+- `apps list-jwks` (sensitive): the public keys registered on an OAuth client. It needs no new scope. Roles with `apps: ["*"]` that may use sensitive `apps` commands gain it on upgrade.
+
 ### Changed
 
 - `okta.agentPools.read`, `okta.eventHooks.read`, `okta.inlineHooks.read` and `okta.trustedOrigins.read` need only Read-only Administrator, not Super Administrator ([okta-setup](docs/okta-setup.md#service-app-scopes-and-admin-roles)). If they were the only reason your service app has the broader role, `okta-setup.py check` now asks you to remove it, and Terraform assigns the narrower one. `okta.features.read` and `okta.oauthIntegrations.read` do need Super Administrator.

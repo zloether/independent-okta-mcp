@@ -81,7 +81,7 @@ domains:
       operations: [listJwk]
       kind: simple
       paginate: none
-      gotcha: 'V8: live API returns {"keys": [...]} (keys may be null); spec declares a bare array'
+      gotcha: 'V8: live API returns {"keys": [...]} (keys may be null); spec declares a bare array, its example nests jwks.keys'
     get-jwk:
       operations: [getJwk]
       kind: simple
