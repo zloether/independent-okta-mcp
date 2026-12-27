@@ -97,6 +97,14 @@ SCOPE_ROLES = {
     "okta.deviceAssurance.read": READ_ONLY_ADMIN,
     "okta.devicePostureChecks.read": READ_ONLY_ADMIN,
     "okta.sessions.read": READ_ONLY_ADMIN,  # `sessions get` works only without DPoP
+    "okta.agentPools.read": READ_ONLY_ADMIN,
+    "okta.brands.read": READ_ONLY_ADMIN,
+    "okta.domains.read": READ_ONLY_ADMIN,
+    "okta.emailDomains.read": READ_ONLY_ADMIN,
+    "okta.eventHooks.read": READ_ONLY_ADMIN,
+    "okta.inlineHooks.read": READ_ONLY_ADMIN,
+    "okta.templates.read": READ_ONLY_ADMIN,
+    "okta.trustedOrigins.read": READ_ONLY_ADMIN,
     "okta.schemas.read": ORG_ADMIN,  # user and group schemas; app user schemas need less
     "okta.profileMappings.read": ORG_ADMIN,  # get-mapping (run 27); list-mappings needs less
     "okta.linkedObjects.read": ORG_ADMIN,
@@ -105,18 +113,8 @@ SCOPE_ROLES = {
     "okta.appGrants.read": SUPER_ADMIN,
     "okta.securityEventsProviders.read": SUPER_ADMIN,
     "okta.roles.read": SUPER_ADMIN,  # role assignments are visible to Super Admins only
-    # Checked under Super Admin only (2026-12-22), so a narrower role may do (plan 5.8, V6).
-    "okta.agentPools.read": SUPER_ADMIN,
-    "okta.eventHooks.read": SUPER_ADMIN,
     "okta.features.read": SUPER_ADMIN,
-    "okta.inlineHooks.read": SUPER_ADMIN,
     "okta.oauthIntegrations.read": SUPER_ADMIN,
-    "okta.trustedOrigins.read": SUPER_ADMIN,
-    # The same, 2026-12-27 (plan 5.10, V6).
-    "okta.brands.read": SUPER_ADMIN,
-    "okta.domains.read": SUPER_ADMIN,
-    "okta.emailDomains.read": SUPER_ADMIN,
-    "okta.templates.read": SUPER_ADMIN,
 }
 ROLE_ORDER = [READ_ONLY_ADMIN, ORG_ADMIN, SUPER_ADMIN]
 DESCRIPTION = "Managed by okta-mcp scripts/okta-setup.py"

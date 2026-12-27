@@ -99,12 +99,6 @@ _ID_KEYS = ("id", "kid", "client_id", "type", "label", "name", "contactType")
 placeholder's own name (`{clientId}` → `clientId`, `client_id`)."""
 
 REGISTRY: Registry = load_registry(load_spec())
-# Not granted to the CI service app yet (plan 5.10): a command that needs one is skipped until the
-# scope is in `OKTA_SCOPES`, then runs with no change here. Remove this once they are granted, so
-# that a scope dropped later fails the sweep, as any other does.
-_PENDING_SCOPES = frozenset(
-    {"okta.brands.read", "okta.domains.read", "okta.emailDomains.read", "okta.templates.read"}
-)
 SCHEMAS = load_schemas()
 COMMANDS: list[Command] = [
     c
@@ -229,14 +223,6 @@ class Ids:
         return None
 
 
-def _pending(command: Command) -> str | None:
-    """Why a command can't run yet: a pending scope it needs isn't in `OKTA_SCOPES`."""
-    granted = set(os.environ.get("OKTA_SCOPES", "").split())
-    needed = {s for scopes in command.scope_sets for s in scopes}
-    missing = sorted((needed & _PENDING_SCOPES) - granted)
-    return f"{', '.join(missing)} not granted to the CI service app yet" if missing else None
-
-
 def _snake(name: str) -> str:
     return re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower()
 
@@ -325,7 +311,7 @@ async def test_every_command(call: Call, seeds: Seeds, refusals: Refusals) -> No
     for command in COMMANDS:
         name = f"{command.domain} {command.name}"
         assert command.operation is not None
-        if why := _NOT_RUN.get((command.domain, command.name)) or _pending(command):
+        if why := _NOT_RUN.get((command.domain, command.name)):
             sweep.skipped[name] = why
             continue
         values = _PATH_VALUES.get((command.domain, command.name))
