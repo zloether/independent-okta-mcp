@@ -52,6 +52,11 @@ _DEFAULTS = {("policies", "list", "type"): "PASSWORD"}
 # type only inside `$id`, and their `type` is the JSON Schema's (`object`). From the spec's
 # `LogStreamType` enum.
 _PATH_VALUES = {("schemas", "get-log-stream-schema"): ["aws_eventbridge"]}
+_FIXED_VALUES = {
+    # No command lists these. From the spec's enum.
+    "/api/v1/brands/{}/well-known-uris": "webauthn",
+}
+"""Path prefix → the one value to send under it, where the rest of the path is looked up."""
 # Not called at all on the CI org (user decision, 2026-11-22): it doesn't have what these need, so
 # a refusal would say nothing about the server.
 _NOT_RUN = {
@@ -68,6 +73,10 @@ _NOT_RUN = {
     ("security", "get-breached-credential-config"): (
         "okta.breachedCredentialProtection.read can't be granted by the setup tools (plan 5.8)"
     ),
+    # Refused on the deploy org though the service app is a Super Admin there, and an admin's API
+    # token gets E0000006, which fails the sweep. Expected here too: the CI org's plan doesn't
+    # allow editing email templates.
+    ("customization", "get-email-settings"): "refused by the org's plan, probably (plan 5.10)",
 }
 # A failure here is the harness's or the config's, not the org's: it fails check 2.
 _FATAL = ("invalid_arguments", "internal_error", "unavailable", "rate_limited", "timeout")
@@ -90,11 +99,12 @@ _ID_KEYS = ("id", "kid", "client_id", "type", "label", "name", "contactType")
 placeholder's own name (`{clientId}` → `clientId`, `client_id`)."""
 
 REGISTRY: Registry = load_registry(load_spec())
-# No admin role is recorded for the domain's four scopes either (plan 5.10, V6).
-_NOT_RUN |= {
-    ("customization", name): "its scope can't be granted by the setup tools (plan 5.10)"
-    for name in REGISTRY.domains["customization"].commands
-}
+# Not granted to the CI service app yet (plan 5.10): a command that needs one is skipped until the
+# scope is in `OKTA_SCOPES`, then runs with no change here. Remove this once they are granted, so
+# that a scope dropped later fails the sweep, as any other does.
+_PENDING_SCOPES = frozenset(
+    {"okta.brands.read", "okta.domains.read", "okta.emailDomains.read", "okta.templates.read"}
+)
 SCHEMAS = load_schemas()
 COMMANDS: list[Command] = [
     c
@@ -162,6 +172,10 @@ class Ids:
             if not values and _ACCESS_POLICY_ONLY.match(template):
                 extra = {"type": "ACCESS_POLICY"}
                 prefix += "?type=ACCESS_POLICY"
+            fixed = _FIXED_VALUES.get(_shape(prefix_template))
+            if fixed is not None:
+                values.append(fixed)
+                continue
             if prefix not in self._cache and prefix in _SEEDED:
                 self._cache[prefix] = await self._seeded_id(prefix)
             elif prefix not in self._cache:
@@ -213,6 +227,14 @@ class Ids:
             if isinstance(value, str) and value:
                 return value
         return None
+
+
+def _pending(command: Command) -> str | None:
+    """Why a command can't run yet: a pending scope it needs isn't in `OKTA_SCOPES`."""
+    granted = set(os.environ.get("OKTA_SCOPES", "").split())
+    needed = {s for scopes in command.scope_sets for s in scopes}
+    missing = sorted((needed & _PENDING_SCOPES) - granted)
+    return f"{', '.join(missing)} not granted to the CI service app yet" if missing else None
 
 
 def _snake(name: str) -> str:
@@ -303,7 +325,7 @@ async def test_every_command(call: Call, seeds: Seeds, refusals: Refusals) -> No
     for command in COMMANDS:
         name = f"{command.domain} {command.name}"
         assert command.operation is not None
-        if why := _NOT_RUN.get((command.domain, command.name)):
+        if why := _NOT_RUN.get((command.domain, command.name)) or _pending(command):
             sweep.skipped[name] = why
             continue
         values = _PATH_VALUES.get((command.domain, command.name))

@@ -112,6 +112,11 @@ SCOPE_ROLES = {
     "okta.inlineHooks.read": SUPER_ADMIN,
     "okta.oauthIntegrations.read": SUPER_ADMIN,
     "okta.trustedOrigins.read": SUPER_ADMIN,
+    # The same, 2026-12-27 (plan 5.10, V6).
+    "okta.brands.read": SUPER_ADMIN,
+    "okta.domains.read": SUPER_ADMIN,
+    "okta.emailDomains.read": SUPER_ADMIN,
+    "okta.templates.read": SUPER_ADMIN,
 }
 ROLE_ORDER = [READ_ONLY_ADMIN, ORG_ADMIN, SUPER_ADMIN]
 DESCRIPTION = "Managed by okta-mcp scripts/okta-setup.py"

@@ -43,7 +43,7 @@ case's events can't satisfy another. The System Log lags, so each check polls un
 shows up or `POLL_FOR` runs out. Asserts are on cause names, and for the lockout case on the
 count of wrong passwords (at most the number sent: 9.1 pairs Okta's two events per attempt).
 
-Seeds (the infra repo's `okta-signin/` module, plus one manual step), by name from
+Seeds (the infra repo's Terraform, plus one manual step), by name from
 `OKTA_LIVE_SEED_PREFIX`:
 user `<prefix>-signin@<domain>`, enrolled in Google Authenticator (by hand, once); user
 `<prefix>-signin@shortname.<domain>` (activated by hand without a password, so PROVISIONED;
@@ -145,7 +145,7 @@ async def _shortname_shared(call: Call) -> str | None:
     if users.keys() != {LOGIN, SHARER}:
         return f"not exactly the test user and {SHARER} have the shortname ({len(users)} users)"
     if users[SHARER] != "PROVISIONED":
-        # Seeded but not activated (infra README): a setup gap, so it fails, not skips.
+        # Seeded but not activated (infra repo): a setup gap, so it fails, not skips.
         return f"FAIL: the sharer is {users[SHARER]}, not PROVISIONED (activate it by hand)"
     return None
 
@@ -197,7 +197,7 @@ async def cases(call: Call) -> dict[str, Case]:
         hint = (
             ": if a run just ended, wait for the password policy's auto-unlock time; otherwise"
             " unlock it by hand (admin console, Directory > People, or the infra repo's"
-            " `scripts/okta-scenarios.py unlock-signin`): Okta stops unlocking it by itself"
+            " script): Okta stops unlocking it by itself"
             " after 10 lockouts in a row"
             if status == "LOCKED_OUT"
             else ""

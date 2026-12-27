@@ -355,7 +355,7 @@ def test_terraform_zones_may_be_created_in_the_same_apply() -> None:
 
 
 # Scopes the registry uses for which no admin role has been checked against an org yet
-# (plans 5.1 to 5.8). The setup script refuses them, so their commands stay unavailable
+# (plans 5.1 to 5.10). The setup script refuses them, so their commands stay unavailable
 # until a live check adds each to SCOPE_ROLES and is removed from here.
 UNVERIFIED_SCOPES = {
     # Not offered by the trial org used for the 2026-11-13 checks.
@@ -366,11 +366,6 @@ UNVERIFIED_SCOPES = {
     "okta.deviceIntegrations.read",
     # Added 2026-12-22 (plan 5.8), not offered by the deploy org.
     "okta.breachedCredentialProtection.read",
-    # Added 2026-12-27 (plan 5.10), not run on any org yet.
-    "okta.brands.read",
-    "okta.templates.read",
-    "okta.domains.read",
-    "okta.emailDomains.read",
 }
 
 
@@ -419,10 +414,14 @@ def test_scopes_checked_only_under_super_admin_are_marked() -> None:
     marked = set(re.findall(r"^\| `(okta\.\S+)` \| `SUPER_ADMIN` † \|", text, re.MULTILINE))
     assert marked == {
         "okta.agentPools.read",
+        "okta.brands.read",
+        "okta.domains.read",
+        "okta.emailDomains.read",
         "okta.eventHooks.read",
         "okta.features.read",
         "okta.inlineHooks.read",
         "okta.oauthIntegrations.read",
+        "okta.templates.read",
         "okta.trustedOrigins.read",
     }
 

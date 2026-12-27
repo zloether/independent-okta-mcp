@@ -9,7 +9,7 @@
 # Setup (by hand, once): the `okta-dev` environment with deployment branches `main` only, and
 # five Environment *secrets* (not variables: GitHub prints variables in every log, and the org
 # URL and client ID must not be public): OKTA_ORG_URL, OKTA_CLIENT_ID, OKTA_KEY_ID, OKTA_SCOPES
-# from `terraform output github_environment_variables` (infra repo, okta-ci-org-terraform), and
+# from the infra repo's Terraform output, and
 # OKTA_PRIVATE_KEY, the CI service app's private key (PEM). Only the steps that use them get them.
 name: live
 
