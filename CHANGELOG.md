@@ -1,6 +1,6 @@
 # Changelog
 
-Changes an operator or user of the server would notice. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); what counts as breaking, and how it is marked, is in [`docs/versioning.md`](docs/versioning.md). Design and review history is in the [decisions log](docs/decisions-log.md).
+Changes an operator or user of the server would notice. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); what counts as breaking, and how it is marked, is in [`docs/versioning.md`](docs/versioning.md). The reasons behind design decisions are in the [decisions log](docs/decisions-log.md).
 
 ## Unreleased
 

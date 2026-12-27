@@ -7,7 +7,7 @@ Read before delegating. Delegate well-specified, bounded work to a lower-cost mo
 - **Brief fully.** A subagent starts with none of your context: give the exact API or contract, design and plan refs, what to cover, and the checks to pass.
 - **One owner per file.** Name the files it may create or edit; other files, the plan, the decisions log and the design doc stay yours. Subagents don't commit, push, stash, reset or check out. Parallel subagents get disjoint files.
 - **No fixing around bugs.** A subagent that finds a bug in code it didn't write reports it with a failing or `xfail(strict=True)` test and leaves that code alone.
-- **Review what comes back.** Read the diff, check claims about Okta and this repo against the code, rerun the checks. Its output gets the same `/code-review` and `/security-review` as yours; the decisions log says what was delegated.
+- **Review what comes back.** Read the diff, check claims about Okta and this repo against the code, rerun the checks. Its output gets the same `/code-review` and `/security-review` as yours; the pull request says what was delegated.
 
 ## Claude Code: model tiers
 

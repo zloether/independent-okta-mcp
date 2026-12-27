@@ -32,8 +32,8 @@
 <!-- Plan step ID and title, e.g. "7.3 Runbook". Say if the step stays ◐ and what is left. -->
 
 - [ ] The step's **Verify** block passes, or the parts that can't run here are listed above
-- [ ] `/code-review` (level: ), outcome in the decisions log
-- [ ] `/security-review` (required if a trust boundary is touched, including commits that fix review findings), outcome recorded
-- [ ] Findings fixed, or the decisions log says why not
-- [ ] Plan step status and decisions log updated; design doc updated if the step changes it
-- [ ] Delegated work (subagents) named in the decisions log
+- [ ] `/code-review` (level: ), outcome: 
+- [ ] `/security-review` (required if a trust boundary is touched, including commits that fix review findings), outcome: 
+- [ ] Findings fixed; any declined finding or accepted risk is in the decisions log with the reason
+- [ ] Plan step status updated; decisions worth keeping logged; design doc updated if the step changes it
+- [ ] Delegated work (subagents): 

@@ -184,7 +184,7 @@ independent-okta-mcp/
 ├── docs/
 │   ├── design/mcp-server.md     # this document
 │   ├── implementation-plan.md   # order of work, status
-│   ├── decisions-log.md         # append-only decisions and review outcomes
+│   ├── decisions-log.md         # decisions, accepted risks, observed behavior
 │   ├── decisions-log/           # its rows up to each release, one file per release (0.1.0 in three parts)
 │   ├── design/{spike-findings.md,t1-tool-surface.md}   # spike results; the tool-surface proposal
 │   ├── runbook.md, okta-setup.md, deployment-scenarios.md, compatibility-matrix.md   # operator docs
