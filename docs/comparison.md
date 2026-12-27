@@ -3,7 +3,7 @@
 Okta offers two MCP servers of its own:
 
 - **Okta's open-source server**, [okta/okta-mcp-server](https://github.com/okta/okta-mcp-server). You run it yourself, over stdio. What this page says about it comes from its README and CHANGELOG as of `v1.1.8` (read 2026-11-29).
-- **Okta Managed MCP Server**, hosted by Okta at `https://<your Okta domain>/mcp` ([Okta's docs](https://help.okta.com/mcp/en-us/content/topics/mcpserver/mcpserver.htm)). What this page says about it comes from those help pages (read 2026-12-13). They give no tool-level detail beyond each tool's scopes, no release notes and no data-residency statement.
+- **Okta Managed MCP Server**, hosted by Okta at `https://<your Okta domain>/mcp` ([Okta's docs](https://help.okta.com/mcp/en-us/content/topics/mcpserver/mcpserver.htm)). What this page says about it comes from those help pages (read 2026-12-13; tools and scopes 2026-12-27). They give no tool-level detail beyond each tool's scopes, no release notes and no data-residency statement.
 
 This page says how independent-okta-mcp differs from each, so you can pick the one that fits. Check Okta's sources for anything newer. independent-okta-mcp is not affiliated with or endorsed by Okta.
 
@@ -18,7 +18,7 @@ Each of Okta's servers has some of these properties. independent-okta-mcp is bui
 | Users need no Okta admin role | Yes: only the server's service app has one (Read-only Administrator for most scopes) | No | No, per Okta's rule for user tokens with Okta API scopes (the managed server's pages don't say) |
 | HTTP, one server for many users | Yes | No: stdio | Yes |
 | Behind your own MCP gateway | Yes: embedded mode, with your identity and permission code | No | Only Okta's Agent Gateway |
-| Okta API coverage | 223 read operations in 26 domains | About 113 tools, reads and writes | 7 Identity Management tool areas, plus Identity Governance |
+| Okta API coverage | 242 read operations in 27 domains | About 113 tools, reads and writes | 7 Identity Management tool areas, plus Identity Governance |
 | Read-only | By construction: no code path writes | Only if granted only `.read` scopes | Only if granted only `.read` scopes |
 
 If you need only one or two of these, one of Okta's servers is probably the simpler choice. The sections below say when.
@@ -26,13 +26,12 @@ If you need only one or two of these, one of Okta's servers is probably the simp
 ## Choose one of Okta's servers when
 
 - **You want a supported product.** Okta maintains both. It calls the open-source server Generally Available; the managed server is Early Access, turned on by your Okta account team. independent-okta-mcp is an independent project with no support and no warranty, and has had no independent human security review ([SECURITY.md](../SECURITY.md#review-status)).
-- **You need to change Okta.** Both create, update and delete users, groups, apps, policies and more. The open-source server asks for confirmation (MCP elicitation) before destructive actions. The managed server's guidance is to "treat write-actions as drafts for review". independent-okta-mcp only reads.
+- **You need to change Okta.** Both create, update and delete users, groups, apps, policies, branding and more. The open-source server asks for confirmation (MCP elicitation) before destructive actions. The managed server's guidance is to "treat write-actions as drafts for review". independent-okta-mcp only reads.
 - **You want nothing to run (managed).** Okta hosts, patches and scales the managed server; clients connect over HTTPS. independent-okta-mcp is a server you deploy and keep up to date ([runbook](runbook.md)).
 - **One admin uses it from their own machine (open source).** It runs as a local process started by the MCP client, with no server to host.
 - **You don't have API Access Management and don't want to run your own identity layer.** Both use an org app's Okta API scopes. independent-okta-mcp's standalone mode needs a custom authorization server, which in production orgs is the API Access Management add-on ([prerequisites](okta-setup.md#prerequisites)). Without it you embed the server behind another OAuth server, such as Amazon Cognito federated to Okta ([embedding-cognito.md](embedding-cognito.md)), which you build and run.
 - **You need Identity Governance (managed).** It covers access requests, certifications, entitlements and other OIG features, if your org has OIG. independent-okta-mcp doesn't.
 - **You need an OSI-approved license (open source).** It is Apache-2.0; independent-okta-mcp is Apache-2.0 with the Commons Clause, which is source-available, not open source.
-- **You need branding, email templates or domains.** Both manage them; independent-okta-mcp doesn't cover them.
 
 ## Choose independent-okta-mcp when
 
@@ -51,8 +50,8 @@ You want the combination above. In detail:
 | | independent-okta-mcp | Okta's open-source server | Okta Managed MCP Server |
 |---|---|---|---|
 | Runs | Your server, over HTTP, alone or embedded behind your gateway | The user's machine, over stdio | Okta's cloud, over HTTPS |
-| Commands | Built from Okta's pinned OpenAPI spec through a registry: 26 read-only domains | Hand-written against the Okta Python SDK: about 113 tools, reads and writes | Users, groups, apps, policies, System Log (read only), devices, customization, OIG; reads and writes |
-| Tools the model sees | One per domain (`okta_users`), with a `command` argument, plus `okta_help` and `okta_status`: a smaller tool list in context | One per operation | One per area (`manage_user`), loaded by the token's scopes |
+| Commands | Built from Okta's pinned OpenAPI spec through a registry: 27 read-only domains | Hand-written against the Okta Python SDK: about 113 tools, reads and writes | Users, groups, apps, policies, System Log (read only), devices, customization, OIG; reads and writes |
+| Tools the model sees | One per domain (`okta_users`), with a `command` argument, plus `okta_help` and `okta_status`: a smaller tool list in context | One per operation | Two per area, one to read and one to change (`read_user`, `manage_user`), loaded by the token's scopes |
 | Sensitive data | Every command is classified by the data it returns, its sensitivity derived from that; results are redacted by key name (`scrub.yaml`) | Not described | "Removes extra response fields" to save tokens; no redaction described |
 | Audit | A log line for every call: who, which role, which command, the outcome | Log level and log file settings | Not described |
 | Rate limits | 429s retried once, then reported; the runbook caps the service app's share | The README warns that it uses rate limits | 100 requests per minute per org, plus Okta's API limits |

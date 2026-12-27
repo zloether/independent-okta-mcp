@@ -1,0 +1,8 @@
+{
+  "source": "generated",
+  "operation": "getSignOutPageSettings",
+  "body": {
+    "type": "EXTERNALLY_HOSTED",
+    "url": "url"
+  }
+}

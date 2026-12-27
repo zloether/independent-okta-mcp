@@ -1,0 +1,19 @@
+{
+  "source": "generated",
+  "operation": "getBrandTheme",
+  "body": {
+    "id": "thdul904tTZ6kWVhP0g3",
+    "logo": "https://example.okta.com/assets/img/logos/okta-logo.47066819ac7db5c13f4c431b2687cef6.png",
+    "favicon": "https://example.okta.com/favicon.ico",
+    "backgroundImage": null,
+    "primaryColorHex": "#1662dd",
+    "primaryColorContrastHex": "#000000",
+    "secondaryColorHex": "#ebebed",
+    "secondaryColorContrastHex": "#000000",
+    "signInPageTouchPointVariant": "OKTA_DEFAULT",
+    "endUserDashboardTouchPointVariant": "OKTA_DEFAULT",
+    "errorPageTouchPointVariant": "OKTA_DEFAULT",
+    "emailTemplateTouchPointVariant": "OKTA_DEFAULT",
+    "loadingPageTouchPointVariant": "OKTA_DEFAULT"
+  }
+}

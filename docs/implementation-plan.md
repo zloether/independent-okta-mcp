@@ -26,7 +26,7 @@ Status key: ☐ todo · ◐ in progress · ☑ done · ⏸ blocked
 | 2. Okta client & executor | 2.1–2.10 | ☑ |
 | 3. Policy & tool surface | 3.1–3.4 | ☑ |
 | 4. MCP server & auth | 4.1–4.6 | ☑ |
-| 5. Registry authoring (all domains) | 5.0–5.9 | ◐ |
+| 5. Registry authoring (all domains) | 5.0–5.10 | ◐ |
 | 6. Audit, limits, logging | 6.1–6.2 | ☑ |
 | 7. Packaging & deployment | 7.1–7.4 | ☑ |
 | 8. Hardening & release | 8.1–8.7 (Beta since `0.2.0`, current `0.7.0`; 8.7 whole-repo review fixes released in `0.6.0`; next 8.6 Stable) | ◐ |
@@ -414,6 +414,18 @@ Design: §5.5 (`upstream_error`) · Depends: 5.8 · Not release-blocking
 - [x] Registry `hint_500`, for simple single-resource commands, added to the error on HTTP 500 only; same code, no extra request
 
 **Verify:** `uv run pytest tests/exec/test_executor.py tests/registry/test_loader.py -k "hint"`.
+
+### 5.10 Customization: brands, pages, templates, domains 🔒 ◐
+Design: §5.1, §6.2, §9.2 · Depends: 5.8 · Not release-blocking
+
+Read parity with the Okta Managed MCP Server's `read_customization` tool.
+
+- [x] 19 GETs of the pinned spec in a new domain, `customization`, all `org-config`; fixtures, guide, catalogue, okta-setup, comparison, changelog, an eval question
+- [ ] **V6, open:** the narrowest admin role for `okta.brands.read`, `okta.templates.read`, `okta.domains.read` and `okta.emailDomains.read`. Until checked with `scripts/okta-probe.py`, they stay out of `SCOPE_ROLES` and Terraform, and the nightly sweep skips the domain (`_NOT_RUN`)
+- [ ] **Open, live:** every command; V14 on real pages and templates; whether a brand without a custom page answers 404. The sweep has no value for `get-well-known`'s `{path}` (add it to `_PATH_VALUES`)
+- [ ] Evals before and after the added tool (`evals/README.md`): not run
+
+**Verify:** the batch checks above, plus `uv run pytest tests/registry/test_customization.py`.
 
 ### 5.7 Full example policy ☑
 Design: §9.3 · Depends: 5.1–5.6

@@ -1,0 +1,48 @@
+{
+  "source": "generated",
+  "operation": "getBrand",
+  "body": {
+    "id": "bnd114iNkrcN6aR680g4",
+    "agreeToCustomPrivacyPolicy": false,
+    "removePoweredByOkta": false,
+    "customPrivacyPolicyUrl": null,
+    "name": "Okta Default",
+    "isDefault": true,
+    "locale": "en",
+    "emailDomainId": "OeD114iNkrcN6aR680g4",
+    "defaultApp": {
+      "appInstanceId": "0oa114iNkrcN6aR680g4",
+      "appLinkName": null,
+      "classicApplicationUri": null
+    },
+    "_links": {
+      "self": {
+        "href": "https://example.okta.com/api/v1/brands/bnd114iNkrcN6aR680g4",
+        "hints": {
+          "allow": [
+            "GET",
+            "PUT",
+            "DELETE"
+          ]
+        }
+      },
+      "themes": {
+        "href": "https://example.okta.com/api/v1/brands/bnd114iNkrcN6aR680g4/themes",
+        "hints": {
+          "allow": [
+            "GET"
+          ]
+        }
+      },
+      "emailDomain": {
+        "href": "https://example.okta.com/api/v1/email-domains/OeD114iNkrcN6aR680g4",
+        "hints": {
+          "allow": [
+            "GET",
+            "PUT"
+          ]
+        }
+      }
+    }
+  }
+}

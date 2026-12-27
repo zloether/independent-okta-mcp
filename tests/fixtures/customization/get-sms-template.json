@@ -1,0 +1,17 @@
+{
+  "source": "generated",
+  "operation": "getSmsTemplate",
+  "body": {
+    "id": "6NQUJ5yR3bpgEiYmq8IC",
+    "name": "Custom",
+    "type": "SMS_VERIFY_CODE",
+    "template": "${org.name}: your verification code is ${code}",
+    "translations": {
+      "es": "${org.name}: el código de verificación es ${code}",
+      "fr": "${org.name}: votre code de vérification est ${code}",
+      "it": "${org.name}: il codice di verifica è ${code}"
+    },
+    "created": "2024-04-25T17:35:02.000Z",
+    "lastUpdated": "2024-04-25T17:35:02.000Z"
+  }
+}

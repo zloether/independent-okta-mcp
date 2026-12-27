@@ -1,0 +1,88 @@
+{
+  "source": "generated",
+  "operation": "listCustomDomains",
+  "body": {
+    "domains": [
+      {
+        "brandId": "bndul904tTZ6kWVhP0g3",
+        "certificateSourceType": "MANUAL",
+        "classicBrandId": "bndul3lAFBFSfcI2HKWC",
+        "dnsRecords": [
+          {
+            "expiration": "expiration",
+            "fqdn": "_oktaverification.login.example.com",
+            "recordType": "TXT",
+            "values": [
+              "79496f234c814638b1cc44f51a782781"
+            ]
+          }
+        ],
+        "domain": "login.example.com",
+        "id": "OcDz6iRyjkaCTXkdo0g3",
+        "publicCertificate": {
+          "expiration": "2021-05-11T05:13:05.000Z",
+          "fingerprint": "73:68:82:7B:83:2E:48:29:A5:5E:E8:40:41:80:B3:AA:03:C4:42:43:05:73:45:BC:AA:47:00:23:A3:70:E5:C4",
+          "subject": "CN=login.example.com"
+        },
+        "validationStatus": "VERIFIED",
+        "_links": {
+          "self": {
+            "hints": {
+              "allow": [
+                "DELETE"
+              ]
+            },
+            "href": "https://example.okta.com/",
+            "name": "name",
+            "templated": false,
+            "type": "type"
+          },
+          "brand": {
+            "hints": {
+              "allow": [
+                "DELETE"
+              ]
+            },
+            "href": "https://example.okta.com/",
+            "name": "name",
+            "templated": false,
+            "type": "type"
+          },
+          "certificate": {
+            "hints": {
+              "allow": [
+                "DELETE"
+              ]
+            },
+            "href": "https://example.okta.com/",
+            "name": "name",
+            "templated": false,
+            "type": "type"
+          },
+          "classicBrand": {
+            "hints": {
+              "allow": [
+                "DELETE"
+              ]
+            },
+            "href": "https://example.okta.com/",
+            "name": "name",
+            "templated": false,
+            "type": "type"
+          },
+          "verify": {
+            "hints": {
+              "allow": [
+                "DELETE"
+              ]
+            },
+            "href": "https://example.okta.com/",
+            "name": "name",
+            "templated": false,
+            "type": "type"
+          }
+        }
+      }
+    ]
+  }
+}

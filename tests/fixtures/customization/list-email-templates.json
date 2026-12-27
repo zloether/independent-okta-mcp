@@ -1,0 +1,79 @@
+{
+  "source": "generated",
+  "operation": "listEmailTemplates",
+  "body": [
+    {
+      "name": "UserActivation",
+      "_embedded": {
+        "customizationCount": 0,
+        "settings": {
+          "recipients": "ALL_USERS",
+          "_links": {
+            "self": {
+              "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation/settings",
+              "hints": {
+                "allow": [
+                  "GET",
+                  "PUT"
+                ]
+              }
+            },
+            "template": {
+              "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation",
+              "hints": {
+                "allow": [
+                  "GET"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "_links": {
+        "self": {
+          "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation",
+          "hints": {
+            "allow": [
+              "GET"
+            ]
+          }
+        },
+        "settings": {
+          "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation/settings",
+          "hints": {
+            "allow": [
+              "GET",
+              "PUT"
+            ]
+          }
+        },
+        "defaultContent": {
+          "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation/default-content",
+          "hints": {
+            "allow": [
+              "GET"
+            ]
+          }
+        },
+        "customizations": {
+          "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation/customizations",
+          "hints": {
+            "allow": [
+              "GET",
+              "POST",
+              "DELETE"
+            ]
+          }
+        },
+        "test": {
+          "href": "https://example.okta.com/api/v1/brands/{brandId}/templates/email/UserActivation/test",
+          "hints": {
+            "allow": [
+              "POST"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

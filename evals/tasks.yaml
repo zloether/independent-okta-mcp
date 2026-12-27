@@ -325,6 +325,15 @@
   solution: [[agent-pools list, {}, "*"]]
   evidence: [DC-WEST-02, DISRUPTED]
 
+- id: domain-certificate
+  role: platform-admin
+  ask: Which of our custom sign-in domains has a certificate that we have to renew ourselves?
+  answer: [partners\.example\.com]
+  wrong: ['login.example.com, you upload that one yourselves.']
+  uses: [customization list-domains]
+  solution: [[customization list-domains, {}]]
+  evidence: [partners.example.com, MANUAL]
+
 - id: custom-role
   role: platform-admin
   ask: What is the custom admin role "Password Resetter" allowed to do?

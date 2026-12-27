@@ -212,6 +212,7 @@ def test_visibility_follows_roles(shipped: Resources) -> None:
         "okta://guide/authenticators",
         "okta://guide/authorization-servers",
         "okta://guide/behaviors",
+        "okta://guide/customization",
         "okta://guide/device-assurance",
         "okta://guide/device-integrations",
         "okta://guide/device-posture",

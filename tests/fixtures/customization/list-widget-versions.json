@@ -1,0 +1,7 @@
+{
+  "source": "generated",
+  "operation": "listAllSignInWidgetVersions",
+  "body": [
+    "string"
+  ]
+}

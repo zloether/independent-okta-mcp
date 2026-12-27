@@ -1,0 +1,161 @@
+domain: customization
+description: Read brands, themes, hosted pages, email and SMS templates, custom and email domains (read-only).
+# All org configuration. Sign-in, error and sign-out pages, themes and well-known files are what
+# Okta serves to anyone; DNS validation records are public once published. Template bodies hold
+# placeholders (`${resetPasswordToken}`), never a live token.
+#
+# `expand` on brands and email domains is not exposed: it embeds what `list-domains`,
+# `list-email-domains` and `list-themes` return, which a policy may refuse and whose scopes may
+# not be granted. Email previews are not served: they render with the calling user's profile, and
+# the service app is no user.
+commands:
+  list-brands:
+    operation: listBrands
+    summary: List brands
+    paginate: link
+    page_size: 200
+    view: [id, name, isDefault, locale, emailDomainId, removePoweredByOkta]
+    data_classes: [org-config]
+
+  get-brand:
+    operation: getBrand
+    summary: Get a brand by ID
+    args:
+      brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  list-themes:
+    operation: listBrandThemes
+    summary: Themes of a brand
+    args:
+      brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    view: [id, primaryColorHex, secondaryColorHex, signInPageTouchPointVariant, logo]
+    data_classes: [org-config]
+
+  get-theme:
+    operation: getBrandTheme
+    summary: Get one theme
+    args:
+      brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      theme: {path_param: themeId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  # The views leave out `pageContent`, a whole HTML page, which `select` returns.
+  get-sign-in-page:
+    operation: getCustomizedSignInPage
+    summary: Custom sign-in page (pageContent)
+    args:
+      brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    view: [widgetVersion, widgetCustomizations, contentSecurityPolicySetting]
+    data_classes: [org-config]
+
+  get-error-page:
+    operation: getCustomizedErrorPage
+    summary: Custom error page (pageContent)
+    args:
+      brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    view: [contentSecurityPolicySetting]
+    data_classes: [org-config]
+
+  get-sign-out-page:
+    operation: getSignOutPageSettings
+    summary: Where users land after sign-out
+    args:
+      brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  list-widget-versions:
+    operation: listAllSignInWidgetVersions
+    summary: Sign-In Widget versions
+    args:
+      brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  # The parent path only links here unless expanded, so it is not a command.
+  get-well-known:
+    operation: getBrandWellKnownURI
+    summary: Custom .well-known file
+    args:
+      brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      file: {path_param: path}
+    data_classes: [org-config]
+
+  list-email-templates:
+    operation: listEmailTemplates
+    summary: Email templates
+    args:
+      brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      # Not `settings`: `get-email-settings` returns them, and a policy may refuse it.
+      expand: {query: expand, allowed_values: [customizationCount]}
+    paginate: link
+    page_size: 200
+    view: [name, _embedded.customizationCount]
+    data_classes: [org-config]
+
+  get-email-settings:
+    operation: getEmailSettings
+    summary: Who gets the email
+    args:
+      brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      template: {path_param: templateName, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  list-custom-emails:
+    operation: listEmailCustomizations
+    summary: One per language
+    args:
+      brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      template: {path_param: templateName, pattern: "^[A-Za-z0-9]{1,64}$"}
+    paginate: link
+    page_size: 200
+    view: [id, language, isDefault, subject, lastUpdated]
+    data_classes: [org-config]
+
+  get-custom-email:
+    operation: getEmailCustomization
+    summary: With its body
+    args:
+      brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
+      template: {path_param: templateName, pattern: "^[A-Za-z0-9]{1,64}$"}
+      id: {path_param: customizationId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  list-sms-templates:
+    operation: listSmsTemplates
+    summary: Custom SMS templates
+    view: [id, name, type, template, lastUpdated]
+    data_classes: [org-config]
+
+  get-sms-template:
+    operation: getSmsTemplate
+    summary: One, with its translations
+    args:
+      template: {path_param: templateId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  list-domains:
+    operation: listCustomDomains
+    summary: Custom domains of the org
+    items_key: domains
+    view: [id, domain, brandId, validationStatus, certificateSourceType, publicCertificate.expiration]
+    data_classes: [org-config]
+
+  get-domain:
+    operation: getCustomDomain
+    summary: One, with DNS records and certificate
+    args:
+      domain: {path_param: domainId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]
+
+  list-email-domains:
+    operation: listEmailDomains
+    summary: Domains Okta sends email from
+    view: [id, domain, displayName, userName, validationStatus]
+    data_classes: [org-config]
+
+  get-email-domain:
+    operation: getEmailDomain
+    summary: One, with its DNS records
+    args:
+      email_domain: {path_param: emailDomainId, pattern: "^[A-Za-z0-9]{1,64}$"}
+    data_classes: [org-config]

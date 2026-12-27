@@ -90,6 +90,11 @@ _ID_KEYS = ("id", "kid", "client_id", "type", "label", "name", "contactType")
 placeholder's own name (`{clientId}` → `clientId`, `client_id`)."""
 
 REGISTRY: Registry = load_registry(load_spec())
+# No admin role is recorded for the domain's four scopes either (plan 5.10, V6).
+_NOT_RUN |= {
+    ("customization", name): "its scope can't be granted by the setup tools (plan 5.10)"
+    for name in REGISTRY.domains["customization"].commands
+}
 SCHEMAS = load_schemas()
 COMMANDS: list[Command] = [
     c

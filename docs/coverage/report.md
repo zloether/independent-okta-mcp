@@ -7,11 +7,11 @@ the registry and the pinned spec 2026.42.1. Do not edit; rerun the script.
 
 | Kind | Commands | Done |
 |---|---|---|
-| simple | 197 | 196 |
+| simple | 216 | 215 |
 | resolved | 29 | 29 |
 | composite (post-v1) | 4 | — |
 | excluded | 8 | — |
-| **total** | **238** | **225** |
+| **total** | **257** | **244** |
 
 Gotcha endpoints (record a fixture): 6, 1 to do
 
@@ -26,6 +26,7 @@ Gotcha endpoints (record a fixture): 6, 1 to do
 | authenticators | 6 | 6 | 0 | 0 | 0 | 6 | 0 |
 | authorization-servers | 18 | 18 | 0 | 0 | 0 | 18 | 0 |
 | behaviors | 2 | 2 | 0 | 0 | 0 | 2 | 0 |
+| customization | 19 | 19 | 0 | 0 | 0 | 19 | 0 |
 | device-assurance | 2 | 2 | 0 | 0 | 0 | 2 | 0 |
 | device-integrations | 2 | 2 | 0 | 0 | 0 | 2 | 0 |
 | device-posture | 3 | 3 | 0 | 0 | 0 | 3 | 0 |
@@ -53,27 +54,25 @@ Gotcha endpoints (record a fixture): 6, 1 to do
 
 None.
 
-## Spec GET operations not in the catalogue or registry (86 of 319)
+## Spec GET operations not in the catalogue or registry (67 of 319)
 
 | Tag | Operations |
 |---|---|
 | Application | `getApplicationsCsvExport`, `listAppTypeUsage`, `listApplicationsBySearch` |
 | ApplicationXAAConfiguration | `getXAAResourceServer` |
-| AssociatedDomainCustomizations | `getAllWellKnownURIs`, `getAppleAppSiteAssociationWellKnownURI`, `getAssetLinksWellKnownURI`, `getBrandWellKnownURI`, `getRootBrandWellKnownURI`, `getWebAuthnWellKnownURI` |
+| AssociatedDomainCustomizations | `getAllWellKnownURIs`, `getAppleAppSiteAssociationWellKnownURI`, `getAssetLinksWellKnownURI`, `getRootBrandWellKnownURI`, `getWebAuthnWellKnownURI` |
 | Authenticator | `getWellKnownAppAuthenticatorConfiguration` |
 | AuthenticatorGroup | `getAuthenticatorGroup`, `listAuthenticatorGroups` |
-| Brands | `getBrand`, `listBrandDomains`, `listBrands` |
+| Brands | `listBrandDomains` |
 | CAPTCHA | `getCaptchaInstance`, `listCaptchaInstances` |
 | CertificateAuthority | `getCertificateAuthority`, `getCertificateAuthorityCertificate`, `getCertificateAuthorityCertificateFile`, `getRegistrationAuthority`, `listCertificateAuthorities`, `listCertificateAuthorityCertificates`, `listRegistrationAuthorities` |
 | CertificateAuthorityToScopeMapping | `listCertificateAuthoritiesForScope` |
-| CustomDomain | `getCustomDomain`, `listCustomDomains` |
-| CustomPages | `getCustomizedErrorPage`, `getCustomizedSignInPage`, `getDefaultErrorPage`, `getDefaultSignInPage`, `getErrorPage`, `getPreviewErrorPage`, `getPreviewSignInPage`, `getSignInPage`, `getSignOutPageSettings`, `listAllSignInWidgetVersions` |
+| CustomPages | `getDefaultErrorPage`, `getDefaultSignInPage`, `getErrorPage`, `getPreviewErrorPage`, `getPreviewSignInPage`, `getSignInPage` |
 | CustomTelephonyProvider | `getCustomTelephonyProviderCredential`, `listAllCustomTelephonyProviderCredentials` |
-| CustomTemplates | `getCustomizationPreview`, `getEmailCustomization`, `getEmailDefaultContent`, `getEmailDefaultPreview`, `getEmailSettings`, `getEmailTemplate`, `listEmailCustomizations`, `listEmailTemplates` |
+| CustomTemplates | `getCustomizationPreview`, `getEmailDefaultContent`, `getEmailDefaultPreview`, `getEmailTemplate` |
 | Device | `getDeviceCapabilities`, `getDeviceOSAccountCapabilities`, `listDeviceEnrollmentAuthenticators`, `listDeviceSessions` |
 | DirectoriesIntegration | `getGroupAttributeQueryResult` |
 | DisasterRecovery | `getDRStatus`, `getDRStatusForDomain` |
-| EmailDomain | `getEmailDomain`, `listEmailDomains` |
 | EmailServer | `getEmailServer`, `listEmailServers` |
 | IdentitySource | `getIdentitySourceGroup`, `getIdentitySourceGroupMemberships`, `getIdentitySourceSession`, `getIdentitySourceUser`, `listIdentitySourceSessions` |
 | OktaApplicationSettings | `getFirstPartyAppSettings` |
@@ -86,6 +85,4 @@ None.
 | RateLimitSettings | `getRateLimitSettingsAdminNotifications`, `getRateLimitSettingsPerClient`, `getRateLimitSettingsWarningThreshold` |
 | SSFTransmitter | `getWellknownSsfMetadata` |
 | ServiceAccount | `getAppServiceAccount`, `listAppServiceAccounts` |
-| Template | `getSmsTemplate`, `listSmsTemplates` |
-| Themes | `getBrandTheme`, `listBrandThemes` |
 | WebAuthnPreregistration | `listWebAuthnPreregistrationFactors` |
