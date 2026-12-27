@@ -146,33 +146,6 @@ async def test_customization_ids(sweep: Any) -> None:
     assert args == {"brand": "brand1", "file": "webauthn"}
 
 
-async def test_a_pending_scope_skips_only_its_own_commands_until_granted(
-    sweep: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    report = tmp_path / "commands.json"
-    monkeypatch.setenv("OKTA_LIVE_REPORT", str(report))
-    refused = "customization get-email-settings"  # by the org, whatever the scopes: `_NOT_RUN`
-    commands = {f"customization {n}" for n in sweep.REGISTRY.domains["customization"].commands}
-    commands.remove(refused)
-
-    async def run(scopes: str) -> tuple[set[str], dict[str, str]]:
-        monkeypatch.setenv("OKTA_SCOPES", scopes)
-        org = _org(sweep, {"customization list-brands": [{"id": "brand1"}]})
-        await sweep.test_every_command(org, SEEDS, org.refusals)
-        got = json.loads(report.read_text())
-        return commands & set(got["ran"]), got["skipped"]
-
-    ran, skipped = await run("okta.users.read")
-    assert ran == set()
-    assert all("not granted" in skipped[c] for c in commands)
-    ran, skipped = await run("okta.domains.read okta.emailDomains.read")
-    assert ran == {"customization list-domains", "customization list-email-domains"}
-    assert "okta.brands.read" in skipped["customization list-brands"]
-    ran, skipped = await run(" ".join(sweep._PENDING_SCOPES))
-    assert "plan" in skipped[refused]
-    assert {"customization get-well-known", "customization list-email-templates"} <= ran
-
-
 async def test_history_and_branches_ask_for_an_access_policy(sweep: Any) -> None:
     org = _org(
         sweep,
@@ -240,20 +213,23 @@ async def test_a_failed_seed_lookup_fails_the_sweep_though_the_list_command_work
         await sweep.test_every_command(org, SEEDS, org.refusals)
 
 
-async def test_a_scope_the_org_does_not_grant_still_fails(sweep: Any) -> None:
+@pytest.mark.parametrize("domain", ["agent-pools", "customization"])
+async def test_a_scope_the_org_does_not_grant_still_fails(sweep: Any, domain: str) -> None:
     """Only `_NOT_RUN` excuses a command the server hides: a scope dropped from `OKTA_SCOPES`
     must fail the sweep, not disappear from it."""
+
+    hidden = domain
 
     class Hidden(Org):
         async def __call__(
             self, domain: str, command: str, args: dict[str, Any], **kw: Any
         ) -> Result:
-            if domain == "agent-pools":
+            if domain == hidden:
                 return Result(False, "unavailable", {})
             return await super().__call__(domain, command, args, **kw)
 
     org = Hidden(sweep.Refusals(), {}, set())
-    with pytest.raises(AssertionError, match="agent-pools list"):
+    with pytest.raises(AssertionError, match=f"{hidden} list"):
         await sweep.test_every_command(org, SEEDS, org.refusals)
 
 
