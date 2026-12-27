@@ -41,7 +41,7 @@ Okta answers a service-app request only when the token's scope **and** the app's
 
 | Scope | Narrowest standard role | Commands that need it |
 |---|---|---|
-| `okta.users.read` | `READ_ONLY_ADMIN` | Resolving a login to a user ID (any command with a `user` argument); `org-settings list-yubikey-tokens`, `get-yubikey-token` (role unverified for these); `diagnostics login-failures`, `app-access` |
+| `okta.users.read` | `READ_ONLY_ADMIN` | Resolving a login to a user ID (any command with a `user` argument); `org-settings list-yubikey-tokens`, `get-yubikey-token` (role shown for the list only, with none there); `diagnostics login-failures`, `app-access` |
 | `okta.groups.read` | `READ_ONLY_ADMIN` | `groups`; `users get-group-rules` |
 | `okta.networkZones.read` | `READ_ONLY_ADMIN` | `network-zones` |
 | `okta.apps.read` | `READ_ONLY_ADMIN` | `apps`, except the grant and interclient commands; `diagnostics app-access` |
@@ -53,7 +53,7 @@ Okta answers a service-app request only when the token's scope **and** the app's
 | `okta.threatInsights.read` | `READ_ONLY_ADMIN` | `security get-threat-insight-config` |
 | `okta.apiTokens.read` | `READ_ONLY_ADMIN` | `api-tokens` |
 | `okta.authorizationServers.read` | `READ_ONLY_ADMIN` | `authorization-servers` |
-| `okta.idps.read` | `READ_ONLY_ADMIN` | `identity-providers` (role shown for `list` only) |
+| `okta.idps.read` | `READ_ONLY_ADMIN` | `identity-providers` (role shown for `list` and `list-keys` only) |
 | `okta.captchas.read` | `READ_ONLY_ADMIN` | `org-settings get-captcha-settings` |
 | `okta.userTypes.read` | `READ_ONLY_ADMIN` | `schemas list-user-types`, `get-user-type` |
 | `okta.uischemas.read` | `READ_ONLY_ADMIN` | `schemas list-ui-schemas`, `get-ui-schema` |
@@ -61,32 +61,30 @@ Okta answers a service-app request only when the token's scope **and** the app's
 | `okta.deviceAssurance.read` | `READ_ONLY_ADMIN` | `device-assurance` |
 | `okta.devicePostureChecks.read` | `READ_ONLY_ADMIN` | `device-posture` |
 | `okta.sessions.read` | `READ_ONLY_ADMIN` | `sessions`, only with DPoP off (see below) |
+| `okta.agentPools.read` | `READ_ONLY_ADMIN` | `agent-pools` (role shown for `list` only, with none there) |
+| `okta.brands.read` | `READ_ONLY_ADMIN` | `customization`: the brand, theme, page, widget and well-known file commands |
+| `okta.domains.read` | `READ_ONLY_ADMIN` | `customization list-domains`, `get-domain` |
+| `okta.emailDomains.read` | `READ_ONLY_ADMIN` | `customization list-email-domains`, `get-email-domain` (role shown for `list-email-domains` only, with none there) |
+| `okta.eventHooks.read` | `READ_ONLY_ADMIN` | `hooks list-event-hooks`, `get-event-hook` |
+| `okta.inlineHooks.read` | `READ_ONLY_ADMIN` | `hooks list-inline-hooks`, `get-inline-hook`, `list-keys`, `get-key`, `get-public-key` |
+| `okta.templates.read` | `READ_ONLY_ADMIN` | `customization`: the email and SMS template commands (`get-email-settings` and `get-custom-email` were refused, see below) |
+| `okta.trustedOrigins.read` | `READ_ONLY_ADMIN` | `security list-trusted-origins`, `get-trusted-origin` |
 | `okta.schemas.read` | `ORG_ADMIN` | `schemas get-user-schema`, `get-group-schema` (`get-app-user-schema` needs only `READ_ONLY_ADMIN`) |
 | `okta.linkedObjects.read` | `ORG_ADMIN` | `schemas list-linked-objects`, `get-linked-object` |
 | `okta.profileMappings.read` | `ORG_ADMIN` | `schemas get-mapping` (`list-mappings` needs only `READ_ONLY_ADMIN`; Org Admin inferred, see below) |
 | `okta.orgs.read` | `SUPER_ADMIN` | `org-settings get-third-party-admin-setting`, `get-support-settings`, `get-admin-app-setting`, `get-client-privileges`; the rest of `org-settings` and `attack-protection` need only `READ_ONLY_ADMIN` |
-| `okta.logStreams.read` | `SUPER_ADMIN` | `schemas list-log-stream-schemas`, `get-log-stream-schema`; `logs list-streams`, `get-stream` (role shown for the `schemas` commands only) |
+| `okta.logStreams.read` | `SUPER_ADMIN` | `schemas list-log-stream-schemas`, `get-log-stream-schema`; `logs list-streams`, `get-stream` (role not shown for `get-stream`) |
 | `okta.appGrants.read` | `SUPER_ADMIN` | `apps list-grants`, `get-grant` |
 | `okta.securityEventsProviders.read` | `SUPER_ADMIN` | `security list-event-providers`, `get-event-provider` |
 | `okta.roles.read` | `SUPER_ADMIN` | `groups list-roles`, `get-role`, `list-role-app-targets`, `list-role-group-targets`; `iam`; `oauth-client-roles` |
-| `okta.agentPools.read` | `SUPER_ADMIN` † | `agent-pools` (role shown for `list` only) |
-| `okta.eventHooks.read` | `SUPER_ADMIN` † | `hooks list-event-hooks`, `get-event-hook` |
-| `okta.features.read` | `SUPER_ADMIN` † | `org-settings list-features`, `get-feature`, `list-feature-dependencies`, `list-feature-dependents` |
-| `okta.inlineHooks.read` | `SUPER_ADMIN` † | `hooks list-inline-hooks`, `get-inline-hook`, `list-keys`, `get-key`, `get-public-key` |
-| `okta.oauthIntegrations.read` | `SUPER_ADMIN` † | `apps list-integrations`, `get-integration` |
-| `okta.trustedOrigins.read` | `SUPER_ADMIN` † | `security list-trusted-origins`, `get-trusted-origin` |
-| `okta.brands.read` | `SUPER_ADMIN` † | `customization`: the brand, theme, page, widget and well-known file commands |
-| `okta.domains.read` | `SUPER_ADMIN` † | `customization list-domains`, `get-domain` |
-| `okta.emailDomains.read` | `SUPER_ADMIN` † | `customization list-email-domains`, `get-email-domain` (role shown for `list-email-domains` only) |
-| `okta.templates.read` | `SUPER_ADMIN` † | `customization`: the email and SMS template commands (`get-email-settings` and `get-custom-email` were refused, see below) |
-
-† Checked under Super Administrator only (2026-12-22; the four `customization` scopes 2026-12-27): it works, but a narrower role may be enough. The setup tools ask for Super Administrator until someone checks. If your service app has a narrower role, leave these scopes out, or check that role first (below).
+| `okta.features.read` | `SUPER_ADMIN` | `org-settings list-features`, `get-feature`, `list-feature-dependencies`, `list-feature-dependents` |
+| `okta.oauthIntegrations.read` | `SUPER_ADMIN` | `apps list-integrations`, `get-integration` |
 
 **Scopes the setup tools don't grant.** `okta.realms.read`, `okta.realmAssignments.read`, `okta.deviceIntegrations.read`, `okta.userRisk.read`, `okta.botProtection.read` and `okta.breachedCredentialProtection.read` aren't in `scripts/okta-setup.py` or `terraform/okta/`, because the Okta role each one needs hasn't been checked on a live org. Their commands (`realms *`, `device-integrations *`, `users get-risk`, `security get-bot-protection-config`, `get-breached-credential-config`) stay hidden from every user until you grant the scope and the right role to the service app by hand. Check the role with [`scripts/okta-probe.py`](../scripts/okta-probe.py) first.
 
 `diagnostics` commands read several domains. They need only the scopes in the table rows that name them; the other scopes they can use are optional. Without one, the command still runs and lists the check it skipped (and the scope it would need) in its result. `diagnostics login-failures` also uses `okta.apps.read` (whether the user is assigned to the app that refused them), `okta.policies.read` (the policy rules behind a denial, and the password policy), `okta.networkZones.read` (zone conditions) and `okta.authenticators.read` (which authenticators a rule can accept), `okta.deviceAssurance.read` (device assurance policies a rule requires) and `okta.devicePostureChecks.read` (names and remediation text of advanced posture checks; read only when an assurance policy uses them, so an org without posture checks doesn't need it). `diagnostics app-access` also uses `okta.groups.read` (the rules behind a group membership) and `okta.policies.read` (the name of the app's sign-on policy). Grant the ones whose checks you want.
 
-The table was found in a dev org (2026-11-13) by running each command under Read-only Administrator, then Org Administrator, then Super Administrator. One correction since: `schemas get-mapping` passed under Read-only Administrator in the dev org but got HTTP 403 (`E0000006`) in the CI org (2026-11-23), probably because a mapping into the Okta user profile needs the user schema's role; Org Administrator is inferred from `get-user-schema`, not yet seen on `get-mapping`. To check a role on your own org, give the service app that role and run [`scripts/okta-probe.py`](../scripts/okta-probe.py) on the commands' paths. A role is the one every command under the scope needs; where only some of a scope's commands need it, the last column says which.
+The table was found in a dev org by running each command under Read-only Administrator, then Org Administrator, then Super Administrator (2026-11-13; the agent pool, hook, feature, integration, trusted origin and `customization` scopes 2026-12-27). One correction since: `schemas get-mapping` passed under Read-only Administrator in the dev org but got HTTP 403 (`E0000006`) in the CI org (2026-11-23), probably because a mapping into the Okta user profile needs the user schema's role; Org Administrator is inferred from `get-user-schema`, not yet seen on `get-mapping`. To check a role on your own org, give the service app that role and run [`scripts/okta-probe.py`](../scripts/okta-probe.py) on the commands' paths. A role is the one every command under the scope needs; where only some of a scope's commands need it, the last column says which.
 
 The service app needs the highest role in the table among its scopes, so each deployment picks its role by picking scopes. Okta allows a call only when the token's scopes and the app's role both do, and every scope here is `.read`, so even a Super Administrator service app can't write. A broader role still lets a stolen service key read more of what its scopes cover, and would let it write if someone later granted the app a `.manage` scope. To stay at Read-only Administrator, leave out the scopes that need more: their commands disappear from every user's tool list. Granting such a scope while keeping the narrower role isn't supported: `check` reports the missing role, Terraform fails the plan, and the commands the last column names get HTTP 403 from Okta.
 

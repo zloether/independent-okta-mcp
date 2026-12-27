@@ -9,13 +9,14 @@ Changes an operator or user of the server would notice. The format follows [Keep
 ### Added
 
 - `customization`, a new domain (19 normal commands): brands, themes, the custom sign-in, error and sign-out pages, well-known files, email and SMS templates, and custom and email domains.
-  - It needs `okta.brands.read`, `okta.templates.read`, `okta.domains.read` and `okta.emailDomains.read`; each command stays hidden until you grant its scope. They were checked under Super Administrator only, so the setup tools ask for that role ([okta-setup](docs/okta-setup.md#service-app-scopes-and-admin-roles)).
+  - It needs `okta.brands.read`, `okta.templates.read`, `okta.domains.read` and `okta.emailDomains.read`; each command stays hidden until you grant its scope. Read-only Administrator is enough for them ([okta-setup](docs/okta-setup.md#service-app-scopes-and-admin-roles)).
   - Run against a trial org with only Okta's defaults. Not yet seen live: custom pages, well-known files, customized emails, email domains and custom domains. Okta refused `get-email-settings` and `get-custom-email` there with 403, even to a Super Administrator; the org's plan is the likely cause.
   - Unpublished page drafts, Okta's default pages and emails, and rendered email previews aren't included.
 - A reference embedder for running behind a LiteLLM gateway, with users signed in to LiteLLM and no Okta user token: [`docs/embedding-litellm.md`](docs/embedding-litellm.md) and [`examples/litellm/`](examples/litellm/). It imports only `okta_mcp.embed`.
 
 ### Changed
 
+- `okta.agentPools.read`, `okta.eventHooks.read`, `okta.inlineHooks.read` and `okta.trustedOrigins.read` need only Read-only Administrator, not Super Administrator ([okta-setup](docs/okta-setup.md#service-app-scopes-and-admin-roles)). If they were the only reason your service app has the broader role, `okta-setup.py check` now asks you to remove it, and Terraform assigns the narrower one. `okta.features.read` and `okta.oauthIntegrations.read` do need Super Administrator.
 - Four warnings from the MCP guides now reach the model without reading a guide, which clients and gateways that support only tools can't do:
   - `okta_logs`: the name on a failed sign-in is whatever was typed, so it may be no account.
   - `okta_users` and `okta_devices`: users name their own devices, so a display name proves nothing, and other profile values are what the device reported. `users get-devices` now also shows `device.profile.managed` by default.

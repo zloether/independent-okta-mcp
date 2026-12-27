@@ -386,9 +386,7 @@ def test_scope_roles_cover_the_registry() -> None:
 
 def test_docs_table_matches_scope_roles() -> None:
     text = (SCRIPTS.parent / "docs" / "okta-setup.md").read_text()
-    rows = re.findall(
-        r"^\| `(okta\.[A-Za-z.]+\.read)` \| `([A-Z_]+)`(?: †)? \|", text, re.MULTILINE
-    )
+    rows = re.findall(r"^\| `(okta\.[A-Za-z.]+\.read)` \| `([A-Z_]+)` \|", text, re.MULTILINE)
     assert dict(rows) == setup.SCOPE_ROLES
     assert len(rows) == len(setup.SCOPE_ROLES)
 
@@ -408,22 +406,13 @@ def test_scope_roles_are_ordered_as_terraform_assumes() -> None:
     assert set(setup.SCOPE_ROLES.values()) <= set(setup.ROLE_ORDER)
 
 
-def test_scopes_checked_only_under_super_admin_are_marked() -> None:
-    # A role known to work, not known to be the narrowest: the docs table says which.
-    text = (SCRIPTS.parent / "docs" / "okta-setup.md").read_text()
-    marked = set(re.findall(r"^\| `(okta\.\S+)` \| `SUPER_ADMIN` † \|", text, re.MULTILINE))
-    assert marked == {
-        "okta.agentPools.read",
-        "okta.brands.read",
-        "okta.domains.read",
-        "okta.emailDomains.read",
-        "okta.eventHooks.read",
-        "okta.features.read",
-        "okta.inlineHooks.read",
-        "okta.oauthIntegrations.read",
-        "okta.templates.read",
-        "okta.trustedOrigins.read",
-    }
+def test_customization_and_hook_scopes_need_only_read_only_admin(config: Path) -> None:
+    # Run under each role on the deploy org (2026-12-27, V6); features and integrations need more.
+    names = "agentPools brands domains emailDomains eventHooks inlineHooks templates trustedOrigins"
+    use_scopes(config, ", ".join(f"okta.{n}.read" for n in names.split()))
+    assert setup.load_config(config).service_app.role == setup.READ_ONLY_ADMIN
+    for name in ("features", "oauthIntegrations"):
+        assert setup.SCOPE_ROLES[f"okta.{name}.read"] == setup.SUPER_ADMIN
 
 
 def use_scopes(config: Path, scopes: str) -> None:
