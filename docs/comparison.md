@@ -3,7 +3,7 @@
 Okta offers two MCP servers of its own:
 
 - **Okta's open-source server**, [okta/okta-mcp-server](https://github.com/okta/okta-mcp-server). You run it yourself, over stdio. What this page says about it comes from its README and CHANGELOG as of `v1.1.8` (read 2026-11-29).
-- **Okta Managed MCP Server**, hosted by Okta at `https://<your Okta domain>/mcp` ([Okta's docs](https://help.okta.com/mcp/en-us/content/topics/mcpserver/mcpserver.htm)). What this page says about it comes from those help pages (read 2026-12-13; tools and scopes 2026-12-27). They give no tool-level detail beyond each tool's scopes, no release notes and no data-residency statement.
+- **Okta Managed MCP Server**, hosted by Okta at `https://<your Okta domain>/mcp` ([Okta's docs](https://help.okta.com/mcp/en-us/content/topics/mcpserver/mcpserver.htm)). What this page says about it comes from those help pages (read 2026-12-13; tools, scopes and confirmation 2026-12-27). They give no tool-level detail beyond each tool's scopes, no release notes and no data-residency statement.
 
 This page says how independent-okta-mcp differs from each, so you can pick the one that fits. Check Okta's sources for anything newer. independent-okta-mcp is not affiliated with or endorsed by Okta.
 
@@ -26,7 +26,7 @@ If you need only one or two of these, one of Okta's servers is probably the simp
 ## Choose one of Okta's servers when
 
 - **You want a supported product.** Okta maintains both. It calls the open-source server Generally Available; the managed server is Early Access, turned on by your Okta account team. independent-okta-mcp is an independent project with no support and no warranty, and has had no independent human security review ([SECURITY.md](../SECURITY.md#review-status)).
-- **You need to change Okta.** Both create, update and delete users, groups, apps, policies, branding and more. The open-source server asks for confirmation (MCP elicitation) before destructive actions. The managed server's guidance is to "treat write-actions as drafts for review". independent-okta-mcp only reads.
+- **You need to change Okta.** Both create, update and delete users, groups, apps, policies, branding and more. Both ask for confirmation first: the open-source server before destructive actions (MCP elicitation), the managed server before sensitive ones such as deletions, deactivations and policy changes (elicitation, or a typed `confirm` in clients without it). Clients on MCP protocol 2025-11-25 get no confirmation from the managed server. independent-okta-mcp only reads.
 - **You want nothing to run (managed).** Okta hosts, patches and scales the managed server; clients connect over HTTPS. independent-okta-mcp is a server you deploy and keep up to date ([runbook](runbook.md)).
 - **One admin uses it from their own machine (open source).** It runs as a local process started by the MCP client, with no server to host.
 - **You don't have API Access Management and don't want to run your own identity layer.** Both use an org app's Okta API scopes. independent-okta-mcp's standalone mode needs a custom authorization server, which in production orgs is the API Access Management add-on ([prerequisites](okta-setup.md#prerequisites)). Without it you embed the server behind another OAuth server, such as Amazon Cognito federated to Okta ([embedding-cognito.md](embedding-cognito.md)), which you build and run.
