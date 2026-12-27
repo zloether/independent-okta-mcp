@@ -73,8 +73,9 @@ _NOT_RUN = {
     ("security", "get-breached-credential-config"): (
         "okta.breachedCredentialProtection.read can't be granted by the setup tools (plan 5.8)"
     ),
-    # E0000006 on the deploy org even to a Super Admin's own token, so it says nothing about our
-    # role. Expected here too: the CI org's plan doesn't allow editing email templates.
+    # Refused on the deploy org though the service app is a Super Admin there, and an admin's API
+    # token gets E0000006, which fails the sweep. Expected here too: the CI org's plan doesn't
+    # allow editing email templates.
     ("customization", "get-email-settings"): "refused by the org's plan, probably (plan 5.10)",
 }
 # A failure here is the harness's or the config's, not the org's: it fails check 2.
