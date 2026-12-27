@@ -44,7 +44,7 @@ Okta answers a service-app request only when the token's scope **and** the app's
 | `okta.users.read` | `READ_ONLY_ADMIN` | Resolving a login to a user ID (any command with a `user` argument); `org-settings list-yubikey-tokens`, `get-yubikey-token` (role shown for the list only, with none there); `diagnostics login-failures`, `app-access` |
 | `okta.groups.read` | `READ_ONLY_ADMIN` | `groups`; `users get-group-rules` |
 | `okta.networkZones.read` | `READ_ONLY_ADMIN` | `network-zones` |
-| `okta.apps.read` | `READ_ONLY_ADMIN` | `apps`, except the grant and interclient commands; `diagnostics app-access` |
+| `okta.apps.read` | `READ_ONLY_ADMIN` | `apps`, except the grant and interclient commands (role not checked for `list-jwks`); `diagnostics app-access` |
 | `okta.apps.interclientTrust.read` | `READ_ONLY_ADMIN` | `apps list-interclient-allowed`, `list-interclient-targets` |
 | `okta.policies.read` | `READ_ONLY_ADMIN` | `policies` (role unverified for the history and branch commands) |
 | `okta.authenticators.read` | `READ_ONLY_ADMIN` | `authenticators` |
@@ -57,7 +57,7 @@ Okta answers a service-app request only when the token's scope **and** the app's
 | `okta.captchas.read` | `READ_ONLY_ADMIN` | `org-settings get-captcha-settings` |
 | `okta.userTypes.read` | `READ_ONLY_ADMIN` | `schemas list-user-types`, `get-user-type` |
 | `okta.uischemas.read` | `READ_ONLY_ADMIN` | `schemas list-ui-schemas`, `get-ui-schema` |
-| `okta.devices.read` | `READ_ONLY_ADMIN` | `devices` |
+| `okta.devices.read` | `READ_ONLY_ADMIN` | `devices` (role not checked for `get-os-accounts`, `get-os-account`, `get-enrollments`, `get-capabilities` and `get-os-account-capabilities`) |
 | `okta.deviceAssurance.read` | `READ_ONLY_ADMIN` | `device-assurance` |
 | `okta.devicePostureChecks.read` | `READ_ONLY_ADMIN` | `device-posture` |
 | `okta.sessions.read` | `READ_ONLY_ADMIN` | `sessions`, only with DPoP off (see below) |
