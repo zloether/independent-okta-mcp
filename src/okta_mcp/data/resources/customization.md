@@ -13,7 +13,8 @@ All commands are normal, none are sensitive. Most take a `brand` ID from
 - **Look:** `okta_customization list-themes` and `okta_customization get-theme` return colors, logo,
   favicon and which hosted pages use the theme.
 - **Pages:** `okta_customization get-sign-in-page` and `okta_customization get-error-page` return the
-  live custom page's settings, for sign-in the widget's too. Use `select: "pageContent"` for the HTML.
+  live custom page's settings, for sign-in the widget's too. Use `select: "pageContent"` for the HTML,
+  `"widgetConfiguration.i18n"` for custom widget text and `"widgetConfiguration.theme"` for its theme.
   `okta_customization get-sign-out-page` says where users land after signing out.
   `okta_customization list-widget-versions` lists the Sign-In Widget versions a page can use.
 - **Well-known files:** `okta_customization get-well-known` returns the brand's own content for one

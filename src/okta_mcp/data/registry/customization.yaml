@@ -40,13 +40,22 @@ commands:
       theme: {path_param: themeId, pattern: "^[A-Za-z0-9]{1,64}$"}
     data_classes: [org-config]
 
-  # The views leave out `pageContent`, a whole HTML page, which `select` returns.
+  # The views leave out `pageContent`, a whole HTML page, and the
+  # widget's `i18n` and `theme`, which have no size limit; `select` returns them.
   get-sign-in-page:
     operation: getCustomizedSignInPage
     summary: Custom sign-in page (pageContent)
     args:
       brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
-    view: [widgetVersion, widgetConfiguration, widgetCustomizations, contentSecurityPolicySetting]
+    view:
+      - widgetVersion
+      - widgetConfiguration.brandName
+      - widgetConfiguration.features
+      - widgetConfiguration.helpLinks
+      - widgetConfiguration.language
+      - widgetConfiguration.signOutLink
+      - widgetCustomizations
+      - contentSecurityPolicySetting
     data_classes: [org-config]
 
   get-error-page:

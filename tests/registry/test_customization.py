@@ -135,7 +135,9 @@ def test_a_page_leaves_out_its_html_by_default(commands: dict[str, Command], nam
 def test_the_default_view_and_caveat_say_what_is_missing(commands: dict[str, Command]) -> None:
     view = commands["get-sign-in-page"].entry.view
     assert view is not None
-    assert {"widgetConfiguration", "widgetCustomizations"} <= set(view)
+    assert {"widgetConfiguration.features", "widgetCustomizations"} <= set(view)
+    # Unbounded, so asked for by name: a result over the limit is refused, not cut.
+    assert not {"widgetConfiguration", "widgetConfiguration.i18n"} & set(view)
     assert "verif" in (commands["list-domains"].entry.caveat or "")
 
 
