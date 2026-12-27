@@ -149,10 +149,12 @@ commands:
   list-domains:
     operation: listCustomDomains
     summary: Verified custom domains
-    # The spec's words for this operation; not checked live (plan 5.10).
+    # "Verified" is the spec's word; whether an unverified one is left out isn't checked live (plan
+    # 5.10). The `default` entry was seen live.
     caveat: >-
-      Okta documents this as listing verified custom domains only: one missing here may still be
-      waiting for verification
+      The domain with id `default` is the org's own Okta domain, not a custom one. Okta documents
+      the rest as verified custom domains only: one missing here may still be waiting for
+      verification
     items_key: domains
     view: [id, domain, brandId, validationStatus, certificateSourceType, publicCertificate.expiration]
     data_classes: [org-config]

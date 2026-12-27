@@ -47,6 +47,10 @@ locals {
     "okta.inlineHooks.read"             = "SUPER_ADMIN"
     "okta.oauthIntegrations.read"       = "SUPER_ADMIN"
     "okta.trustedOrigins.read"          = "SUPER_ADMIN"
+    "okta.brands.read"                  = "SUPER_ADMIN"
+    "okta.domains.read"                 = "SUPER_ADMIN"
+    "okta.emailDomains.read"            = "SUPER_ADMIN"
+    "okta.templates.read"               = "SUPER_ADMIN"
   }
   needed_roles = [for s in var.service_scopes : lookup(local.scope_roles, s, "")]
   service_role = contains(local.needed_roles, "SUPER_ADMIN") ? "SUPER_ADMIN" : contains(local.needed_roles, "ORG_ADMIN") ? "ORG_ADMIN" : "READ_ONLY_ADMIN"

@@ -9,8 +9,8 @@ Changes an operator or user of the server would notice. The format follows [Keep
 ### Added
 
 - `customization`, a new domain (19 normal commands): brands, themes, the custom sign-in, error and sign-out pages, well-known files, email and SMS templates, and custom and email domains.
-  - It needs `okta.brands.read`, `okta.templates.read`, `okta.domains.read` and `okta.emailDomains.read`; each command stays hidden until you grant its scope. The setup tools can't grant them yet, because the admin role they need hasn't been checked ([okta-setup](docs/okta-setup.md#service-app-scopes-and-admin-roles)).
-  - Not yet run against a live org: tested against a mocked Okta built from its published spec.
+  - It needs `okta.brands.read`, `okta.templates.read`, `okta.domains.read` and `okta.emailDomains.read`; each command stays hidden until you grant its scope. They were checked under Super Administrator only, so the setup tools ask for that role ([okta-setup](docs/okta-setup.md#service-app-scopes-and-admin-roles)).
+  - Run against a trial org with only Okta's defaults. Not yet seen live: custom pages, well-known files, customized emails, email domains and custom domains. Okta refused `get-email-settings` and `get-custom-email` there with 403, even to a Super Administrator; the org's plan is the likely cause.
   - Unpublished page drafts, Okta's default pages and emails, and rendered email previews aren't included.
 - A reference embedder for running behind a LiteLLM gateway, with users signed in to LiteLLM and no Okta user token: [`docs/embedding-litellm.md`](docs/embedding-litellm.md) and [`examples/litellm/`](examples/litellm/). It imports only `okta_mcp.embed`.
 

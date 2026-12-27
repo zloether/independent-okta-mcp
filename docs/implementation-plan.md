@@ -421,9 +421,10 @@ Design: §5.1, §6.2, §9.2 · Depends: 5.8 · Not release-blocking
 Read parity with the Okta Managed MCP Server's `read_customization` tool.
 
 - [x] 19 GETs of the pinned spec in a new domain, `customization`, all `org-config`; fixtures, guide, catalogue, okta-setup, comparison, changelog, an eval question
-- [ ] **V6, open:** the narrowest admin role for `okta.brands.read`, `okta.templates.read`, `okta.domains.read` and `okta.emailDomains.read`. Until checked with `scripts/okta-probe.py`, they stay out of `SCOPE_ROLES` and Terraform
-- [ ] **Open, live:** every command; V14 on real pages and templates; whether a brand without a custom page answers 404; whether `list-domains` leaves out unverified domains, as the spec says (its `caveat`). First on the deploy org (infra repo, `docs/operations.md`)
-- [ ] **Nightly coverage:** the sweep is written, and skips each command until its scope is in the CI org's `OKTA_SCOPES` (`_PENDING_SCOPES`). To turn it on: the infra repo's `okta-ci-org-terraform/README.md`. Then remove `_PENDING_SCOPES`, so that a scope lost later fails the sweep
+- [ ] **V6, open:** whether a role below Super Admin is enough for `okta.brands.read`, `okta.templates.read`, `okta.domains.read` and `okta.emailDomains.read`, recorded as `SUPER_ADMIN` in `SCOPE_ROLES`
+- [x] **First live run** (deploy org, 2026-12-27; it has only Okta's defaults): all 19 called. 11 returned data; `list-custom-emails` and `list-email-domains` were empty; a brand without a custom sign-in or error page answers 404; `get-email-domain` gave 404 for an unknown ID; `get-well-known`, `get-email-settings` and `get-custom-email` were refused (decisions log)
+- [ ] **Open, live:** V14 and the view fields on a real sign-in page, error page, customized email, email domain and custom domain; `get-well-known` on a custom brand; `get-email-settings` and `get-custom-email` on an org whose plan allows them; whether `list-domains` leaves out unverified domains, as the spec says (its `caveat`). Each needs an object made by hand in the deploy org
+- [ ] **Nightly coverage:** the sweep is written, and skips each command until its scope is in the CI org's `OKTA_SCOPES` (`_PENDING_SCOPES`); `get-email-settings` is in `_NOT_RUN`. To turn it on: the infra repo's `okta-ci-org-terraform/README.md`. Then remove `_PENDING_SCOPES`, so that a scope lost later fails the sweep
 - [ ] Evals before and after the added tool (`evals/README.md`): not run
 
 **Verify:** the batch checks above, plus `uv run pytest tests/registry/test_customization.py`.

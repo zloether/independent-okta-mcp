@@ -151,7 +151,9 @@ async def test_a_pending_scope_skips_only_its_own_commands_until_granted(
 ) -> None:
     report = tmp_path / "commands.json"
     monkeypatch.setenv("OKTA_LIVE_REPORT", str(report))
+    refused = "customization get-email-settings"  # by the org, whatever the scopes: `_NOT_RUN`
     commands = {f"customization {n}" for n in sweep.REGISTRY.domains["customization"].commands}
+    commands.remove(refused)
 
     async def run(scopes: str) -> tuple[set[str], dict[str, str]]:
         monkeypatch.setenv("OKTA_SCOPES", scopes)
@@ -166,7 +168,8 @@ async def test_a_pending_scope_skips_only_its_own_commands_until_granted(
     ran, skipped = await run("okta.domains.read okta.emailDomains.read")
     assert ran == {"customization list-domains", "customization list-email-domains"}
     assert "okta.brands.read" in skipped["customization list-brands"]
-    ran, _ = await run(" ".join(sweep._PENDING_SCOPES))
+    ran, skipped = await run(" ".join(sweep._PENDING_SCOPES))
+    assert "plan" in skipped[refused]
     assert {"customization get-well-known", "customization list-email-templates"} <= ran
 
 
