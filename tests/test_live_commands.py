@@ -116,6 +116,60 @@ async def test_listed_ids(sweep: Any, domain: str, command: str, lister: str) ->
     assert ids.why.startswith("no id under /")
 
 
+async def test_customization_ids(sweep: Any) -> None:
+    """The first of each list, and the fixed file name, which no command lists."""
+    org = _org(
+        sweep,
+        {
+            "customization list-brands": [{"id": "brand1", "name": "Example"}],
+            "customization list-themes": [{"id": "theme1"}],
+            "customization list-email-templates": [{"name": "UserActivation"}],
+            "customization list-custom-emails": [{"id": "email1"}],
+            "customization list-domains": [{"id": "domain1"}],
+        },
+    )
+    ids = sweep.Ids(org, SEEDS)
+    want = {
+        "get-brand": ["brand1"],
+        "get-theme": ["brand1", "theme1"],
+        "get-well-known": ["brand1", "webauthn"],
+        "get-email-settings": ["brand1", "UserActivation"],
+        "get-custom-email": ["brand1", "UserActivation", "email1"],
+        "get-domain": ["domain1"],
+    }
+    for command, values in want.items():
+        assert await ids.path_values(_path(sweep, "customization", command)) == values, command
+    assert await ids.path_values(_path(sweep, "customization", "get-sms-template")) is None
+    args = sweep._args_for(
+        sweep.REGISTRY.domains["customization"].commands["get-well-known"], want["get-well-known"]
+    )
+    assert args == {"brand": "brand1", "file": "webauthn"}
+
+
+async def test_a_pending_scope_skips_only_its_own_commands_until_granted(
+    sweep: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = tmp_path / "commands.json"
+    monkeypatch.setenv("OKTA_LIVE_REPORT", str(report))
+    commands = {f"customization {n}" for n in sweep.REGISTRY.domains["customization"].commands}
+
+    async def run(scopes: str) -> tuple[set[str], dict[str, str]]:
+        monkeypatch.setenv("OKTA_SCOPES", scopes)
+        org = _org(sweep, {"customization list-brands": [{"id": "brand1"}]})
+        await sweep.test_every_command(org, SEEDS, org.refusals)
+        got = json.loads(report.read_text())
+        return commands & set(got["ran"]), got["skipped"]
+
+    ran, skipped = await run("okta.users.read")
+    assert ran == set()
+    assert all("not granted" in skipped[c] for c in commands)
+    ran, skipped = await run("okta.domains.read okta.emailDomains.read")
+    assert ran == {"customization list-domains", "customization list-email-domains"}
+    assert "okta.brands.read" in skipped["customization list-brands"]
+    ran, _ = await run(" ".join(sweep._PENDING_SCOPES))
+    assert {"customization get-well-known", "customization list-email-templates"} <= ran
+
+
 async def test_history_and_branches_ask_for_an_access_policy(sweep: Any) -> None:
     org = _org(
         sweep,
