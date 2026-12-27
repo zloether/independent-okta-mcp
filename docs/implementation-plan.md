@@ -433,7 +433,7 @@ Design: [governance spike](design/governance-spike.md), §5.1, §6.1, §6.2, §6
 Read parity with the Okta Managed MCP Server's `read_governance_*` tools: 58 GETs from a second pinned spec. The desk spike (2026-12-27) found no hard no. **Blocked on the gate: write no code before it passes.**
 
 - [x] Spike: spec source, roles, loader design, classification, scope
-- [ ] **Gate (needs an org with Identity Governance):** run the probe in [the spike's §2](design/governance-spike.md#2-service-app-with-dpop-and-read-scopes-unanswered) under each role, and the client-secrets check. Stop if a service app is refused under Super Admin or DPoP is refused. Record the answers in the decisions log
+- [ ] **Gate (needs an org with Identity Governance):** run the probe in [the spike's §2](design/governance-spike.md#2-service-app-with-dpop-and-read-scopes-unanswered) under each role, and the client-secrets check. Apply that section's table: stop if all three reads are refused under Super Admin or DPoP is refused; drop the batch of a single refused one. Record the answers in the decisions log
 - [ ] **User decisions:** the tool-list budget (10.1 or a higher limit; batches 1 to 3 pass 50 KB), and whether to ship with no nightly live coverage
 
 Then, one PR each:
@@ -445,7 +445,7 @@ Then, one PR each:
 - [ ] **Batch 4** (14): collections v2, labels, resource owners, delegates
 - [ ] **Batch 5** (9): security access reviews. Documented for Super Admin only
 
-**Verify:** gate: the probe's output. Foundation: tests that a `next` link on the `-admin` host is followed on the org's own origin, that one with another path is refused, and that no request leaves that origin; that both `getOrgSettings` load; that `CUSTOM` doesn't satisfy a governance scope. Batches: the batch checks above.
+**Verify:** gate: the probe's output. Foundation: tests that a `next` link on the `-admin` host is followed on the org's own origin, that one with another path is refused, and that no request leaves that origin; that the first call's `filter` is still sent on page 2 when the link lacks it; that both `getOrgSettings` load; that `CUSTOM` doesn't satisfy a certifications, requests or entitlements scope. Batches: the batch checks above.
 
 ### 5.7 Full example policy ☑
 Design: §9.3 · Depends: 5.1–5.6

@@ -10,7 +10,7 @@ Desk research on 2026-12-27, plus runs of this repo's own loader and probe code 
 
 1. **A service app is refused** (§2). Unanswered.
 2. **DPoP is refused.** Okta already rejects valid proofs on `GET /api/v1/sessions/{id}` over `htu` (decisions log, 5.3). Governance builds its links with the `-admin` host, so it may expect that host in `htu` too [Guessing]. Turning DPoP off for the whole service app isn't an acceptable price.
-3. **The roles are too broad for the operator** (§3). No read-only role is documented, and Okta says a custom one can't be made.
+3. **The roles are too broad for the operator** (§3). For certifications, requests and entitlements no read-only role is documented, and Okta says a custom one can't be made.
 4. **No org to test on.** The dev and CI orgs lack OIG (`E0000015`), so there would be no nightly sweep, and drift would go unseen.
 
 ### What it costs even if it works
@@ -68,11 +68,11 @@ Run it once under each role, with only that role assigned. What Okta's docs pred
 |---|---|
 | Exit 2, no lines | No token: a scope isn't granted, or the key or client is wrong. Says nothing about governance |
 | `403 E0000006` under one role | That role is too narrow. Go on to the next |
-| 401 or 403 on all three under `SUPER_ADMIN` | **Hard no**, unless it is `E0000015` |
+| 401 or 403 under `SUPER_ADMIN`, other than `E0000015` | On all three: **hard no**. On one or two: those batches are dropped, the rest can go on |
 | `401 E0000015` | The org lacks the feature. Inconclusive: use another org |
-| `400 invalid_dpop_proof` | Kill 2. Confirm with Require DPoP off and `OKTA_DPOP=false`, then stop |
+| `400 invalid_dpop_proof`, or `400 -` on every path (the probe doesn't read an error sent only in a header) | Probably kill 2. Run again with Require DPoP off and `OKTA_DPOP=false`: if that works, **stop** |
 
-**Then check what a second role adds to scopes the app already has** (§3). With `okta.apps.read` granted and `CONF` an OIDC app with a client secret, compare `READ_ONLY_ADMIN` alone with `READ_ONLY_ADMIN` plus `APP_ADMIN`. The probe prints a count, never the secret:
+**Then check what a second role adds to scopes the app already has** (§3). With `okta.apps.read` granted and `CONF` an OIDC app with a client secret, compare `READ_ONLY_ADMIN` alone with `READ_ONLY_ADMIN` plus `APP_ADMIN`. The probe prints a count, never the secret, so only a refusal that turns into `200 list of N` is an answer. If both runs answer 200, Okta may still mask the value for one role: assume the wider exposure.
 
 ```sh
 OKTA_SCOPES=okta.apps.read uv run python scripts/okta-probe.py "/api/v1/apps/$CONF/credentials/secrets"
@@ -91,9 +91,9 @@ The role column is from the spec's `x-okta-iam-admin-roles`. None has been check
 | `okta.governance.delegates.read` | Either governance role or `SUPER_ADMIN` | Who acts for whom, and why |
 | `okta.governance.labels.read`, `.resourceOwner.read`, `.securityAccessReviews.admin.read` | `SUPER_ADMIN` | Labels; owners; per-user access reviews with anomalies and an AI summary |
 
-- **No narrower role exists.** Okta: governance permissions "are only supported as part of the IAM-based standard roles. You can't use these to create or update custom roles." Labels are the possible exception: the same page lists `okta.governance.labels.read` with resources.
+- **No narrower role is documented, labels aside.** Okta: governance permissions "are only supported as part of the IAM-based standard roles. You can't use these to create or update custom roles." But the spec's `listLabelResources` describes a custom role with `okta.governance.labels.read` and `okta.apps.read`, so labels may not need `SUPER_ADMIN`. Probe that before batch 4.
 - **The roles can write; the token can't.** `ACCESS_REQUESTS_ADMIN` includes `okta.apps.manage`, and `ACCESS_CERTIFICATIONS_ADMIN` includes `accessCertifications.manage`. Okta caps the token at its `.read` scopes, so this matters only if someone later grants a `.manage` scope.
-- **A second role widens the scopes already granted.** `okta.apps.read` covers `listOAuth2ClientSecrets`, and Okta's `okta.apps.manage` permission includes reading client credentials. So adding `APP_ADMIN` for entitlements may let a stolen key read OAuth client secrets it couldn't before [Likely]. The last probe in §2 settles it.
+- **A second role widens the scopes already granted.** `okta.apps.read` covers `listOAuth2ClientSecrets`, and Okta's `okta.apps.manage` permission includes reading client credentials. So adding `APP_ADMIN` for entitlements may let a stolen key read OAuth client secrets it couldn't before [Likely]. The last probe in §2 can confirm it, not rule it out.
 - A deployment already on `SUPER_ADMIN` needs no new role [Likely]; its stolen key still gains everything in the table.
 
 ## 4. Design
@@ -104,15 +104,15 @@ The role column is from the spec's `x-okta-iam-admin-roles`. None has been check
 - **`operationId`:** one GET collides, `getOrgSettings`, which `org-settings` already uses. Key operations by (source, ID) wherever the loader compares them: shared operations, composite `uses`, coverage, fixtures. The `user_id` resolver's `getUser` stays `management`.
 - **Scopes:** this spec names its scheme `OAuth2`, ours `oauth2`. Today's code finds no scopes on any of the 95 GETs, so the loader would refuse them all: it fails closed. Give each source its scheme name; don't match without case.
 - **Reserved path literals:** compute them over both specs' paths. Measured, the union adds none, since the prefixes differ. `me` is reserved after `users` but not after `user` (`/catalogs/default/user/{userId}/entries`), so that ID needs a `00u` pattern.
-- **Unions:** `listGrants`, `getGrant` and `getRequest` answer with a `oneOf`, which the index reads as `other`, so `listGrants` can't have `items_key`. Accept a union only when every variant has the same array, and use the fields they share.
+- **Unions:** `listGrants`, `getGrant` and `getRequest` answer with a `oneOf`, which the index reads as `other`, so `listGrants` can't have `items_key`. Accept a list union only when every variant has the same array, and let views use only the fields they share. For one object, `redact` must be able to name a path that any variant has, and a command with free text needs a view that leaves it out: without either, `getRequest` would return the whole object.
 - **`update-spec.py`** parses and diffs this file as it is. Add `--spec` over a table of repo, path and file names, and a second pin file, `PINNED-governance.json`, so the first keeps its format. Add the file to `NOTICE`. Cost: 3.6 MB unpacked, about 40 ms at start.
 
-**Pagination 🔒.** Okta's `next` links here name another host: a call to `org.okta.com` returns `https://org-admin.okta.com/governance/…`. Both governance `next` links in Okta's recordings do this (entitlement bundles), as do the `self` links of campaigns and requests; none of 21 Management `next` links does. `paginate` refuses them. Don't allow the second host. For governance commands, take only the link's query, require its path to equal the operation's, and send it to the org's own origin, as Okta's SDK does. The token then never goes to a host a response chose. Cursors already store only the query.
+**Pagination 🔒.** Okta's `next` links here name another host: a call to `org.okta.com` returns `https://org-admin.okta.com/governance/…`. Both governance `next` links in Okta's recordings do this (entitlement bundles), as do the `self` links of campaigns and requests; none of 21 Management `next` links does. `paginate` refuses them. Don't allow the second host. For governance commands, require the link's path to equal the operation's, take only its query, and send that to the org's own origin. Start from the first request's parameters and lay the link's over them, as Okta's SDK does: the recorded links come from calls with only `limit`, so nobody has seen whether Okta repeats `filter`, and losing it would return other users' records as matches. The token then never goes to a host a response chose. Cursors already store only the query.
 
 **Roles that aren't a line.** `ROLE_ORDER` can't express this. Replace it with a partial order holding only checked edges (`READ_ONLY_ADMIN` < `ORG_ADMIN` < `SUPER_ADMIN`, and each new role < `SUPER_ADMIN` once probed). The app then needs a *set*: the roles its scopes name, less any that another one covers. Three things change with it:
 
 - `check` accepts exactly that set and what it covers. A broader or unrelated role stays an error.
-- `CUSTOM` must stop counting as a stand-in for governance roles, as it can't hold their permissions.
+- `CUSTOM` must stop counting as a stand-in for governance roles, as it can't hold their permissions (labels aside, if the probe shows it can).
 - Terraform assigns one role per member of the set, each behind its own opt-in like `allow_org_admin`. The script assigns none of them, as with Org and Super Admin.
 
 ## 5. Classification
@@ -124,13 +124,15 @@ The role column is from the spec's `x-okta-iam-admin-roles`. None has been check
 | Entitlement bundles | `org-config, admin-roles` | yes |
 | Grants, principal entitlements, access and history; collection assignments | `pii, admin-roles` | yes |
 | Reviews | `pii, risk, admin-roles, free-text` | yes |
-| Requests (v1 and v2) | `pii, admin-roles, free-text` | yes |
+| Requests (v1 and v2) | `pii, risk, admin-roles, free-text` | yes |
+| One user's request fields for a catalog entry (carry their separation-of-duty conflicts) | `pii, risk` | yes |
+| One user's catalog entries (what they may request) | `pii, org-config` | no |
 | Delegates | `pii, free-text` | yes |
 | Security access reviews | `pii, risk, admin-roles, free-text` | yes |
 | Resource owners; a collection's unassigned users | `pii` | no |
 
 - **Grants are admin roles, not just app access.** Okta's recorded bundle list is its own admin roles on the Admin Console app, "Super Organization Administrator" included. `iam` already classes governance bundles as `admin-roles`.
-- **`free-text` is a new, sensitive class.** A request's `requesterFieldValues[].value` (multi-line text), a review's `note.note` and a delegate's `note` are whatever a person typed: health or HR reasons, sometimes a password. No key-based scrub rule can catch that. None of the eight classes says so, and picking one only for its sensitivity would mislabel the data.
+- **`free-text` is a new, sensitive class.** A request's `requesterFieldValues[].value` (multi-line text) and, in v1, its `subject` and approvers' `approvals[].fieldValues[].value`, a review's `note.note` and a delegate's `note` are whatever a person typed: health or HR reasons, sometimes a password. No key-based scrub rule can catch that. None of the eight classes says so, and picking one only for its sensitivity would mislabel the data.
 - **It is also an injection path.** Any employee can write a justification that an administrator's model later reads. Leave these fields out of default views, so they need an explicit `select`, and say in the tool description that they are untrusted text.
 - `principalProfile` and `reviewerProfile` carry names and emails on every review, so there is no useful non-`pii` variant.
 
