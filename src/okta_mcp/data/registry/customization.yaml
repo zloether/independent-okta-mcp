@@ -49,10 +49,14 @@ commands:
       brand: {path_param: brandId, pattern: "^[A-Za-z0-9]{1,64}$"}
     view:
       - widgetVersion
+      - widgetConfiguration.brandColors
       - widgetConfiguration.brandName
       - widgetConfiguration.features
       - widgetConfiguration.helpLinks
+      - widgetConfiguration.helpSupportNumber
       - widgetConfiguration.language
+      - widgetConfiguration.logo
+      - widgetConfiguration.logoText
       - widgetConfiguration.signOutLink
       - widgetCustomizations
       - contentSecurityPolicySetting
