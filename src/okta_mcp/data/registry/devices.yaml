@@ -5,8 +5,8 @@ description: >-
   reported.
 # A device is a user's: its profile holds the name the user gave it and hardware identifiers
 # (serial number, IMEI, MEID, UDID, Windows SID), so every command is pii, as `users
-# get-devices` is. No declared field is a secret: `registrationGrants` items hold IDs and
-# status, `profile.tpmPublicKeyHash` is a public key's hash. `get-users` returns Okta users
+# get-devices` is. Enrollments and capabilities are MFA state too. No declared field is a
+# secret: `registrationGrants` items hold IDs and status, `profile.tpmPublicKeyHash` is a public key's hash. `get-users` returns Okta users
 # (scrub.yaml redacts their credentials, as everywhere).
 #
 # IDs follow the spec's examples: devices `guo` + 17, OS accounts `dao` + 17. No spec path has a
@@ -69,3 +69,33 @@ commands:
         allowed_values: [account_linked_enrollments, offlineFactors]
         arg_rule: {raises_sensitivity_to: sensitive}
     data_classes: [pii]
+
+  # Early Access: 401 E0000015 on an org without the feature (seen with Device Visibility off).
+  # The device's authenticators and whose they are, as `users get-enrollments` has per user.
+  get-enrollments:
+    operation: listDeviceEnrollmentAuthenticators
+    summary: Authenticators on a device
+    args:
+      device: {path_param: deviceId, pattern: "^guo[A-Za-z0-9]{17}$"}
+    view: [id, key, type, status, profile.userId, created]
+    data_classes: [mfa-state, pii]
+
+  # `reasons` says what isn't set up, MFA included: no FastPass enrollment, no recovery PIN.
+  get-capabilities:
+    operation: getDeviceCapabilities
+    summary: SSO and MFA feature readiness
+    args:
+      device: {path_param: deviceId, pattern: "^guo[A-Za-z0-9]{17}$"}
+    items_key: capabilities
+    view: [capability, status, reasons]
+    data_classes: [mfa-state, pii]
+
+  get-os-account-capabilities:
+    operation: getDeviceOSAccountCapabilities
+    summary: SSO blockers
+    args:
+      device: {path_param: deviceId, pattern: "^guo[A-Za-z0-9]{17}$"}
+      account: {path_param: osAccountId, pattern: "^dao[A-Za-z0-9]{17}$"}
+    items_key: capabilities
+    view: [capability, status, reasons]
+    data_classes: [mfa-state, pii]

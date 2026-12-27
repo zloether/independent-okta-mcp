@@ -19,6 +19,7 @@ ACCOUNT = "dao3qgkIEKjhNZudR0g4"
 G1 = "00g1devreader0000000"
 DOMAINS = ("devices", "device-assurance", "device-posture", "device-integrations")
 OS_ACCOUNTS = ("get-os-accounts", "get-os-account")
+MFA_STATE = ("get-enrollments", "get-capabilities", "get-os-account-capabilities")
 
 
 def _commands(registry: Registry, domain: str) -> dict[str, str]:
@@ -32,6 +33,9 @@ def test_commands(registry: Registry) -> None:
         "get-users": "listDeviceUsers",
         "get-os-accounts": "listDeviceOSAccounts",
         "get-os-account": "getDeviceOSAccount",
+        "get-enrollments": "listDeviceEnrollmentAuthenticators",
+        "get-capabilities": "getDeviceCapabilities",
+        "get-os-account-capabilities": "getDeviceOSAccountCapabilities",
     }
     assert _commands(registry, "device-assurance") == {
         "list": "listDeviceAssurancePolicies",
@@ -50,8 +54,12 @@ def test_commands(registry: Registry) -> None:
 
 def test_classes(registry: Registry) -> None:
     for domain in DOMAINS:
-        want = ("pii",) if domain == "devices" else ("org-config",)
         for cmd in registry.domains[domain].commands.values():
+            if domain == "devices" and cmd.name in MFA_STATE:
+                assert cmd.entry.data_classes == ("mfa-state", "pii"), cmd.name
+                assert cmd.sensitivity == "sensitive", cmd.name
+                continue
+            want = ("pii",) if domain == "devices" else ("org-config",)
             assert cmd.entry.data_classes == want, (domain, cmd.name)
             assert cmd.sensitivity == "normal", (domain, cmd.name)
 
@@ -152,6 +160,16 @@ def test_os_account_urls(registry: Registry) -> None:
         validate_args(devices["get-os-account"], {"device": DEVICE, "account": DEVICE})
 
 
+def test_capabilities_are_read_as_lists(registry: Registry) -> None:
+    devices = registry.domains["devices"].commands
+    for name in ("get-capabilities", "get-os-account-capabilities"):
+        assert devices[name].is_list and devices[name].entry.items_key == "capabilities", name
+    url, _ = build_request(
+        devices["get-os-account-capabilities"], {"device": DEVICE, "account": ACCOUNT}, ORG
+    )
+    assert url == f"{ORG}/api/v1/devices/{DEVICE}/os-accounts/{ACCOUNT}/capabilities"
+
+
 def test_list_args(registry: Registry) -> None:
     listing = registry.domains["devices"].commands["list"]
     rule = listing.entry.args["search"].arg_rule
@@ -214,11 +232,12 @@ def test_os_account_expand_raises_to_sensitive(registry: Registry) -> None:
             assert opened.check(WHO, "devices", name, call) is Verdict.ALLOWED, name
 
 
-def test_wildcards_reach_every_command_without_expand(registry: Registry) -> None:
+def test_wildcards_reach_every_normal_command_without_expand(registry: Registry) -> None:
     e = _engine(registry, {"allow": {d: ["*"] for d in DOMAINS}})
     for domain in DOMAINS:
         for cmd in registry.domains[domain].commands.values():
-            assert e.check(WHO, domain, cmd.name, {}) is not Verdict.FORBIDDEN, (domain, cmd.name)
+            forbidden = e.check(WHO, domain, cmd.name, {}) is Verdict.FORBIDDEN
+            assert forbidden == (cmd.sensitivity == "sensitive"), (domain, cmd.name)
     # A device search needs `search_attributes`, whatever the allow.
     search = {"search": 'profile.serialNumber co "C02"'}
     assert e.check(WHO, "devices", "list", search) is Verdict.FORBIDDEN

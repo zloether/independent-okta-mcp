@@ -428,6 +428,18 @@ domains:
       operations: [getDeviceOSAccount]
       kind: simple
       paginate: none
+    get-enrollments:
+      operations: [listDeviceEnrollmentAuthenticators]
+      kind: simple
+      paginate: none
+    get-capabilities:
+      operations: [getDeviceCapabilities]
+      kind: simple
+      paginate: none
+    get-os-account-capabilities:
+      operations: [getDeviceOSAccountCapabilities]
+      kind: simple
+      paginate: none
   groups:
     list:
       operations: [listGroups]

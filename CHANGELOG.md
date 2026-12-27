@@ -13,8 +13,9 @@ Changes an operator or user of the server would notice. The format follows [Keep
   - Run against a trial org with only Okta's defaults. Not yet seen live: custom pages, well-known files, customized emails, email domains and custom domains. Okta refused `get-email-settings` and `get-custom-email` there with 403, even to a Super Administrator; the org's plan is the likely cause.
   - Unpublished page drafts, Okta's default pages and emails, and rendered email previews aren't included.
 - A reference embedder for running behind a LiteLLM gateway, with users signed in to LiteLLM and no Okta user token: [`docs/embedding-litellm.md`](docs/embedding-litellm.md) and [`examples/litellm/`](examples/litellm/). It imports only `okta_mcp.embed`.
-
-- `apps list-jwks` (sensitive): the public keys registered on an OAuth client. It needs no new scope. Roles with `apps: ["*"]` that may use sensitive `apps` commands gain it on upgrade.
+- Four sensitive commands that need no new scope. Roles with `"*"` for the domain, or `"*": ["*"]`, that may use its sensitive commands gain them on upgrade.
+  - `apps list-jwks`: the public keys registered on an OAuth client.
+  - `devices get-enrollments`: the authenticators enrolled on a device. `devices get-capabilities` and `get-os-account-capabilities`: whether a device or OS account is ready for Platform SSO, Device-Bound SSO and other device features. They need an Okta feature, Early Access: turning on Device Visibility enabled them on a trial org ([okta-setup](docs/okta-setup.md#service-app-scopes-and-admin-roles)). `get-os-account-capabilities` hasn't been seen with a real OS account.
 
 ### Changed
 

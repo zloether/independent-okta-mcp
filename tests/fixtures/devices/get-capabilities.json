@@ -1,0 +1,33 @@
+{
+  "source": "generated",
+  "operation": "getDeviceCapabilities",
+  "body": {
+    "capabilities": [
+      {
+        "capability": "platformSso",
+        "status": "NOT_READY",
+        "reasons": [
+          "E_PSSO_DEVICE_KEYS_NOT_REGISTERED"
+        ]
+      },
+      {
+        "capability": "deviceBoundSso",
+        "status": "NOT_READY",
+        "reasons": [
+          "E_DEVICE_NOT_REGISTERED"
+        ]
+      },
+      {
+        "capability": "sensorMode",
+        "status": "READY"
+      },
+      {
+        "capability": "desktopMfaRecoveryPin",
+        "status": "NOT_READY",
+        "reasons": [
+          "E_RECOVERY_PIN_NOT_SET"
+        ]
+      }
+    ]
+  }
+}
