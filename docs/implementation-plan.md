@@ -430,7 +430,7 @@ Read parity with the Okta Managed MCP Server's `read_customization` tool.
 ### 5.11 Identity Governance: certifications, requests, entitlements 🔒 ⏸
 Design: [governance spike](design/governance-spike.md), §5.1, §6.1, §6.2, §6.5, §9.2, §10 · Depends: 5.10 · Not release-blocking
 
-Read parity with the Okta Managed MCP Server's `read_governance_*` tools: 58 GETs from a second pinned spec. The desk spike (2026-12-27) found no hard no. **Blocked on the gate: write no code before it passes.**
+Read parity with the Okta Managed MCP Server's `read_governance_*` tools: 58 GETs from a second pinned spec. The desk spike (2026-12-27) found no hard no. **Blocked on licensing (user decision, 2026-12-27):** Identity Governance is a paid add-on that free developer orgs don't include (reported by the user), so the gate can't be run. Resume with a licensed or trial org, or when someone who has one runs the probe. Write no code before the gate passes.
 
 - [x] Spike: spec source, roles, loader design, classification, scope
 - [ ] **Gate (needs an org with Identity Governance):** run the probe in [the spike's §2](design/governance-spike.md#2-service-app-with-dpop-and-read-scopes-unanswered) under each role, and the client-secrets check. Apply that section's table: stop if all three reads are refused under Super Admin or DPoP is refused; drop the batch of a single refused one. Record the answers in the decisions log

@@ -11,7 +11,7 @@ Desk research on 2026-12-27, plus runs of this repo's own loader and probe code 
 1. **A service app is refused** (§2). Unanswered.
 2. **DPoP is refused.** Okta already rejects valid proofs on `GET /api/v1/sessions/{id}` over `htu` (decisions log, 5.3). Governance builds its links with the `-admin` host, so it may expect that host in `htu` too [Guessing]. Turning DPoP off for the whole service app isn't an acceptable price.
 3. **The roles are too broad for the operator** (§3). For certifications, requests and entitlements no read-only role is documented, and Okta says a custom one can't be made.
-4. **No org to test on.** The dev and CI orgs lack OIG (`E0000015`), so there would be no nightly sweep, and drift would go unseen.
+4. **No org to test on.** OIG needs a paid license; free developer orgs don't include it (reported by the user, 2026-12-27) and the dev org answers `E0000015`. So there would be no nightly sweep, and drift would go unseen.
 
 ### What it costs even if it works
 
