@@ -4,7 +4,19 @@ Changes an operator or user of the server would notice. The format follows [Keep
 
 ## Unreleased
 
-**Roles with `"*": ["*"]` gain a domain on upgrade**, once you grant its scopes: `customization`, below.
+## 0.8.0 - 2026-12-28
+
+No breaking change: a policy, configuration or client that works with `0.7.0` works unchanged, and no existing command needs a new scope or a broader admin role.
+
+**Some roles that use `"*"` gain commands on upgrade** ([versioning](docs/versioning.md#new-commands-and-)). Nothing in your policy changes, and `--check` doesn't report it. If a role shouldn't have one of these, list its commands instead of `"*"`, or add a `deny`.
+
+| A role with | Gains |
+|---|---|
+| `apps: ["*"]`, and `apps` or `"*"` in `include_sensitive` | `list-jwks` (sensitive) |
+| `devices: ["*"]`, and `devices` or `"*"` in `include_sensitive` | `get-enrollments`, `get-capabilities`, `get-os-account-capabilities` (all sensitive) |
+| `"*": ["*"]` | The `customization` domain, each command once you grant its scope. The four above too, with their domains or `"*"` in `include_sensitive` |
+
+In the example policy, only platform-admin gains commands.
 
 ### Added
 
@@ -13,7 +25,7 @@ Changes an operator or user of the server would notice. The format follows [Keep
   - Run against a trial org with only Okta's defaults. Not yet seen live: custom pages, well-known files, customized emails, email domains and custom domains. Okta refused `get-email-settings` and `get-custom-email` there with 403, even to a Super Administrator; the org's plan is the likely cause.
   - Unpublished page drafts, Okta's default pages and emails, and rendered email previews aren't included.
 - A reference embedder for running behind a LiteLLM gateway, with users signed in to LiteLLM and no Okta user token: [`docs/embedding-litellm.md`](docs/embedding-litellm.md) and [`examples/litellm/`](examples/litellm/). It imports only `okta_mcp.embed`.
-- Four sensitive commands that need no new scope. Roles with `"*"` for the domain, or `"*": ["*"]`, that may use its sensitive commands gain them on upgrade.
+- Four sensitive commands that need no new scope.
   - `apps list-jwks`: the public keys registered on an OAuth client.
   - `devices get-enrollments`: the authenticators enrolled on a device. `devices get-capabilities` and `get-os-account-capabilities`: whether a device or OS account is ready for Platform SSO, Device-Bound SSO and other device features. They need an Okta feature, Early Access: turning on Device Visibility enabled them on a trial org ([okta-setup](docs/okta-setup.md#service-app-scopes-and-admin-roles)). `get-os-account-capabilities` hasn't been seen with a real OS account.
 
