@@ -7,13 +7,13 @@ the registry and the pinned spec 2026.42.1. Do not edit; rerun the script.
 
 | Kind | Commands | Done |
 |---|---|---|
-| simple | 216 | 215 |
+| simple | 219 | 219 |
 | resolved | 29 | 29 |
 | composite (post-v1) | 4 | — |
 | excluded | 8 | — |
-| **total** | **257** | **244** |
+| **total** | **260** | **248** |
 
-Gotcha endpoints (record a fixture): 6, 1 to do
+Gotcha endpoints (record a fixture): 6, 0 to do
 
 ## By domain
 
@@ -21,7 +21,7 @@ Gotcha endpoints (record a fixture): 6, 1 to do
 |---|---|---|---|---|---|---|---|
 | agent-pools | 4 | 4 | 0 | 0 | 0 | 4 | 0 |
 | api-tokens | 2 | 2 | 0 | 0 | 0 | 2 | 0 |
-| apps | 34 | 32 | 0 | 1 | 1 | 31 | 1 |
+| apps | 34 | 32 | 0 | 1 | 1 | 32 | 0 |
 | attack-protection | 2 | 2 | 0 | 0 | 0 | 2 | 0 |
 | authenticators | 6 | 6 | 0 | 0 | 0 | 6 | 0 |
 | authorization-servers | 18 | 18 | 0 | 0 | 0 | 18 | 0 |
@@ -30,7 +30,7 @@ Gotcha endpoints (record a fixture): 6, 1 to do
 | device-assurance | 2 | 2 | 0 | 0 | 0 | 2 | 0 |
 | device-integrations | 2 | 2 | 0 | 0 | 0 | 2 | 0 |
 | device-posture | 3 | 3 | 0 | 0 | 0 | 3 | 0 |
-| devices | 5 | 5 | 0 | 0 | 0 | 5 | 0 |
+| devices | 8 | 8 | 0 | 0 | 0 | 8 | 0 |
 | groups | 12 | 12 | 0 | 0 | 0 | 12 | 0 |
 | hooks | 7 | 7 | 0 | 0 | 0 | 7 | 0 |
 | iam | 20 | 20 | 0 | 0 | 0 | 20 | 0 |
@@ -48,13 +48,13 @@ Gotcha endpoints (record a fixture): 6, 1 to do
 
 ## To do
 
-- **apps**: list-jwks
+None.
 
 ## Registry commands outside the catalogue
 
 None.
 
-## Spec GET operations not in the catalogue or registry (67 of 319)
+## Spec GET operations not in the catalogue or registry (64 of 319)
 
 | Tag | Operations |
 |---|---|
@@ -70,7 +70,7 @@ None.
 | CustomPages | `getDefaultErrorPage`, `getDefaultSignInPage`, `getErrorPage`, `getPreviewErrorPage`, `getPreviewSignInPage`, `getSignInPage` |
 | CustomTelephonyProvider | `getCustomTelephonyProviderCredential`, `listAllCustomTelephonyProviderCredentials` |
 | CustomTemplates | `getCustomizationPreview`, `getEmailDefaultContent`, `getEmailDefaultPreview`, `getEmailTemplate` |
-| Device | `getDeviceCapabilities`, `getDeviceOSAccountCapabilities`, `listDeviceEnrollmentAuthenticators`, `listDeviceSessions` |
+| Device | `listDeviceSessions` |
 | DirectoriesIntegration | `getGroupAttributeQueryResult` |
 | DisasterRecovery | `getDRStatus`, `getDRStatusForDomain` |
 | EmailServer | `getEmailServer`, `listEmailServers` |

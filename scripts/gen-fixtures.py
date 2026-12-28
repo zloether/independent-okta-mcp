@@ -118,8 +118,8 @@ def body(spec: Mapping[str, Any], command: Command) -> Any:
     the spec's schema is an array whose examples show one item (`listAuthenticatorMethods`);
     unwrapped from a one-item list under an object schema (`getOAuth2Claim`); and a list in an
     object under `items_key` for `response_override` wrapped
-    (`listOAuth2ResourceServerJsonWebKeys`) or for an object schema whose example is the bare
-    list (`listOktaSupportCases`)."""
+    (`listOAuth2ResourceServerJsonWebKeys`; `listJwk`, less its example's outer object) or for
+    an object schema whose example is the bare list (`listOktaSupportCases`)."""
     synth = Synth(spec, f"{command.domain}.{command.name}")
     op = cast(dict[str, Any], spec["paths"][command.op().path]["get"])
     ok = synth.deref(op.get("responses", {}).get("200", {}))
@@ -133,6 +133,15 @@ def body(spec: Mapping[str, Any], command: Command) -> Any:
     else:
         value = synth.value(content.get("schema"))
         value = None if value is _OMIT else value
+    override = command.entry.response_override
+    wrapped = override is not None and override.kind == "wrapped"
+    # `listJwk`'s example has one wrapper more than Okta sends: {"jwks": {"keys": [...]}}.
+    if wrapped and isinstance(value, dict) and len(cast(dict[str, Any], value)) == 1:
+        (inner,) = cast(dict[str, Any], value).values()
+        if isinstance(inner, dict) and set(cast(dict[str, Any], inner)) == {
+            command.entry.items_key
+        }:
+            value = cast(dict[str, Any], inner)[cast(str, command.entry.items_key)]
     # Under an array schema, only a value that looks like one item is wrapped: a wrapper or
     # error object stays exactly as it is, unfilled, so the fixture test fails on it.
     spec_list = command.op().response.kind == "list"
@@ -150,12 +159,10 @@ def body(spec: Mapping[str, Any], command: Command) -> Any:
         value = one[0]
     if found and not (spec_list and not isinstance(value, list)):
         value = _fill_view(value, lambda: synth.value(content.get("schema")), command)
-    override = command.entry.response_override
     if override is not None and override.kind == "list" and not isinstance(value, list):
         value = [value]
     # A wrapped list: by override, or by a wrapper schema whose example is the bare list
     # (`listOktaSupportCases`; the schema wins).
-    wrapped = override is not None and override.kind == "wrapped"
     by_schema = override is None and command.op().response.kind == "object"
     if isinstance(value, list) and command.entry.items_key is not None and (wrapped or by_schema):
         value = {command.entry.items_key: value}

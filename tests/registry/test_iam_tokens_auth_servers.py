@@ -163,12 +163,6 @@ def test_resource_server_keys_are_read_wrapped(registry: Registry) -> None:
     assert cmd.entry.items_key == "keys" and cmd.is_list
 
 
-def test_apps_list_jwks_waits_for_a_recording(registry: Registry) -> None:
-    # Spec, spec example and okta-skills disagree on its shape (5.4 rows in docs/decisions-log*).
-    ops = {c.op().operation_id for c in registry.domains["apps"].commands.values()}
-    assert "listJwk" not in ops
-
-
 def test_server_id_shape(registry: Registry) -> None:
     for name, cmd in registry.domains["authorization-servers"].commands.items():
         if "server" not in cmd.entry.args:

@@ -1,0 +1,38 @@
+{
+  "source": "generated",
+  "operation": "listDeviceEnrollmentAuthenticators",
+  "body": [
+    {
+      "id": "pfd2abc4XyzBNkjh10g6",
+      "type": "app",
+      "key": "okta_verify",
+      "name": "Okta Verify",
+      "status": "ACTIVE",
+      "profile": {
+        "deviceName": "Test Device Display Name macOS",
+        "userId": "00u2gyt6KdeY0ktgd1g6"
+      },
+      "created": "2026-04-10T10:15:00.000Z",
+      "lastUpdated": "2026-04-10T10:15:00.000Z",
+      "nickname": "",
+      "_links": {
+        "self": {
+          "href": "https://example.okta.com/api/v1/devices/{deviceId}/authenticator-enrollments/pfd2abc4XyzBNkjh10g6",
+          "hints": {
+            "allow": [
+              "GET"
+            ]
+          }
+        },
+        "device": {
+          "href": "https://example.okta.com/api/v1/devices/{deviceId}",
+          "hints": {
+            "allow": [
+              "GET"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

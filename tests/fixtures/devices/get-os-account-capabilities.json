@@ -1,0 +1,16 @@
+{
+  "source": "generated",
+  "operation": "getDeviceOSAccountCapabilities",
+  "body": {
+    "capabilities": [
+      {
+        "capability": "deviceBoundSso",
+        "status": "NOT_READY",
+        "reasons": [
+          "E_PLATFORM_SSO_NOT_ENROLLED",
+          "E_FASTPASS_NOT_ENROLLED"
+        ]
+      }
+    ]
+  }
+}

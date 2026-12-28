@@ -107,9 +107,19 @@ commands:
       csr: {path_param: csrId, pattern: "^[A-Za-z0-9_-]{1,64}$"}
     data_classes: [credential-material]
 
-  # `list-jwks` (listJwk) is left out until a live response is recorded: the spec declares an
-  # array, its example is `{"jwks": {"keys": [...]}}`, and okta-skills saw `{"keys": [...]}`
-  # (catalogue gotcha). `response_override: wrapped` covers only the last.
+  # The keys registered on the client itself. The spec's example nests them (`jwks.keys`); a
+  # live response didn't (2026-12-27). `use` can't be in the view: the spec has it on encryption
+  # keys only.
+  list-jwks:
+    operation: listJwk
+    summary: Client JWKs
+    args:
+      app: {path_param: appId, pattern: "^0oa[A-Za-z0-9]{17}$"}
+    items_key: keys
+    response_override: {kind: wrapped, reason: 'Okta returns {"keys": [...]}; the spec declares a bare array (V8)'}
+    view: [id, kid, kty, status, created]
+    data_classes: [credential-material]
+
   get-jwk:
     operation: getJwk
     summary: One client JWK

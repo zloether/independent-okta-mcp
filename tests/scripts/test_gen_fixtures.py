@@ -362,6 +362,16 @@ def test_wrapped_override_puts_the_list_under_items_key(
     assert isinstance(body["keys"], list) and body["keys"][0]["kty"] == "RSA"
 
 
+def test_wrapped_override_drops_the_examples_outer_wrapper(
+    raw: dict[str, Any], registry: Registry
+) -> None:
+    # listJwk's example is {"jwks": {"keys": [...]}}; Okta sends {"keys": [...]}.
+    command = registry.domains["apps"].commands["list-jwks"]
+    body = gen.body(raw, command)
+    assert isinstance(body, dict) and set(body) == {"keys"}
+    assert [k["status"] for k in body["keys"]] == ["INACTIVE", "ACTIVE"]
+
+
 def test_bare_list_example_under_wrapper_schema_is_wrapped(
     raw: dict[str, Any], registry: Registry
 ) -> None:
