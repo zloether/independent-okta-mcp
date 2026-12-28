@@ -56,8 +56,10 @@ users, use `get-users` instead.
 
 - A capability is `READY` or `NOT_READY`, with `reasons` such as `E_FASTPASS_NOT_ENROLLED` (no
   Okta FastPass on this device). One that isn't listed is not included in the org's plan or not
-  supported on the platform: don't report it as not ready. Only macOS and Windows devices have
-  any, so an empty list for a phone says nothing about it.
+  supported on the platform: don't report it as not ready. Okta documents them for macOS and
+  Windows only, but an iPhone can show `sensorMode` too.
+- `E_DEVICE_NOT_REGISTERED` is about that capability, not the device: Okta also gives it for
+  devices whose `profile.registered` is true. Use `okta_devices get` for registration.
 
 ## Who wrote a field
 
